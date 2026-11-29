@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import time
 from contextlib import AsyncExitStack
@@ -205,6 +206,26 @@ def readable_error(exc: BaseException) -> str:
 CLOSE_TIMEOUT_SECONDS = 10
 
 
+class _SessionCloseNoise(logging.Filter):
+    """The MCP SDK logs every refused session DELETE (often IdeaShell's 429).
+
+    Closing happens after the tool result is in hand, so it never decides a
+    call's outcome; say so once instead of next to every push error."""
+    seen = False
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.getMessage().startswith("Session termination failed"):
+            return True
+        if self.seen:
+            return False
+        self.seen = True
+        record.msg, record.args = f"IdeaShell {record.getMessage()}（会话关闭失败不影响已完成的调用，之后不再重复提示）", ()
+        return True
+
+
+logging.getLogger("mcp.client.streamable_http").addFilter(_SessionCloseNoise())
+
+
 class IdeaShellConnection:
     def __init__(self, server_url: str) -> None:
         self.server_url = normalize_server_url(server_url)
@@ -307,7 +328,7 @@ class IdeaShellConnection:
         try:
             await resources[1].aclose()
         except Exception as exc:
-            print(f"IdeaShell session close error: {readable_error(exc)}", flush=True)
+            print(f"IdeaShell session close error (ignored): {readable_error(exc)}", flush=True)
         print(f"IdeaShell session close: {time.monotonic() - started:.1f}s", flush=True)
 
     async def _probe(self) -> None:

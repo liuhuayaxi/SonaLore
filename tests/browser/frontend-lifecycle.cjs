@@ -10,7 +10,7 @@ const selection=new RegExp(process.argv[4] || '');
 const provider={transport:'api',model:'fixture-model',base_url:'http://fixture.invalid',context_window:131072,max_output_tokens:1000,system_prompt:'合成提示词',extra_params:{}};
 const record=id=>({id,title:'合成课堂 '+id,category:'合成课程',status:'completed',kind:'upload',started_at:'2026-10-10T08:00:00+08:00',duration:600,
   segments:[{id:1,start:0,end:600,raw:'合成课堂原文',corrected:'合成课堂原文'}],ai_reviews:[],ai_summaries:[],
-  ai_note_summary:{summary:'# 合成课堂笔记\n\n课堂内容。',abstract:'合成摘要'},downloads:{audio:'/fake.aac',transcript:'/fake.txt',raw_transcript:'/fake.txt',corrected_transcript:'/fake.txt',bundle:'/fake.zip',ai_summary:'/fake.pdf'},inference:{provider:'remote',job_id:'fixture-job'}});
+  ai_note_summary:{summary:'# 合成课堂笔记\n\n课堂内容。',abstract:'合成摘要'},downloads:{audio:'/fake.aac',transcript:'/fake.txt',raw_transcript:'/fake.txt',corrected_transcript:'/fake.txt',bundle:'/fake.zip',ai_summary:'/fake.md'},inference:{provider:'remote',job_id:'fixture-job'}});
 const server=http.createServer((req,res)=>{
   const u=new URL(req.url,'http://localhost');
   const pages={'/':'static/index.html','/library':'static/index.html','/course':'static/smartclass.html','/course-files':'static/course-files.html'};

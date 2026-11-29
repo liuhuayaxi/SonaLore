@@ -12,7 +12,7 @@ const record = {id:'smoke-class',title:'合成课堂第 3 讲',category:'合成�
  segments:[{id:1,start:0,end:60,raw:'合成原文：菲涅耳公式与相位差。',corrected:'合成校对内容：菲涅耳公式与相位差。'}],ai_reviews:[],ai_summaries:[],
  ai_note_summary:{summary:'# 合成课堂笔记\n\n菲涅耳公式与相位差。',abstract:'合成摘要'},downloads:{audio:'/fake.aac',transcript:'/fake.txt',raw_transcript:'/fake.txt',corrected_transcript:'/fake.txt',bundle:'/fake.zip',ai_summary:'/fake.md'},inference:{provider:'remote',job_id:'fake-job'}};
 const baseTask = {id:'summary:smoke-class',recording_id:record.id,recording_title:record.title,title:record.title,category:record.category,type:'summary',family:'ai',label:'课后复习笔记',status:'interrupted',stage:'笔记生成中断',actions:['continue','retry'],result_url:'/library?recording=smoke-class',inference:{provider:'remote'}};
-let tasks,uploaded,reviewUploaded,activeSession,liveCourse,optimizedReady,syntheticRecords,unknownSync,linkedSync,courseFixtureFiles,noteReviewEnabled=false,requests=[];
+let tasks,uploaded,reviewUploaded,activeSession,liveCourse,optimizedReady,syntheticRecords,unknownSync,linkedSync,courseFixtureFiles,strictScopeEnabled=false,requests=[];
 const pages={'/':'index.html','/library':'index.html','/tasks':'tasks.html','/notes':'course-files.html','/workspace':'workspace.html','/course-files':'course-files.html','/course/':'smartclass.html'};
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://localhost');
@@ -43,8 +43,8 @@ async function fixtures(route) {
  else if(p==='/api/ai-tasks')data={tasks:[]};
  else if(p==='/api/inference/settings')data={settings:{asr_provider:'remote_only',mineru_provider:'local',base_url:'http://synthetic.invalid'}};
  else if(p==='/api/ai/settings'){
-   if(request.method()==='PUT')noteReviewEnabled=request.postDataJSON().settings.note_review_enabled===true;
-   data={settings:{function_providers:{},note_review_enabled:noteReviewEnabled},has_api_key:false};
+   if(request.method()==='PUT')strictScopeEnabled=request.postDataJSON().settings.note_strict_scope_enabled===true;
+   data={settings:{function_providers:{},note_strict_scope_enabled:strictScopeEnabled},has_api_key:false};
  }
  else if(p==='/api/ai/classroom-chat/settings')data={provider:{transport:'api',model:'fake-model',base_url:'http://synthetic.invalid',context_window:131072,max_output_tokens:1000},context:{},system_prompt:'合成',include_context:true,include_terminology:true,include_summary:true,include_history:true,include_partial:false};
  else if(p==='/api/ai/classroom-chat/models')data={models:[]};
@@ -83,22 +83,22 @@ async function fixtures(route) {
   finally {await context.close();}
  }
  try {
-  await scenario('笔记审核默认关闭并保存明确开启选择',async(page,context,origin)=>{
-    noteReviewEnabled=false;
+  await scenario('笔记设置不再有逐页审核，学习范围开关可保存',async(page,context,origin)=>{
+    strictScopeEnabled=false;
     await page.goto(origin+'/?settings=ai');
     await page.locator('[data-ai-tab="summary"]').click();
-    const toggle=page.locator('#noteReviewEnabled');
+    assert.equal(await page.locator('#noteReviewEnabled, #noteAiLatexEnabled, [data-ai-tab="note_review"]').count(),0);
+    const toggle=page.locator('#noteStrictScopeEnabled');
     await toggle.waitFor({state:'visible'});assert.equal(await toggle.isChecked(),false);
     await toggle.locator('..').click();
-    await page.waitForFunction(()=>document.querySelector('#apiSaveStatus')?.textContent?.includes('已保存') || document.querySelector('#noteReviewEnabled')?.checked);
     await page.waitForResponse(response=>response.url().endsWith('/api/ai/settings') && response.request().method()==='PUT');
-    assert.equal(noteReviewEnabled,true);
+    assert.equal(strictScopeEnabled,true);
     await page.reload();await page.locator('[data-ai-tab="summary"]').click();
-    assert.equal(await page.locator('#noteReviewEnabled').isChecked(),true);
-    await page.locator('#noteReviewEnabled').locator('..').click();
+    assert.equal(await page.locator('#noteStrictScopeEnabled').isChecked(),true);
+    await page.locator('#noteStrictScopeEnabled').locator('..').click();
     await page.waitForResponse(response=>response.url().endsWith('/api/ai/settings') && response.request().method()==='PUT');
-    assert.equal(noteReviewEnabled,false);
-    await page.screenshot({path:path.join(output,'note-review-switch.png'),fullPage:true});
+    assert.equal(strictScopeEnabled,false);
+    await page.screenshot({path:path.join(output,'note-settings-markdown-only.png'),fullPage:true});
   });
   await scenario('课程任务使用实时进度并自动刷新，断线明确提示',async(page,context,origin)=>{
     tasks=[{id:'course_queue',type:'course_queue',family:'asr',label:'课程回放队列',title:'课程回放 · 1 堂课',status:'running',progress:10.7,total:1,completed:0,actions:['pause'],course_items:[{id:'course-a',title:'合成课堂 A',state:'running',progress:10.7,phases:[{key:'asr',label:'Mac 转写',execution:{provider:'local'},percent:12.7,state:'running'}]}]}];
@@ -319,21 +319,21 @@ async function fixtures(route) {
     assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('library-page')),true);
     assert.equal(await page.locator('#libraryCategory').inputValue(),record.category);
   });
-  await scenario('实测回归：PDF暂忙保留笔记页面并允许重试下载',async(page,context,origin)=>{
-    noteReviewEnabled=false;
-    const pdfRecord={...record,ai_note_summary:{...record.ai_note_summary,pdf_ready:true,review_enabled:false,review_policy:'disabled_by_settings'},downloads:{...record.downloads,ai_summary:'/api/recordings/smoke-class/download/ai-summary'}};
-    await context.route('**/api/recordings/smoke-class',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({session:pdfRecord})}));
-    await context.route('**/api/recordings/smoke-class/summary-status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({job:{running:false,status:'completed'},session:pdfRecord})}));
+  await scenario('实测回归：笔记暂忙保留笔记页面并允许重试下载 Markdown',async(page,context,origin)=>{
+    const noteRecord={...record,downloads:{...record.downloads,ai_summary:'/api/recordings/smoke-class/download/ai-summary'}};
+    await context.route('**/api/recordings/smoke-class',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({session:noteRecord})}));
+    await context.route('**/api/recordings/smoke-class/summary-status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({job:{running:false,status:'completed'},session:noteRecord})}));
     let downloads=0;
     await context.route('**/api/recordings/smoke-class/download/ai-summary',route=>++downloads===1
       ? route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({detail:'这条录音正在处理，请完成后再操作'})})
-      : route.fulfill({status:200,contentType:'application/pdf',headers:{'Content-Disposition':"attachment; filename*=UTF-8''%E8%AF%BE%E5%A0%82%E7%AC%94%E8%AE%B0.pdf"},body:'%PDF-1.4\nsynthetic download\n%%EOF'}));
+      : route.fulfill({status:200,contentType:'text/markdown; charset=utf-8',headers:{'Content-Disposition':"attachment; filename*=UTF-8''%E8%AF%BE%E5%A0%82%E7%AC%94%E8%AE%B0.md"},body:'# 课堂笔记\n'}));
     await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]').waitFor();
+    assert.equal(await page.locator('#downloadNoteSummary').innerText(),'下载 Markdown');
     const before=page.url();await page.locator('#downloadNoteSummary').click();
     await page.locator('#toast').filter({hasText:'请稍后重试下载'}).waitFor();
     assert.equal(page.url(),before);assert.equal(await page.locator('#noteDialog').evaluate(el=>el.open),true);
     const received=page.waitForEvent('download');await page.locator('#downloadNoteSummary').click();
-    assert.equal((await received).suggestedFilename(),'课堂笔记.pdf');
+    assert.equal((await received).suggestedFilename(),'课堂笔记.md');
     assert.equal(page.url(),before);assert.equal(downloads,2);
   });
   await scenario('实测回归：任务状态中文显示且计数跟随筛选范围',async(page,context,origin)=>{
@@ -512,20 +512,21 @@ async function fixtures(route) {
       Object.assign(record,old);
     }
   });
-  await scenario('图文笔记预览包含图片附件与 PDF 并校验附件摘要',async(page,context,origin)=>{
+  await scenario('图文笔记预览包含图片附件并校验附件摘要',async(page,context,origin)=>{
     const diagram='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180"><rect width="640" height="180" rx="12" fill="#e9f4ef"/><path d="M80 90H560" stroke="#317b5c" stroke-width="6"/><circle cx="120" cy="90" r="30" fill="#317b5c"/><rect x="430" y="55" width="70" height="70" fill="#317b5c"/><text x="220" y="70" font-size="24" fill="#204331">Synthetic figure</text></svg>');
     await page.route('**/ideashell/preview',async route=>{
-      await route.fulfill({contentType:'application/json',body:JSON.stringify({content:'# 图文笔记\n\n【配图 1：光路；图片附件：配图-01.png】',characters:40,digest:'figures',assets_digest:'bound-figures',images:[{name:'配图-01.png',bytes:100,sha256:'figure-hash'}],documents:[{name:'课后复习笔记.pdf',bytes:200,sha256:'pdf-hash'}],image_previews:[{name:'配图-01.png',url:diagram}],image_note:'图片保存在笔记附件中，PDF 保留原图文排版',audio_parts:[]})});
+      await route.fulfill({contentType:'application/json',body:JSON.stringify({content:'# 图文笔记\n\n【配图 1：光路；图片附件：配图-01.png】',characters:40,digest:'figures',assets_digest:'bound-figures',images:[{name:'配图-01.png',bytes:100,sha256:'figure-hash'}],documents:[],image_previews:[{name:'配图-01.png',url:diagram}],image_note:'图片保存在笔记附件中，正文配图标记与附件编号对应',audio_parts:[]})});
     });
     await page.route('**/ideashell/push',async route=>{
       const body=route.request().postDataJSON();assert.equal(body.assets_digest,'bound-figures');
-      await route.fulfill({contentType:'application/json',body:JSON.stringify({session:record,images_attached:1,documents_attached:1})});
+      await route.fulfill({contentType:'application/json',body:JSON.stringify({session:record,images_attached:1,documents_attached:0})});
     });
     await page.goto(origin+'/library?recording='+record.id);
     await page.locator('#noteDialog[open]').waitFor();
     await page.locator('#pushNoteSummary').click();
     await page.waitForFunction(()=>document.getElementById('pushPreviewStatus').textContent.includes('图片附件'));
-    assert.match(await page.locator('#pushPreviewStatus').innerText(),/1 张图片附件＋图文 PDF/);
+    assert.match(await page.locator('#pushPreviewStatus').innerText(),/1 张图片附件。/);
+    assert.doesNotMatch(await page.locator('#pushPreviewStatus').innerText(),/PDF/);
     assert.equal(await page.locator('#pushPreview figure img').getAttribute('alt'),'配图-01.png');
     await page.waitForFunction(()=>document.querySelector('#pushPreview figure img')?.naturalWidth===640);
     await page.screenshot({path:path.join(output,'ideashell-figure-attachments-preview.png'),fullPage:true});
@@ -683,7 +684,7 @@ async function fixtures(route) {
     syntheticRecords=Array.from({length:35},(_,i)=>({...record,id:i?`synthetic-${i}`:record.id,title:`第 ${i+1} 节合成课堂`}));
     await context.route('**/api/recordings/smoke-class',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({session:long})}));
     await context.route('**/api/recordings/smoke-class/summary-status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({job:{running:false,status:'completed'},session:long})}));
-    await context.route('**/api/recordings/smoke-class/note-proposal',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({task_id:'synthetic-proposal',current_summary:long.ai_note_summary.summary,note:{pdf_ready:true,summary:'# 合成候选版本\n\n只供预览。'}})}));
+    await context.route('**/api/recordings/smoke-class/note-proposal',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({task_id:'synthetic-proposal',current_summary:long.ai_note_summary.summary,note:{summary:'# 合成候选版本\n\n只供预览。'}})}));
     await page.setViewportSize({width:1440,height:650});await page.goto(origin+'/library');
     await page.locator('.library-open').first().waitFor();
     await page.evaluate(()=>scrollTo(0,300));

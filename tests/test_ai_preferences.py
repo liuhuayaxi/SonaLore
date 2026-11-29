@@ -120,21 +120,27 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
                 # stale course options cannot override them.
                 self.assertEqual(service.options['summary_provider']['model'], 'saved-model')
 
-    async def test_note_review_and_lightweight_routing_with_legacy_fallback(self):
+    async def test_lightweight_routing_ignores_removed_note_review_provider(self):
         from unittest.mock import AsyncMock, patch
         from qwen_asr_app.ai import provider_for_mode, lightweight_mode_for, summarize_note_abstract, generate_recording_title
         with tempfile.TemporaryDirectory() as raw:
             preferences = AIPreferences(Path(raw) / 'settings.json')
             secrets = AISecretStore(Path(raw) / 'keys.json')
+            # A settings page cached before the note PDF review was removed still sends it.
             preferences.save({
+                'note_review_enabled': True, 'note_ai_latex_enabled': True,
                 'function_providers': {
                     'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium', 'cli_effort': 'medium'},
                     'note_review': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high', 'cli_effort': 'high'},
                     'correction': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low', 'cli_effort': 'low'},
                 }
             }, secrets)
+            saved = json.loads(preferences.path.read_text())
+            self.assertEqual(set(saved['function_providers']), {'summary', 'correction'})
+            self.assertFalse({'note_review_enabled', 'note_ai_latex_enabled'} & set(saved))
             config = preferences.task_config(required_modes=('summary',))
-            self.assertEqual(provider_for_mode(config['ai'], 'note_review')['cli_model'], 'gemini-4-hydrogen-high')
+            self.assertNotIn('note_review_provider', config['ai'])
+            self.assertFalse({'note_review_enabled', 'note_ai_latex_enabled'} & set(config))
             self.assertEqual(provider_for_mode(config['ai'], 'summary')['cli_model'], 'gemini-4-hydrogen-medium')
             self.assertEqual(lightweight_mode_for(config, 'summary'), 'correction')
             mock_text = AsyncMock(return_value='短摘要')
@@ -145,7 +151,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(mock_text.await_args.kwargs['mode'], 'correction')
             self.assertEqual(mock_json.await_args.kwargs['mode'], 'correction')
 
-            # Legacy saves without note_review or correction must still fall back cleanly to summary.
+            # Legacy saves without correction must still fall back cleanly to summary.
             legacy_prefs = AIPreferences(Path(raw) / 'legacy' / 'settings.json')
             legacy_prefs.save({
                 'function_providers': {
@@ -153,8 +159,39 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
                 }
             }, AISecretStore(Path(raw) / 'legacy' / 'keys.json'))
             legacy = legacy_prefs.task_config(required_modes=('summary',))
-            self.assertEqual(provider_for_mode(legacy['ai'], 'note_review')['cli_model'], 'gemini-4-hydrogen-medium')
             self.assertEqual(lightweight_mode_for(legacy, 'summary'), 'summary')
+
+    def test_settings_file_from_the_pdf_review_era_loads_and_drops_removed_keys_on_save(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            path = root / 'settings.json'
+            path.write_text(json.dumps({
+                'note_review_enabled': True, 'note_ai_latex_enabled': True, 'note_strict_scope_enabled': True,
+                'title_prompt': '取名',
+                'function_providers': {
+                    'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium'},
+                    'note_review': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high'},
+                },
+            }))
+            (root / 'keys.json').write_text(json.dumps({'note_review': {'credentials': {'https://api.example.com/v1': 'old-key'}}}))
+            preferences, secrets = AIPreferences(path), AISecretStore(root / 'keys.json')
+            self.assertEqual(set(preferences.read()['function_providers']), {'summary'})
+            config = preferences.task_config(required_modes=('summary',))
+            self.assertNotIn('note_review_provider', config['ai'])
+            self.assertTrue(config['note_strict_scope_enabled'])
+            self.assertNotIn('note_review', secrets.status())
+            # Classroom chat saves by reading the whole file and writing it back.
+            saved = preferences.read()
+            saved['function_providers']['chat'] = {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low'}
+            preferences.save(saved, secrets)
+            written = json.loads(path.read_text())
+            self.assertEqual(set(written['function_providers']), {'summary', 'chat'})
+            self.assertFalse({'note_review_enabled', 'note_ai_latex_enabled'} & set(written))
+            self.assertEqual((written['title_prompt'], written['note_strict_scope_enabled']), ('取名', True))
+            # A damaged entry for the removed mode never blocks saving other settings.
+            path.write_text(json.dumps({**written, 'function_providers': {**written['function_providers'], 'note_review': 'broken'}}))
+            preferences.save({'function_providers': {'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high'}}}, secrets)
+            self.assertNotIn('note_review', json.loads(path.read_text())['function_providers'])
 
     async def test_regenerate_task_action_preserves_saved_agy_model(self):
         import app

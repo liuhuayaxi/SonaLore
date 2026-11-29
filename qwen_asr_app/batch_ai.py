@@ -457,30 +457,12 @@ async def build_note_summary(
     from .ai import provider_for_mode
     provider = provider_for_mode(config.get('ai', {}), 'summary')
     if provider.get('transport') == 'agy_cli':
-        # A note that will be independently reviewed must be authored by the
-        # full illustrated pipeline.  The fast pipeline asks the writer to
-        # choose page locators from text and only discovers the actual image
-        # pixels after writing.  That allows a plausible caption to drift away
-        # from the image, leaving a review failure that the Markdown upgrade
-        # path cannot repair.  The full pipeline reads and records each source
-        # image before writing and has the LaTeX repair loop available.
-        if config.get('note_review_enabled') is not True and config.get('note_pipeline', 'fast') == 'fast':
-            # One AGY turn per lesson (see fast_note); the multi-stage
-            # pipeline stays available with note_pipeline='full'.
-            from .fast_note import generate_fast
-            result = await generate_fast(record, config)
-        else:
-            from .review_notes import generate
-            result = await generate(record, config)
+        # One AGY turn per lesson writes the illustrated Markdown (see fast_note).
+        from .fast_note import generate_fast
+        result = await generate_fast(record, config)
         await _section_page_links(record, config)
         return result
     result = await _build_text_note_summary(record, config)
-    if config.get('note_review_enabled') is True:
-        result['pdf_ready'] = False
-        result['review_warning'] = '当前提供商没有已验证的图文审查能力；完整 Markdown 已保存，未完成视觉审查'
-    else:
-        result.update(pdf_ready=True,review_enabled=False,review_policy='disabled_by_settings')
-        result.pop('review_warning',None)
     from .chapters import update_automatic_chapters
     update_automatic_chapters(record)
     record.save_metadata()

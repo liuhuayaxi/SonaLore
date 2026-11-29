@@ -68,6 +68,8 @@ def chapter_router(store, recording_operation):
         if labels_from_metadata(record.metadata) == fields['chapters'] and record.metadata.get('chapter_info') == fields['chapter_info']:
             return 'unchanged', record
         save_chapter_fields(record, fields)
+        from .ideashell_edit_push import note_edited
+        note_edited(record)
         return 'updated', record
 
     @router.post('/api/library/chapters/detect')

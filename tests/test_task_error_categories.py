@@ -1,4 +1,4 @@
-"""Provider HTTP boundaries retain retry semantics and distinguish review work."""
+"""Provider HTTP boundaries retain retry semantics."""
 from tests import isolation  # noqa: F401
 
 import asyncio
@@ -50,7 +50,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
                         raise MaterialSessionError('AGY 资料会话连接中断', kind='network_transport', retriable=True)
                     except MaterialSessionError as cause:
                         raise HTTPException(502, str(cause)) from cause
-                return {'summary': {'summary': '完成的笔记', 'pdf_ready': True}}
+                return {'summary': {'summary': '完成的笔记'}}
             with patch.object(app, 'recording_store', store_for(record)), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
                  patch.object(app, 'generate_library_summary', side_effect=generate), \
@@ -104,7 +104,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
                         _decode_output(json.dumps({'event': 'result', 'result': {'status': 'FAILED', 'error': 'interrupted'}}), '')
                     except RuntimeError as cause:
                         raise HTTPException(502, str(cause)) from cause
-                return {'summary': {'summary': '完成', 'pdf_ready': True}}
+                return {'summary': {'summary': '完成'}}
             with patch.object(app, 'recording_store', store_for(record)), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
                  patch.object(app, 'generate_library_summary', side_effect=generate), \
@@ -149,58 +149,48 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
             'material_tool_violation',
         )
 
-    def test_review_issue_summary_is_specific_about_pages_and_severity(self):
-        details = app.review_issue_details({'status': 'needs_revision', 'issues': [
-            {'page': 2, 'severity': 'blocking', 'problem': '公式符号错误'},
-            {'page': 3, 'severity': 'warning', 'problem': '图注指代不清'},
-        ]})
-        self.assertEqual(details['blocking_count'], 1)
-        self.assertEqual(details['warning_count'], 1)
-        self.assertIn('必须修订页：第 2 页', details['message'])
-        self.assertIn('提示页：第 3 页', details['message'])
-
-    def test_summary_task_exposes_durable_review_findings(self):
+    def test_job_stopped_at_removed_pdf_stage_is_completed_and_keeps_files(self):
+        """Old records paused for PDF export/review are complete Markdown notes now."""
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             package = record.directory / '.review-notes' / ('a' * 24)
             report_path = package / 'pdf' / 'candidate' / 'review.json'
             report_path.parent.mkdir(parents=True)
-            report_path.write_text(json.dumps({'status': 'needs_revision',
-                'pdf_sha256': 'reviewed-pdf', 'issues': [
-                    {'page': 2, 'severity': 'blocking', 'problem': '公式符号错误',
-                     'evidence': '第2页', 'suggestion': '改正符号'},
-                    {'page': 8, 'severity': 'warning', 'problem': '取整说明缺失',
-                     'evidence': '第8页', 'suggestion': '补充说明'},
-                ]}))
-            (package / 'task.json').write_text(json.dumps({'id': 'a' * 24,
-                'review_report': 'pdf/candidate/review.json'}))
-            record.metadata['summary_job'] = {'status': 'completed_with_errors',
+            report_path.write_text(json.dumps({'status': 'needs_revision', 'pdf_sha256': 'reviewed-pdf',
+                'issues': [{'page': 2, 'severity': 'blocking', 'problem': '公式符号错误'}]}))
+            (package / 'task.json').write_text(json.dumps({'id': 'a' * 24, 'review_report': 'pdf/candidate/review.json'}))
+            record.metadata['summary_job'] = {'status': 'completed_with_errors', 'resume_stage': 'pdf',
                 'error': '候选笔记已保存，独立审查仍有待处理项'}
-            record.metadata['ai_note_summary'] = {'summary': '候选正文',
-                'pdf_ready': False, 'pdf_sha256': 'reviewed-pdf',
-                'review_package': '.review-notes/' + ('a' * 24)}
+            record.metadata['ai_note_summary'] = {'summary': '候选正文', 'pdf_ready': False, 'pdf_sha256': 'reviewed-pdf',
+                'review_warning': '正文已修改，PDF 与独立审查需要重新生成', 'review_package': '.review-notes/' + ('a' * 24)}
             record.save_metadata()
+            before = report_path.read_bytes()
             with patch.object(app, 'recording_store', store_for(record)):
-                task = next(item for item in app.compact_ai_tasks() if item['type'] == 'summary')
-            self.assertEqual(task['error_kind'], 'review_needs_revision')
-            self.assertIn('必须修订页：第 2 页', task['error'])
-            self.assertEqual(task['review_issue_count'], 2)
-            self.assertEqual(task['review_blocking_count'], 1)
-            self.assertEqual(task['review_warning_count'], 1)
-            self.assertEqual(task['review_issues'][0]['problem'], '公式符号错误')
+                self.assertFalse([item for item in app.compact_ai_tasks() if item['type'] == 'summary'])
+                status = asyncio.run(app.summary_status(record.id))
+                loaded = app.recording_store.find(record.id)
+            self.assertEqual((status['status'], status['error']), ('completed', ''))
+            self.assertFalse({'review_status', 'pdf_ready', 'review_issues'} & set(status))
+            self.assertEqual(loaded.metadata['summary_job']['resume_stage'], '')
+            self.assertEqual(loaded.metadata['ai_note_summary'], {'summary': '候选正文', 'review_package': '.review-notes/' + ('a' * 24)})
+            self.assertEqual(loaded.list_item()['summary_job']['status'], 'completed')
+            self.assertEqual(report_path.read_bytes(), before)  # user files on disk are never deleted
+
+    def test_removed_review_failure_wording_is_not_a_special_error_kind(self):
+        self.assertEqual(app._task_error_kind('独立审查未通过：存在必须修订的问题'), 'upstream')
 
     async def test_transient_abstract_failure_retries_only_abstract_and_preserves_note(self):
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             note = record.directory / 'saved-note.md'
-            note.write_text('已经完成审查的完整笔记')
+            note.write_text('已经完成的完整笔记')
             before = note.read_bytes()
-            full_result = {'summary': {'summary':'已经完成审查的完整笔记','pdf_ready':True,
+            full_result = {'summary': {'summary':'已经完成的完整笔记',
                 'abstract_error':'AGY CLI 请求失败：Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF'}}
             with patch.object(app, 'recording_store', store_for(record)), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
                  patch.object(app, 'generate_library_summary', new=AsyncMock(return_value=full_result)) as full, \
-                 patch.object(app, 'generate_library_summary_abstract', new=AsyncMock(return_value={'summary':{'pdf_ready':True}})) as abstract, \
+                 patch.object(app, 'generate_library_summary_abstract', new=AsyncMock(return_value={'summary':{'summary':'已经完成的完整笔记'}})) as abstract, \
                  patch.object(app, '_automatic_retry_delay', return_value=0):
                 app.start_summary_job(record, {'config': {}})
                 await asyncio.wait_for(app.background_summary_tasks[record.id], 2)
@@ -232,7 +222,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
             record.save_metadata()
             async def generate_library_summary(*args, **kwargs):
                 await asyncio.sleep(.03)
-                return {'summary': {'summary': '完成', 'pdf_ready': True}}
+                return {'summary': {'summary': '完成'}}
             guarded = app.recording_operation(generate_library_summary)
             with patch.object(app, 'recording_store', store_for(record)), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
@@ -264,53 +254,22 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('bounded-workflow', app.summary_jobs)
         self.assertNotIn('bounded-workflow', app.record_operations)
 
-    def test_current_latex_batch_progress_replaces_old_knowledge_plan_count(self):
-        with tempfile.TemporaryDirectory() as directory:
-            record = self.record(directory)
-            ident = 'a' * 24
-            folder = record.directory / '.review-notes' / ident
-            (folder / 'latex').mkdir(parents=True)
-            (folder / 'note.md').write_text('完整参考正文')
-            draft = {'phase': 'LaTeX 排版', 'parts': {str(i): '旧知识计划' for i in range(6)},
-                     'total_parts': 6, 'review_task': ident}
-            checkpoint = {'binding': {'markdown_sha256': hashlib.sha256((folder / 'note.md').read_bytes()).hexdigest()},
-                          'total_batches': 9, 'completed_batches': 2}
-            (folder / 'latex' / 'batch-progress.json').write_text(json.dumps(checkpoint))
-            progress = app._summary_phase_progress(record, draft)
-            self.assertEqual(progress, {'phase': 'LaTeX 排版 · 第 3/9 批', 'completed_parts': 2, 'total_parts': 9})
-            self.assertEqual(draft['total_parts'], 6)  # Display only, never rewrite owner evidence.
-            (folder / 'note.md').write_text('用户后来修改的参考正文')
-            self.assertEqual(app._summary_phase_progress(record, draft)['total_parts'], 6)
-
-    def test_invalid_or_escaped_batch_progress_cannot_override_current_stage(self):
-        with tempfile.TemporaryDirectory() as directory:
-            record = self.record(directory)
-            draft = {'phase': '独立审查', 'parts': {}, 'total_parts': 0, 'review_task': '../private'}
-            self.assertEqual(app._summary_phase_progress(record, draft)['phase'], '独立审查')
-            draft.update(phase='LaTeX 排版', review_task='a' * 24)
-            folder = record.directory / '.review-notes' / draft['review_task']
-            (folder / 'latex').mkdir(parents=True)
-            (folder / 'note.md').write_text('正文')
-            for bad in [{'total_batches': True, 'completed_batches': 0},
-                        {'total_batches': 9, 'completed_batches': 10},
-                        {'total_batches': 9, 'completed_batches': -1}]:
-                (folder / 'latex' / 'batch-progress.json').write_text(json.dumps(bad))
-                self.assertEqual(app._summary_phase_progress(record, draft)['total_parts'], 0)
-
-    def test_visual_review_uses_page_checkpoint_not_completed_writing_batches(self):
+    def test_legacy_pdf_stage_names_get_no_page_or_batch_counts(self):
+        """Drafts saved during the removed LaTeX/review stages only show their phase."""
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             ident = 'b' * 24
             folder = record.directory / '.review-notes' / ident
-            folder.mkdir(parents=True)
-            draft = {'phase': '独立审查', 'parts': {'1': '旧写作批次'}, 'total_parts': 1,
-                     'review_task': ident}
-            checkpoint = {'id': ident, 'review_total_pages': 38, 'reviewed_pages': 6,
-                          'pdf_sha256': 'c' * 64}
-            (folder / 'task.json').write_text(json.dumps(checkpoint))
+            (folder / 'latex').mkdir(parents=True)
+            (folder / 'note.md').write_text('正文')
+            (folder / 'task.json').write_text(json.dumps({'id': ident, 'review_total_pages': 38, 'reviewed_pages': 6,
+                                                         'pdf_sha256': 'c' * 64}))
+            (folder / 'latex' / 'batch-progress.json').write_text(json.dumps({'total_batches': 9, 'completed_batches': 2,
+                'binding': {'markdown_sha256': hashlib.sha256(b'\xe6\xad\xa3\xe6\x96\x87').hexdigest()}}))
+            for phase in ('独立审查', 'LaTeX 排版'):
+                draft = {'phase': phase, 'parts': {'1': '旧写作批次'}, 'total_parts': 1, 'review_task': ident}
+                self.assertEqual(app._summary_phase_progress(record, draft),
+                                 {'phase': phase, 'completed_parts': 0, 'total_parts': 0})
+            draft = {'phase': '识别本节新内容', 'parts': {'1': '已保存知识清单'}, 'total_parts': 4, 'review_task': ident}
             self.assertEqual(app._summary_phase_progress(record, draft),
-                             {'phase': '独立审查 · 已查看 6/38 页', 'completed_parts': 6,
-                              'total_parts': 38, 'unit': '页','review_round':1,'review_batches':[]})
-            checkpoint['reviewed_pages'] = 39
-            (folder / 'task.json').write_text(json.dumps(checkpoint))
-            self.assertEqual(app._summary_phase_progress(record, draft)['total_parts'], 1)
+                             {'phase': '识别本节新内容', 'completed_parts': 1, 'total_parts': 4})

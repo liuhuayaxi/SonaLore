@@ -29,19 +29,6 @@ export function aiActivityView(task) {
     parts.push(`最近活动 ${duration(request.idle_seconds)}前`);
     return parts.join(' · ');
   };
-  const batches=Array.isArray(task.review_batches)?task.review_batches:[];
-  if(batches.length) {
-    const current=batches.map(batch=>{
-      const pages=batch.pages || [],first=pages[0],last=pages.at(-1);
-      const age=Math.max(0,(Date.now()-Date.parse(batch.started_at))/1000);
-      const request=requests.find(request=>(request.pages || []).join(',')===pages.join(','));
-      return request?requestStatus(request):`第 ${first}${last!==first?`–${last}`:''} 页 · 正在准备请求 · 已用时 ${duration(age)}${batch.attempt>1?` · 第 ${batch.attempt} 次请求`:''}`;
-    });
-    const deadline=batches.every(batch=>batch.deadline_policy==='until_completion')
-      ? '持续等待模型完成，不按固定时长中断；可手动暂停或取消。'
-      : `单次请求最多等待 ${duration(batches[0].timeout_seconds || 300)}，明确失败后有限恢复。`;
-    return {label:`正在审查 ${current.join('；')}`,detail:`本轮已保存 ${task.completed || 0}/${task.total || 0} 页。${deadline}已审批次可继续复用。`};
-  }
   if (!activity) return {
     label: task.status === 'queued' ? '等待 AI 调用' : '等待模型返回',
     detail: '整段输出完成并校验后才会计入完成进度。',
@@ -64,7 +51,5 @@ export function aiActivityView(task) {
   else parts.push(`最近活动 ${duration(idle)}前`);
   if (activity.active_requests > 1) parts.push(`${activity.active_requests} 个请求处理中`);
   if(requests.length) parts.push(...requests.map(requestStatus));
-  if(!activity.active_requests && /独立审查/.test(task.phase || task.stage || ''))
-    return {label:'等待其他笔记释放审查名额',detail:'本笔记已排队，当前没有向模型发送审查请求。'};
   return {label, detail: parts.join(' · ')};
 }

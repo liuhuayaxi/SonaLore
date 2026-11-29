@@ -7,7 +7,7 @@ const vm = require('node:vm');
 test('failed summary groupCard surfaces regenerate button prominently on material deadlocks', () => {
   const source = fs.readFileSync(path.join(__dirname, '../static/js/tasks.js'), 'utf8');
   const snippet = source.slice(
-    source.indexOf('function reviewIssueDetails('),
+    source.indexOf('function operationLabel('),
     source.indexOf('function groupSection('),
   );
   const context = {
@@ -19,7 +19,7 @@ test('failed summary groupCard surfaces regenerate button prominently on materia
     dateLabel: () => '',
     friendlyError: (task) => String(task?.error || ''),
     operationLabel: () => '',
-    taskProgressView: () => ({ index: 0, steps: ['核对资料', '梳理知识', '编写图文', '逐页审查', '保存'], label: '准备配图', percent: null, count: '步骤 1/5' }),
+    taskProgressView: () => ({ index: 0, steps: ['核对资料', '梳理知识', '编写图文', '保存'], label: '准备配图', percent: null, count: '步骤 1/4' }),
     aiActivityView: () => null,
     legacyMineruProgress: () => null,
     mineruEstimateLabel: () => '',

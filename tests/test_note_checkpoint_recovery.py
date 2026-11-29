@@ -12,8 +12,7 @@ import app
 from qwen_asr_app import storage
 from qwen_asr_app.durable import atomic_json
 from qwen_asr_app.note_checkpoints import checkpoint_draft
-from qwen_asr_app.review_notes import stage
-from qwen_asr_app.review_notes import model_json
+from qwen_asr_app.note_runtime import stage
 from qwen_asr_app.storage import RecordingRecord, RecordingStore
 from tests.test_live_recovery import store_for
 
@@ -46,34 +45,6 @@ class CheckpointRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload['custom_prompt'], '保留老师完整推导和例题')
             self.assertEqual(payload['config']['ai'], {'saved': True})
             self.assertNotIn('untrusted_browser_provider', payload['config'])
-
-    async def test_completed_model_response_replays_after_exit_without_another_request(self):
-        from qwen_asr_app.agy_cli import last_session_id
-        config = {'ai': {'summary_provider': {'transport': 'agy_cli',
-                  'cli_model': 'gemini-3.8-flash-high', 'context_window': 1048576}}}
-        with tempfile.TemporaryDirectory() as raw:
-            response_path = Path(raw) / 'coverage-response-0-attempt-0.txt'
-            async def answer(**kwargs):
-                last_session_id.set('completed-session')
-                return '{"knowledge":[]}'
-            with patch('qwen_asr_app.review_notes.request_ai_text', side_effect=answer) as request:
-                first = await model_json('知识清单', {'transcript': '完整来源'}, config, response_path=response_path)
-            request.assert_awaited_once()
-            before = response_path.read_bytes()
-            with patch('qwen_asr_app.review_notes.request_ai_text', new=AsyncMock()) as request:
-                restored = await model_json('知识清单', {'transcript': '完整来源'}, config, response_path=response_path)
-                self.assertEqual(restored, first)
-                self.assertEqual(restored['_provider_session_id'], 'completed-session')
-                request.assert_not_awaited()
-                with self.assertRaisesRegex(ValueError, '检查点'):
-                    await model_json('知识清单', {'transcript': ' changed input'}, config, response_path=response_path)
-                request.assert_not_awaited()
-            self.assertEqual(response_path.read_bytes(), before)
-            response_path.write_text('{"tampered":true}')
-            with patch('qwen_asr_app.review_notes.request_ai_text', new=AsyncMock()) as request:
-                with self.assertRaisesRegex(ValueError, '检查点'):
-                    await model_json('知识清单', {'transcript': '完整来源'}, config, response_path=response_path)
-                request.assert_not_awaited()
 
     def fixture(self, root):
         record = RecordingRecord(root / 'lesson', {

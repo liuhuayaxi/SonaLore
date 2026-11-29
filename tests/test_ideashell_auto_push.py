@@ -69,6 +69,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_payload_uses_combined_text_without_audio(self):
         import app
         self.record.metadata['ideashell_sync'] = {'server_url': 'https://mcp.ideashell.cn/mcp'}
+        self.record.segments = [{'id': 1, 'raw': '课堂原文', 'start': 0, 'end': 1}]  # combined needs a transcript
         preview = AsyncMock(return_value={'digest': 'text', 'assets_digest': 'images'})
         push = AsyncMock(return_value={'synced': True})
         with patch.object(app.recording_store, 'find', return_value=self.record), \
@@ -117,7 +118,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(enqueue.call_count, 2)
         self.assertEqual([c.args[1] for c in enqueue.call_args_list], ['first', 'regenerated'])
 
-    async def test_saved_body_is_queued_even_if_later_review_fails(self):
+    async def test_saved_body_is_queued_even_if_a_later_step_fails(self):
         import app
         from fastapi import HTTPException
         from qwen_asr_app.storage import RecordingRecord
@@ -128,7 +129,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
         async def fail_after_save(saved,config):
             saved.metadata['ai_note_summary']={'summary':'新正文已经持久化'}
             saved.save_all()
-            raise RuntimeError('synthetic review failure after durable note save')
+            raise RuntimeError('synthetic failure after durable note save')
         enqueue=Mock()
         with patch.object(app.recording_store,'find',return_value=record), \
              patch.object(app.ai_preferences,'task_config',return_value={}), \

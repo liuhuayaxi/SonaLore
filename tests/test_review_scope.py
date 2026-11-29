@@ -9,7 +9,6 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 from qwen_asr_app import review_scope as scope
-from qwen_asr_app.review_notes import validate_plan as validate_pipeline_plan
 
 
 def lesson_scope():
@@ -92,11 +91,6 @@ class ScopePlanTests(unittest.TestCase):
     def test_familiarity_only_figure_is_rejected(self):
         value=plan();value['figures']=[{'objective_ids':['gamma']}]
         with self.assertRaisesRegex(ValueError,'独立教学图'):self.validate(value)
-
-    def test_existing_plan_validator_enforces_scope(self):
-        value=plan();value['knowledge'][1]['scope_level']='mastery'
-        package={'sources':[],'learning_scope':lesson_scope(),'_scope_transcript_blocks':BLOCKS}
-        with self.assertRaisesRegex(ValueError,'公式策略'):validate_pipeline_plan(value,{'S1'},package)
 
     def test_merged_parts_retain_relevance_and_source_evidence(self):
         other=copy.deepcopy(plan())
@@ -267,116 +261,6 @@ class ScopeCacheTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError,'逐页图像摘要'):scope.validate_cache(value,source)
 
 
-class ScopeVisualGateTests(unittest.IsolatedAsyncioTestCase):
-    async def test_fast_review_retries_invented_id_and_keeps_the_content_issue(self):
-        import pymupdf
-        from qwen_asr_app.review_notes import visual_review
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            pdf = root / 'candidate.pdf'
-            with pymupdf.open() as document:
-                document.new_page().insert_text((50,50), 'Interrupt response')
-                document.save(pdf)
-            (root/'note.md').write_text('中断响应')
-            (root/'learning-scope.json').write_text(json.dumps(lesson_scope()))
-            ledger = {'scope_review_method':'page_evidence'}
-            issue = {'page':1, 'severity':'blocking', 'problem':'中断步骤遗漏', 'evidence':'冒号后没有步骤'}
-            ids = ['future','gain','gamma']
-            async def reviewer(prompt, folder, provider, **kwargs):
-                payload = json.loads(prompt.rsplit('\n',1)[-1])
-                self.assertEqual(payload['required_scope_ids'], ids)
-                schema = kwargs['schema']['properties']['scope_findings']
-                self.assertCountEqual(schema['items']['properties']['objective_id']['enum'], ids)
-                if request.await_count == 1:
-                    returned = ['interrupt_response_four_steps']
-                else:
-                    self.assertIn('interrupt_response_four_steps', prompt)
-                    returned = ids
-                result = {'viewed_pages':[1], 'scope_policy_checked':True, 'status':'needs_revision',
-                          'issues':[issue], 'scope_findings':[{'objective_id':i,'status':'not_in_batch',
-                          'page':1,'evidence':'本页仅讨论中断响应'} for i in returned]}
-                return json.dumps(result), {'session_id':str(request.await_count)}
-            with patch('qwen_asr_app.review_notes.request_materials',side_effect=reviewer) as request:
-                report = await visual_review(pdf, {'pages':1,'renderer':'test',
-                    'pdf_sha256':hashlib.sha256(pdf.read_bytes()).hexdigest()}, root, {}, ledger, [])
-            self.assertEqual(request.await_count, 2)
-            self.assertEqual(report['issues'], [issue])
-            self.assertEqual(report['reviewer_session_ids'], ['2'])
-            self.assertFalse(report['scope_review_passed'])
-
-    async def test_relevant_understanding_objective_is_dispatched_without_a_standalone_knowledge_block(self):
-        import pymupdf
-        from qwen_asr_app.review_notes import visual_review
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw);pdf=root/'candidate.pdf'
-            with pymupdf.open() as document:
-                document.new_page().insert_text((50,50),'S1 threshold gain and threshold state')
-                document.save(pdf)
-            digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
-            policy=lesson_scope()
-            policy['items'].append({'id':'threshold-state','text':'理解阈值条件','level':'understand','page':2})
-            ledger=plan()
-            ledger['objective_coverage'].append({'objective_id':'threshold-state','relevance':'relevant',
-                'sources':['S1'],'evidence_quote':'阈值增益','reason':'同一说明中的理解要求，无须独立重复知识块'})
-            (root/'learning-scope.json').write_text(json.dumps(policy))
-            (root/'transcript.json').write_text(json.dumps({'blocks':BLOCKS,'segments':[]}))
-            (root/'note.md').write_text('<!-- knowledge:k1 -->阈值增益平衡损耗，理解起振条件。<!-- /knowledge:k1 -->\n<!-- knowledge:k2 -->光限制因子表示场重叠。<!-- /knowledge:k2 -->')
-            async def reviewer(prompt,folder,provider,**kwargs):
-                payload=json.loads(prompt.rsplit('\n',1)[-1])
-                self.assertEqual(payload['required_scope_ids'],['gain','gamma','threshold-state'])
-                return json.dumps({'viewed_pages':[1],'status':'passed','issues':[],'scope_policy_checked':True,
-                    'scope_findings':[{'objective_id':ident,'status':'appropriate','page':1,'evidence':'本页相应内容'}
-                                      for ident in payload['required_scope_ids']]}),{'session_id':'independent-threshold-review'}
-            with patch('qwen_asr_app.review_notes.request_materials',side_effect=reviewer):
-                report=await visual_review(pdf,{'pages':1,'pdf_sha256':digest,'renderer':'test'},root,{},ledger,[])
-            self.assertEqual(report['status'],'passed')
-            self.assertTrue(report['scope_review_passed'])
-            # Reproduce a prior full review that never received this objective.
-            report['batches'][0]['result']['scope_findings']=[r for r in report['batches'][0]['result']['scope_findings'] if r['objective_id']!='threshold-state']
-            report.update(status='needs_revision',scope_review_passed=False)
-            (root/'review.json').write_text(json.dumps(report))
-            progress=[]
-            with patch('qwen_asr_app.review_notes.request_materials',side_effect=reviewer) as request:
-                repaired=await visual_review(pdf,{'pages':1,'pdf_sha256':digest,'renderer':'test'},root,{},ledger,[],progress=lambda done,total:progress.append((done,total)))
-            request.assert_awaited_once()
-            self.assertEqual(progress[0],(0,1))
-            self.assertEqual(repaired['status'],'passed')
-            self.assertTrue(list(root.glob('review-before-scope-redispatch-*.json')))
-
-    async def test_old_generic_review_cannot_bypass_scope_and_real_body_gate(self):
-        from contextlib import nullcontext
-        from types import SimpleNamespace
-        from qwen_asr_app.review_notes import visual_review
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw);pdf=root/'candidate.pdf';pdf.write_bytes(b'synthetic PDF identity, no actual PDF read')
-            digest=hashlib.sha256(pdf.read_bytes()).hexdigest()
-            (root/'learning-scope.json').write_text(json.dumps(lesson_scope()))
-            (root/'transcript.json').write_text(json.dumps({'blocks':BLOCKS,'segments':[]}))
-            # Legacy pass lacks the objective policy and must never short-circuit.
-            (root/'review.json').write_text(json.dumps({'policy':'visual-pages-and-originals-v3','status':'passed','pdf_sha256':digest}))
-            markdown='<!-- knowledge:k1 -->阈值增益 $$g=1/\\Gamma$$<!-- /knowledge:k1 -->\n<!-- knowledge:k2 -->$$\\Gamma=\\int E^2$$<!-- /knowledge:k2 -->'
-            (root/'note.md').write_text(markdown)
-            page=SimpleNamespace(get_text=lambda:'S1 阈值增益 光限制因子',get_image_info=lambda **kw:[],
-                get_pixmap=lambda **kw:SimpleNamespace(save=lambda path:Path(path).write_bytes(b'no rendering; fake test pixels')))
-            response={'viewed_pages':[1],'status':'passed','issues':[],'scope_policy_checked':True,
-                      'scope_findings':[{'objective_id':i,'status':'appropriate','page':1,'evidence':'本页相应知识内容'} for i in ('gain','gamma')]}
-            request=AsyncMock(return_value=(json.dumps(response),{'session_id':'independent-new-session'}))
-            def pdf_worker(operation,**kwargs):
-                if operation=='image_locations':return {}
-                if operation=='render':
-                    for selection in kwargs['pages']:page.get_pixmap().save(selection['output'])
-                    return [{'page':selection['page'],'text':page.get_text()} for selection in kwargs['pages']]
-                raise AssertionError(operation)
-            with patch('qwen_asr_app.native_pdf.pdf_operation',side_effect=pdf_worker),patch('qwen_asr_app.review_notes.request_materials',request):
-                report=await visual_review(pdf,{'pages':1,'pdf_sha256':digest,'renderer':'fake'},root,{},plan(),[],generator_session_ids=['writer'])
-            request.assert_awaited_once()
-            self.assertEqual(report['policy'],scope.REVIEW_POLICY)
-            self.assertEqual(report['learning_scope_sha256'],scope.scope_hash(lesson_scope()))
-            self.assertEqual(report['status'],'needs_revision')
-            self.assertFalse(report['scope_review_passed'])
-            self.assertTrue(any('了解项' in issue['problem'] for issue in report['scope_depth_issues']))
-
-
 class BoundedPlanRepairTests(unittest.IsolatedAsyncioTestCase):
     def package(self):
         return {'sources':[],'learning_scope':lesson_scope(),'_scope_transcript_blocks':BLOCKS}
@@ -384,55 +268,6 @@ class BoundedPlanRepairTests(unittest.IsolatedAsyncioTestCase):
     def invalid(self):
         value=plan();value['objective_coverage'][0]['evidence_quote']='本节介绍了激光阈值和限制因子'
         return value
-
-    async def test_paraphrase_is_repaired_using_original_literal_quote(self):
-        from qwen_asr_app.review_notes import validated_plan_part
-        invalid=self.invalid();correct=plan();payload={'transcript':BLOCKS,'learning_scope':lesson_scope()}
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw)
-            model=AsyncMock(side_effect=[invalid,correct])
-            with patch('qwen_asr_app.review_notes.model_json',model):
-                result=await validated_plan_part('plan instructions',payload,{'saved_model':'unchanged'},{'S1'},self.package(),root,0)
-            self.assertEqual(result['knowledge'],invalid['knowledge'])
-            self.assertEqual(result['objective_coverage'][0]['evidence_quote'],'阈值增益')
-            self.assertEqual(model.await_count,2)
-            repair=model.await_args_list[1]
-            self.assertEqual(repair.args[1]['source_input'],payload)
-            self.assertEqual(repair.args[1]['invalid_proposal'],invalid)
-            self.assertEqual(repair.args[2],{'saved_model':'unchanged'})
-            evidence=json.loads((root/'coverage-validation-0-attempt-0.json').read_text())
-            self.assertEqual(evidence['diagnostics']['objective_id'],'gain')
-            self.assertEqual(evidence['diagnostics']['source_ids'],['S1'])
-            self.assertEqual(evidence['proposal'],invalid)
-
-    async def test_invalid_repairs_are_bounded_persisted_and_not_repeated_on_resume(self):
-        from qwen_asr_app.review_notes import validated_plan_part
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw);accepted=root/'coverage-part-0.json';accepted.write_text('{"successful":"preserved"}')
-            before=accepted.read_bytes();model=AsyncMock(side_effect=[self.invalid(),self.invalid(),self.invalid()])
-            with patch('qwen_asr_app.review_notes.model_json',model):
-                with self.assertRaisesRegex(ValueError,'仍未通过校验'):
-                    await validated_plan_part('instructions',{'transcript':BLOCKS},{},{'S1'},self.package(),root,1)
-            self.assertEqual(model.await_count,3)
-            self.assertEqual(len(list(root.glob('coverage-validation-1-attempt-*.json'))),3)
-            self.assertEqual(accepted.read_bytes(),before)
-            with patch('qwen_asr_app.review_notes.model_json',AsyncMock()) as resumed:
-                with self.assertRaisesRegex(ValueError,'自动修复上限'):
-                    await validated_plan_part('instructions',{'transcript':BLOCKS},{},{'S1'},self.package(),root,1)
-                resumed.assert_not_awaited()
-
-    async def test_interrupted_repair_resumes_from_last_invalid_checkpoint(self):
-        from qwen_asr_app.review_notes import validated_plan_part
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw)
-            with patch('qwen_asr_app.review_notes.model_json',AsyncMock(side_effect=[self.invalid(),RuntimeError('temporary transport')])):
-                with self.assertRaisesRegex(RuntimeError,'temporary transport'):
-                    await validated_plan_part('instructions',{'transcript':BLOCKS},{},{'S1'},self.package(),root,2)
-            with patch('qwen_asr_app.review_notes.model_json',AsyncMock(return_value=plan())) as resumed:
-                result=await validated_plan_part('instructions',{'transcript':BLOCKS},{},{'S1'},self.package(),root,2)
-            self.assertEqual(result['knowledge'],plan()['knowledge'])
-            self.assertEqual(resumed.await_count,1)
-            self.assertEqual(resumed.await_args.args[1]['repair_attempt'],1)
 
     def test_literal_quote_cannot_be_assembled_across_two_source_blocks(self):
         value=plan();value['objective_coverage'][0].update(sources=['S1','S2'],evidence_quote='增益光限制')

@@ -68,15 +68,15 @@ def prepare_push_assets(record, archive):
     archive['content'] = IMAGE.sub(replace, archive['content'])
     archive['digest'] = hashlib.sha256(archive['content'].encode()).hexdigest()
     archive['characters'] = len(archive['content'])
-    # 闪念贝壳 gets the text and its figures only; the review PDF stays local.
-    documents, pdf_warning = [], ''
+    # 闪念贝壳 gets the Markdown text and its figures only. ``documents`` stays
+    # an empty list so assets_digest of already pushed notes is unchanged.
+    documents = []
     manifest = {'images': [attachment_preview(item) for item in images],
                 'documents': [attachment_preview(item) for item in documents]}
     archive.update(manifest)
     archive['image_previews'] = previews
     archive['assets_digest'] = hashlib.sha256(json.dumps(manifest, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
     archive['image_note'] = '图片保存在笔记附件中，正文配图标记与附件编号对应' if images else ''
-    archive['pdf_warning'] = pdf_warning
     return archive, images, documents, bindings
 
 

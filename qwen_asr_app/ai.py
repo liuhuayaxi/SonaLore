@@ -451,33 +451,6 @@ def provider_for_mode(ai: dict[str, Any], mode: str | bool = "sentence") -> dict
         if not isinstance(provider, dict):
             raise ValueError("课堂问答模型尚未配置")
         return dict(provider)
-    if normalized_mode == "note_review":
-        nested = ai.get("note_review_provider")
-        if not isinstance(nested, dict) or not _provider_has_endpoint(nested):
-            return provider_for_mode(ai, "summary")
-        provider = dict(nested)
-        base_url = (
-            provider.get("base_url")
-            or os.getenv("AI_NOTE_REVIEW_BASE_URL")
-            or os.getenv("AI_SUMMARY_BASE_URL")
-            or ai.get("base_url")
-        )
-        return {
-            **ai,
-            **provider,
-            "base_url": base_url,
-            "api_key": inherited_key(provider, base_url),
-            "model": (
-                provider.get("model")
-                or os.getenv("AI_NOTE_REVIEW_MODEL")
-                or os.getenv("AI_SUMMARY_MODEL")
-                or ai.get("summary_model")
-                or ai.get("model")
-            ),
-            "context_window": provider.get("context_window") or ai.get("context_window"),
-            "api_mode": provider.get("api_mode") or ai.get("api_mode"),
-            "extra_params": provider.get("extra_params") if "extra_params" in provider else ai.get("extra_params"),
-        }
     if normalized_mode in {"global", "correction"}:
         key = f"{normalized_mode}_provider"
         provider = ai.get(key)

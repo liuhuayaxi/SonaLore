@@ -539,6 +539,8 @@ class RecordingRecord:
                 segments = saved
         payload["segments"] = segments
         record = cls(directory, payload)
+        from .note_legacy import normalize_legacy_note_pdf
+        normalize_legacy_note_pdf(record.metadata)
         apply_course_dates(record.metadata, directory)
         if shared(app_settings) and directory.is_relative_to(app_settings.storage_root):
             record.metadata['category'] = directory.relative_to(app_settings.storage_root).parts[0]
@@ -580,8 +582,9 @@ class RecordingRecord:
             raise ValueError("AI 总结超过 100 万字符，请分开保存；原内容未修改")
         now = local_now()
         previous = self.metadata.get("ai_note_summary")
+        from .note_legacy import without_pdf_fields
         item = {
-            **(previous if isinstance(previous, dict) else {}),
+            **(without_pdf_fields(previous) if isinstance(previous, dict) else {}),
             "summary": text,
             "updated_at": now,
             "created_at": (
@@ -590,10 +593,6 @@ class RecordingRecord:
             "source": source,
         }
         self.metadata["ai_note_summary"] = item
-        if not isinstance(previous, dict) or previous.get('summary') != text:
-            item.pop('pdf_ready', None)
-            item.pop('pdf_sha256', None)
-            item['review_warning'] = '正文已修改，PDF 与独立审查需要重新生成'
         sync = self.metadata.get("ideashell_sync")
         if isinstance(sync, dict) and sync.get("note_id") and source != "ideashell_pull":
             sync["status"] = "local_changes"
@@ -1026,12 +1025,12 @@ class RecordingRecord:
                       downloads={name.replace('-', '_'): f'/api/recordings/{self.id}/download/{name}'
                                  for name in ('bundle', 'audio', 'transcript', 'raw-transcript', 'corrected-transcript', 'ai-summary', 'json')})
         for name, fields in {
-            'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'pdf_ready','review_enabled','review_warning','image_count','figures_pending','figures_pending_reason'),
+            'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'image_count','figures_pending','figures_pending_reason'),
             'summary_job': ('status', 'error', 'resume_stage', 'updated_at', 'figures_pending', 'figures_pending_reason'),
             'finalization': ('status', 'error', 'updated_at'),
             'batch_progress': ('stage', 'message', 'progress', 'percent'),
             'ideashell_sync': ('status', 'note_id', 'note_ids', 'server_url', 'last_pushed_at'),
-            'ideashell_auto_push': ('status', 'error', 'attempts', 'updated_at'),
+            'ideashell_auto_push': ('status', 'error', 'attempts', 'updated_at', 'kind', 'due_at', 'quiet_seconds'),
         }.items():
             value = self.metadata.get(name)
             if isinstance(value, dict):
@@ -1081,10 +1080,12 @@ class RecordingRecord:
 
     def relocate(self, directory: Path, title: str, category: str) -> None:
         old_directory = self.directory
+        # Saving an unchanged name/course leaves the linked IdeaShell note as is.
+        changed = (self.metadata.get("title"), self.metadata.get("category")) != (title, category)
         self.metadata["title"] = title
         self.metadata["category"] = category
         sync = self.metadata.get("ideashell_sync")
-        if isinstance(sync, dict) and sync.get("note_id"):
+        if isinstance(sync, dict) and sync.get("note_id") and changed:
             sync["status"] = "local_changes"
         self.metadata["updated_at"] = local_now()
         self.save_all()

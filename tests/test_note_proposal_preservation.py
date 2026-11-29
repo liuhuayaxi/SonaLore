@@ -1,8 +1,7 @@
-"""Real adoption routes preserve source files; only the review gate is mocked."""
+"""Real adoption routes preserve source files; only the delivery queue is mocked."""
 from tests import isolation  # noqa: F401
 
 import json
-from pathlib import Path
 import unittest
 from unittest.mock import patch
 
@@ -36,12 +35,16 @@ class ProposalPreservationTests(unittest.TestCase):
         return {str(path.relative_to(self.record.directory)):path.read_bytes()
             for path in self.record.directory.rglob('*') if path.is_file()}
 
+    def adopt(self,payload):
+        import app
+        with patch.object(app.ideashell_auto_push,'enqueue') as enqueue:
+            response=self.client.post(f'/api/recordings/{self.record.id}/note-proposal/adopt',json=payload)
+        return response,enqueue
+
     def test_adoption_preserves_every_source_file_and_captures_old_note_history(self):
-        baseline=self.snapshot();route=f'/api/recordings/{self.record.id}/note-proposal/adopt'
-        with patch('qwen_asr_app.note_pdf.reviewed_pdf',return_value=Path('review-gate-only-not-a-real-pdf')) as gate:
-            response=self.client.post(route,json={'task_id':self.task_id,'expected_summary':self.before['summary']})
-        self.assertEqual(response.status_code,200,response.text);gate.assert_called_once()
-        self.assertEqual(gate.call_args.args[0].metadata['ai_note_summary'],self.candidate)
+        baseline=self.snapshot()
+        response,enqueue=self.adopt({'task_id':self.task_id,'expected_summary':self.before['summary']})
+        self.assertEqual(response.status_code,200,response.text)
         after=self.snapshot();allowed={self.record.meta_path.name,self.record.ai_summary_path.name}
         for relative,original in baseline.items():
             if relative not in allowed:self.assertEqual(after[relative],original,relative)
@@ -52,24 +55,44 @@ class ProposalPreservationTests(unittest.TestCase):
         historical=read_version(saved,version_id(self.before))
         self.assertEqual(historical,self.before)
         self.assertEqual(response.json()['summary'],self.candidate)
+        # The adopted Markdown is delivered like any newly generated note.
+        enqueue.assert_called_once()
+        self.assertEqual(enqueue.call_args.args[0].metadata['ai_note_summary'],self.candidate)
 
     def test_stale_preview_or_different_candidate_stays_409_without_touching_files(self):
-        baseline=self.snapshot();route=f'/api/recordings/{self.record.id}/note-proposal/adopt'
-        with patch('qwen_asr_app.note_pdf.reviewed_pdf') as gate:
-            for payload in ({'task_id':self.task_id,'expected_summary':'stale body'},
-                            {'task_id':'b'*24,'expected_summary':self.before['summary']}):
-                response=self.client.post(route,json=payload)
-                self.assertEqual(response.status_code,409,response.text)
-                self.assertEqual(self.snapshot(),baseline)
-            gate.assert_not_called()
+        baseline=self.snapshot()
+        for payload in ({'task_id':self.task_id,'expected_summary':'stale body'},
+                        {'task_id':'b'*24,'expected_summary':self.before['summary']}):
+            response,enqueue=self.adopt(payload)
+            self.assertEqual(response.status_code,409,response.text)
+            self.assertEqual(self.snapshot(),baseline)
+            enqueue.assert_not_called()
 
-    def test_rejected_review_gate_retains_proposal_old_body_and_all_source_bytes(self):
-        baseline=self.snapshot();route=f'/api/recordings/{self.record.id}/note-proposal/adopt'
-        with patch('qwen_asr_app.note_pdf.reviewed_pdf',side_effect=ValueError('synthetic not reviewed')):
-            response=self.client.post(route,json={'task_id':self.task_id,'expected_summary':self.before['summary']})
+    def test_empty_candidate_body_retains_proposal_old_body_and_all_source_bytes(self):
+        package=self.record.directory/'.review-notes'/self.task_id
+        (package/'proposed-note.json').write_text(json.dumps({**self.candidate,'summary':'  \n'},ensure_ascii=False))
+        baseline=self.snapshot()
+        response,enqueue=self.adopt({'task_id':self.task_id,'expected_summary':self.before['summary']})
         self.assertEqual(response.status_code,409,response.text)
         self.assertEqual(self.snapshot(),baseline)
-        self.assertEqual(self.store.find(self.record.id).metadata['ai_note_summary'],self.before)
+        enqueue.assert_not_called()
+        saved=self.store.find(self.record.id)
+        self.assertEqual(saved.metadata['ai_note_summary'],self.before)
+        self.assertEqual(saved.metadata['ai_note_proposal'],{'task_id':self.task_id})
 
+    def test_candidate_saved_with_legacy_pdf_markers_is_adopted_without_them(self):
+        """A proposal written before PDF export was removed needs no PDF to be adopted."""
+        package=self.record.directory/'.review-notes'/self.task_id
+        legacy={**self.candidate,'pdf_ready':False,'pdf_sha256':'old','review_enabled':False,'review_policy':'disabled_by_settings'}
+        (package/'proposed-note.json').write_text(json.dumps(legacy,ensure_ascii=False))
+        self.record.metadata['ai_note_proposal']={'task_id':self.task_id,'pdf_ready':False,'pdf_sha256':'old'}
+        self.record.save_metadata()
+        preview=self.client.get(f'/api/recordings/{self.record.id}/note-proposal')
+        self.assertEqual(preview.status_code,200,preview.text)
+        self.assertEqual(preview.json()['note'],self.candidate)
+        response,enqueue=self.adopt({'task_id':self.task_id,'expected_summary':self.before['summary']})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.store.find(self.record.id).metadata['ai_note_summary'],self.candidate)
+        enqueue.assert_called_once()
 
 if __name__=='__main__':unittest.main()

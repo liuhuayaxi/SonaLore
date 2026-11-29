@@ -24,24 +24,14 @@ test('a new request separates earlier intermediate output from current text', as
   assert.match(view.detail,/本轮已发起 6 次请求/);
 });
 
-test('review waits until completion without claiming a fixed timeout', async () => {
-  const {aiActivityView}=await modulePromise;
-  const view=aiActivityView({...task(null),completed:8,total:31,
-    review_batches:[{pages:[9,10,11,12,13,14,15,16],started_at:new Date().toISOString(),deadline_policy:'until_completion',timeout_seconds:null,attempt:1}]});
-  assert.match(view.label,/第 9–16 页/);
-  assert.match(view.detail,/持续等待模型完成，不按固定时长中断/);
-  assert.doesNotMatch(view.detail,/最多等待|超时会/);
-});
-
-test('review shows real per-request reads and thinking metadata in the main label',async()=>{
+test('per-request reads and thinking metadata are shown in the detail',async()=>{
   const {aiActivityView}=await modulePromise;
   const activity={request_activity:[{pages:[1,2,3,4,5,6,7,8],phase:'reading',read_files:12,
     opened_pages:[1,2,3],image_reads:4,model_turns:14,thinking_chars:600,idle_seconds:2}]};
-  const view=aiActivityView({...task(activity),completed:0,total:31,review_batches:[{
-    pages:[1,2,3,4,5,6,7,8],started_at:new Date().toISOString(),deadline_policy:'until_completion'}]});
-  assert.match(view.label,/模型正在读取资料/);assert.match(view.label,/已打开 3\/8 页/);
-  assert.match(view.label,/思考活动累计 600 字符/);assert.match(view.label,/最近活动 2 秒前/);
-  assert.doesNotMatch(view.label,/已等待/);
+  const view=aiActivityView({...task(activity),completed:0,total:31});
+  assert.match(view.detail,/模型正在读取资料/);assert.match(view.detail,/已打开 3\/8 页/);
+  assert.match(view.detail,/思考活动累计 600 字符/);assert.match(view.detail,/最近活动 2 秒前/);
+  assert.doesNotMatch(view.label,/正在审查/);
 });
 
 test('waiting for a model has elapsed time without pretending text is being streamed', async () => {

@@ -189,28 +189,27 @@ class SummaryFollowupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(saved.metadata['ai_note_summary']['summary'], original)
                 self.assertNotIn('ai_note_summary_draft', saved.metadata)
 
-    async def test_continue_and_retry_request_a_fresh_pdf_review(self):
+    async def test_continue_and_retry_on_legacy_pdf_stage_never_run_a_pdf_step(self):
         for action in ('continue', 'retry'):
             with self.subTest(action=action), tempfile.TemporaryDirectory() as directory:
                 record = record_at(Path(directory), ai_note_summary={'summary': '已保存笔记', 'pdf_ready': False},
                                    summary_job={'status': 'completed_with_errors', 'resume_stage': 'pdf'})
                 record.save_all()
                 store = store_for(record)
-                async def finish_review(record, config):
-                    self.assertIs(config.get('_fresh_review'), True)
-                    record.metadata['ai_note_summary']['pdf_ready'] = True
-                    record.save_metadata()
-                    return {'status': 'passed'}
+                self.assertEqual(store.find(record.id).metadata['summary_job']['status'], 'completed')
+                generate = AsyncMock(return_value={'summary': {'summary': '已保存笔记'}})
                 with patch.object(app, 'recording_store', store), \
                      patch.object(app, '_saved_ai_task_config', return_value={}), \
                      patch.object(app.ai_preferences, 'task_config', return_value={'note_review_enabled': True}), \
-                     patch('qwen_asr_app.review_notes.upgrade_pdf', side_effect=finish_review) as review:
+                     patch.object(app, 'generate_library_summary', generate):
                     result = await app.ai_task_action(
                         {'recording_id': record.id, 'type': 'summary', 'action': action})
                     self.assertTrue(result['accepted'])
                     await asyncio.wait_for(app.background_summary_tasks[record.id], 2)
-                    review.assert_awaited_once()
-                self.assertEqual(store.find(record.id).metadata['summary_job']['status'], 'completed')
+                payload = generate.await_args.args[1]
+                self.assertFalse({'_pdf_only', '_fresh_review'} & set(payload))
+                saved = store.find(record.id).metadata['summary_job']
+                self.assertEqual((saved['status'], saved['resume_stage']), ('completed', ''))
 
     async def test_failed_abstract_stays_visible_after_detailed_generation(self):
         with tempfile.TemporaryDirectory() as directory:

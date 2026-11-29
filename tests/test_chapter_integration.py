@@ -1,6 +1,5 @@
 from tests import isolation  # noqa: F401
 import json
-import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,8 +12,6 @@ from qwen_asr_app.chapter_routes import chapter_router, apply_manual_chapter
 from qwen_asr_app.chapters import chapter_fields
 from qwen_asr_app.library_query import listing
 from qwen_asr_app.library_search import LibrarySearch
-from qwen_asr_app.note_pdf import chapter_provenance, fingerprint, reviewed_pdf
-from qwen_asr_app.note_latex import prepare_document
 from qwen_asr_app.storage import RecordingRecord
 
 
@@ -78,53 +75,29 @@ class ChapterMetadataTests(unittest.TestCase):
                 self.assertEqual(result['unchanged'],1)
                 self.assertEqual(record.metadata['chapters'],[])
 
-    def test_chapter_change_invalidates_pdf_fingerprint_without_body_change(self):
-        with tempfile.TemporaryDirectory() as temp:
-            text='# 正文\n\n公式';base={'layout_engine':'chromium-markdown-katex-v1'}
-            old=fingerprint(text,temp,base)
-            new=chapter_provenance(base,{'chapters':['第2章 光学']})
-            self.assertNotEqual(old,fingerprint(text,temp,new))
-            self.assertEqual(chapter_provenance(new,{'chapters':[]}),base)
-
-    def test_catalog_chapter_update_preserves_the_bound_pdf(self):
+    def test_catalog_chapter_update_preserves_note_body_and_package_files(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
+            # A legacy exported PDF in the note package stays untouched on disk.
             pdf = root / '.review-notes/task/pdf/version/candidate.pdf'
             pdf.parent.mkdir(parents=True)
             pdf.write_bytes(b'%PDF-1.7 archived')
-            checksum = hashlib.sha256(pdf.read_bytes()).hexdigest()
             text = '# 正文\n\n## 信道\n\n已核对'
-            pdf.with_name('export.json').write_text(json.dumps({
-                'pages': 1, 'pdf_sha256': checksum,
-                'body_sha256': hashlib.sha256(text.encode()).hexdigest(),
-            }))
-            pdf.with_name('review.json').write_text(json.dumps({
-                'policy': 'visual-pages-and-originals-v3', 'status': 'passed',
-                'pdf_sha256': checksum, 'viewed_pages': [1],
-            }))
             record = RecordingRecord(root, {
                 'id': 'record', 'chapters': ['第1章'],
                 'ai_note_summary': {
                     'summary': text, 'review_package': '.review-notes/task',
-                    'pdf_sha256': checksum, 'material_version': {'chapter_labels': ['第1章']},
+                    'material_version': {'chapter_labels': ['第1章']},
                 },
             })
+            before = {str(p): p.read_bytes() for p in (root / '.review-notes').rglob('*') if p.is_file()}
             sections = {'第4章 信道': '信道'}
             apply_manual_chapter(record, ['第1章', '第4章 信道'], sections)
             apply_manual_chapter(record, ['第1章', '第4章 信道'])
             self.assertEqual(record.metadata['chapter_info']['sections'], sections)
-            with patch('qwen_asr_app.note_pdf.export_pdf') as export:
-                self.assertEqual(reviewed_pdf(record), pdf.resolve())
-                export.assert_not_called()
+            self.assertEqual(record.metadata['ai_note_summary']['summary'], text)
+            self.assertEqual(before, {str(p): p.read_bytes() for p in (root / '.review-notes').rglob('*') if p.is_file()})
             with self.assertRaises(ValueError):
                 apply_manual_chapter(record, ['第4章 信道'], {'第4章 信道': '不存在的标题'})
-
-    def test_latex_subtitle_is_escaped_and_preserves_source_body(self):
-        with tempfile.TemporaryDirectory() as temp:
-            body=r'\CourseTitle{课堂}{课程与日期}'+'\n正文。'
-            result=prepare_document(body,temp,transcript={'blocks':[]},images=[],chapters=['第2章 A&B 50%'])
-            self.assertIn(r'第2章 A\&B 50\%',result['source'])
-            self.assertIn(body.splitlines()[0],result['source'])
-
 
 if __name__=='__main__': unittest.main()

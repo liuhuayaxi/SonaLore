@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+from qwen_asr_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
+
 from qwen_asr_app import fast_note
 from qwen_asr_app.chapter_routes import apply_manual_chapter
 from qwen_asr_app.storage import RecordingRecord
@@ -37,7 +39,6 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
             return copy.deepcopy(self.package)
 
         self.writer = AsyncMock(return_value='## 光吸收与探测\n\n半导体吸收入射光并产生光生载流子。')
-        self.export = Mock(return_value=(Path('synthetic.pdf'), {'pdf_sha256': 'synthetic'}))
         self.collect = Mock(side_effect=collect)
         for context in (
             patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[
@@ -46,14 +47,15 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
             patch.object(fast_note, 'collect', self.collect),
             patch.object(fast_note.review_scope, 'prepare', AsyncMock(return_value={'enabled': False})),
             patch.object(fast_note, 'request_ai_text', self.writer),
-            patch('qwen_asr_app.note_pdf.export_pdf', self.export),
-            patch('qwen_asr_app.review_notes.disabled_review', return_value={'status': 'skipped'}),
             patch('qwen_asr_app.chapters._course_originals', side_effect=AssertionError('must reuse lesson package')),
         ):
             context.start()
             self.addCleanup(context.stop)
 
-    async def test_new_note_persists_chapter_before_pdf_export_and_publication(self):
+    def provenance(self):
+        return self.record.metadata['ai_note_summary']['material_version']
+
+    async def test_new_note_persists_chapter_before_publication(self):
         segments = copy.deepcopy(self.record.segments)
         note = await fast_note.generate_fast(self.record, {})
         saved = json.loads(self.record.meta_path.read_text())
@@ -61,10 +63,13 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['chapter_info']['source'], 'materials')
         self.assertEqual(saved['chapter_info']['evidence'][0]['page'], 1)
         self.assertEqual(self.record.list_item()['chapters'], saved['chapters'])
-        self.assertEqual(self.export.call_args.args[2]['chapter_labels'], saved['chapters'])
         self.assertEqual(note['material_version']['chapter_labels'], saved['chapters'])
+        self.assertEqual(note['material_version']['course_files'], {'slides': 'original'})
         self.assertEqual(self.record.segments, segments)
-        self.assertEqual(note['review_policy'], 'disabled_by_settings')
+        # The Markdown note is the only output: no PDF export or review markers.
+        self.assertFalse(LEGACY_NOTE_PDF_FIELDS & set(note))
+        self.assertNotIn('layout_engine', note['material_version'])
+        self.assertFalse((self.record.directory / note['review_package'] / 'pdf').exists())
         self.writer.assert_awaited_once()
 
     async def test_material_only_complete_coverage_also_assigns_chapter(self):
@@ -76,19 +81,19 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(note['material_version']['material_coverage'], 'selected_files')
         self.assertEqual(self.record.segments, [])
 
-    async def test_manual_chapter_is_preserved_in_metadata_and_pdf(self):
+    async def test_manual_chapter_is_preserved_in_metadata_and_note_provenance(self):
         apply_manual_chapter(self.record, '第六章 自定章节名称')
         await fast_note.generate_fast(self.record, {})
         self.assertEqual(self.record.metadata['chapter_info']['source'], 'manual')
         self.assertEqual(self.record.metadata['chapters'], ['第六章 自定章节名称'])
-        self.assertEqual(self.export.call_args.args[2]['chapter_labels'], ['第六章 自定章节名称'])
+        self.assertEqual(self.provenance()['chapter_labels'], ['第六章 自定章节名称'])
 
     async def test_manual_clear_is_preserved(self):
         apply_manual_chapter(self.record, '')
         await fast_note.generate_fast(self.record, {})
         self.assertEqual(self.record.metadata['chapter_info']['source'], 'manual')
         self.assertEqual(self.record.metadata['chapters'], [])
-        self.assertNotIn('chapter_labels', self.export.call_args.args[2])
+        self.assertNotIn('chapter_labels', self.provenance())
 
     async def test_ambiguous_book_without_page_evidence_stays_unassigned(self):
         self.package['sources'][0].update(name='完整教材.pdf', pages=[
@@ -96,7 +101,7 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
         self.package['relevant_pages'] = []
         await fast_note.generate_fast(self.record, {})
         self.assertNotIn('chapters', self.record.metadata)
-        self.assertNotIn('chapter_labels', self.export.call_args.args[2])
+        self.assertNotIn('chapter_labels', self.provenance())
 
     async def test_completed_note_reuse_repairs_metadata_without_regeneration(self):
         await fast_note.generate_fast(self.record, {})
@@ -109,22 +114,22 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
         self.record.save_metadata()
         before = {str(p): p.read_bytes() for p in self.record.directory.rglob('*')
                   if p.is_file() and p != self.record.meta_path}
-        self.writer.reset_mock(); self.collect.reset_mock(); self.export.reset_mock()
+        self.writer.reset_mock(); self.collect.reset_mock()
         self.assertEqual(await fast_note.generate_fast(self.record, {}), note)
         self.assertEqual(self.record.metadata['chapters'], ['第6章 光探测器'])
         self.assertEqual(self.record.metadata['ideashell_sync']['status'], 'local_changes')
         self.assertEqual(before, {str(p): p.read_bytes() for p in self.record.directory.rglob('*')
                                  if p.is_file() and p != self.record.meta_path})
-        self.writer.assert_not_awaited(); self.collect.assert_not_called(); self.export.assert_not_called()
+        self.writer.assert_not_awaited(); self.collect.assert_not_called()
 
-    async def test_saved_note_is_reused_when_post_generation_review_was_interrupted(self):
+    async def test_saved_note_is_reused_when_a_legacy_post_generation_stage_was_interrupted(self):
         note=await fast_note.generate_fast(self.record,{})
         task_path=self.record.directory/note['review_package']/'task.json'
         task=json.loads(task_path.read_text());task.update(status='interrupted',stage='独立审查')
         task_path.write_text(json.dumps(task))
-        self.writer.reset_mock();self.export.reset_mock()
+        self.writer.reset_mock()
         self.assertEqual(await fast_note.generate_fast(self.record,{}),note)
-        self.writer.assert_not_awaited();self.export.assert_not_called()
+        self.writer.assert_not_awaited()
 
     async def test_explicit_regeneration_writes_a_new_package_but_resume_reuses_that_round(self):
         old=await fast_note.generate_fast(self.record,{})

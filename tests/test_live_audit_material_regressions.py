@@ -10,7 +10,6 @@ import pymupdf as fitz
 
 from qwen_asr_app import review_scope
 from qwen_asr_app.review_materials import learning_scope_candidates, native_pages
-from qwen_asr_app.review_notes import validate_plan
 from scripts.build_ai_friendly_pdf import add_cover
 
 
@@ -37,14 +36,6 @@ class TextMaterialTests(unittest.IsolatedAsyncioTestCase):
                 render.assert_not_called()
                 request.assert_not_awaited()
                 self.assertEqual(package['sources'][0]['pages'][0]['text'], text)
-
-    def test_visual_planning_rejects_text_images_but_retains_text_knowledge(self):
-        package = {'sources': [{'source_id': 'text', 'path': 'notes.md', 'pages': [{}]}]}
-        plan = {'knowledge': [{'kind': 'material_supplement', 'sources': []}], 'figures': []}
-        self.assertIs(validate_plan(plan, set(), package), plan)
-        plan['figures'] = [{'source_id': 'text', 'page': 1}]
-        with self.assertRaisesRegex(ValueError, '纯文本资料'):
-            validate_plan(plan, set(), package)
 
 
 class CoverLayoutTests(unittest.TestCase):

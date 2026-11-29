@@ -4,17 +4,11 @@ from qwen_asr_app import note_prompts as np
 
 
 class NotePromptTests(unittest.TestCase):
-    def test_writers_and_review_repairs_share_explanatory_prose(self):
+    def test_note_writers_share_explanatory_prose(self):
         from qwen_asr_app.ai import summary_instructions
-        from qwen_asr_app.note_latex_author import BATCH_INSTRUCTIONS
-        from qwen_asr_app.note_review_repair import INSTRUCTIONS as repair_instructions
-        from qwen_asr_app.review_notes import TEACHING
 
         found = np.features({'sources': []}, {}, [])
-        for instructions in (
-            np.compose(found), summary_instructions({}), TEACHING,
-            BATCH_INSTRUCTIONS, repair_instructions,
-        ):
+        for instructions in (np.compose(found), summary_instructions({})):
             self.assertIn(np.EXPLANATORY_PROSE, instructions)
         self.assertNotIn(np.EXPLANATORY_PROSE, summary_instructions({}, live=True))
 

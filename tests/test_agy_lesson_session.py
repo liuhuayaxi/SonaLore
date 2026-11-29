@@ -117,15 +117,6 @@ if __name__ == '__main__':
     unittest.main()
 
 
-class DisplayMathTests(unittest.TestCase):
-    def test_bare_aligned_is_wrapped_only_outside_math(self):
-        from qwen_asr_app.note_latex import normalize_display_math as fix
-        self.assertEqual(fix(r'a \begin{aligned}x&=1\end{aligned} b'), r'a \[\begin{aligned}x&=1\end{aligned}\] b')
-        for inside in (r'\[\begin{aligned}x\end{aligned}\]', r'$x=\begin{cases}1\end{cases}$',
-                       r'\begin{equation}\begin{aligned}x\end{aligned}\end{equation}'):
-            self.assertEqual(fix(inside), inside)
-
-
 class ChunkSizeTests(unittest.TestCase):
     def test_cjk_prompt_uses_few_large_files_within_view_limit(self):
         import tempfile

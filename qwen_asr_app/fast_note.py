@@ -10,7 +10,8 @@ Pipeline (target < 5 min, hard cap 10 min per lesson):
    A long note continues in the same conversation (2-3 output batches) via the
    existing writer fallback.
 3. Non-AI: render the chosen pages, bind images, guarantee every forced
-   雨课堂 question, direct Markdown → PDF, abstract from the note's opening.
+   雨课堂 question, abstract from the note's opening. The Markdown note is the
+   only output; IdeaShell push and SharingNotes publish it directly.
 """
 from __future__ import annotations
 
@@ -104,10 +105,9 @@ def _fallback_payload(payload):
 
 
 async def generate_fast(record, config):
-    from .review_notes import TEACHING, note_runtime_config, stage, body_hash, timestamp_references, disabled_review, pdf_failed_review
+    from .note_runtime import note_runtime_config, stage, body_hash, timestamp_references
     from .batch_ai import _yuketang_questions
-    from .note_pdf import export_pdf
-    from .chapters import update_automatic_chapters
+    from .chapters import update_automatic_chapters, labels_from_metadata
     started = time.monotonic()
     from . import note_prompts
     blocks = note_prompts.speech_blocks(transcript_blocks(record))
@@ -143,8 +143,7 @@ async def generate_fast(record, config):
     stage(record, task, folder, '匹配课件', status='running')
     from .async_tasks import await_owned_task
     package = await await_owned_task(asyncio.create_task(asyncio.to_thread(collect, record, folder, selection)))
-    # Bind the lesson's chapters before PDF provenance is built. The default
-    # fast pipeline must keep the same automatic metadata as the full pipeline.
+    # Bind the lesson's chapters before the material provenance is recorded.
     update_automatic_chapters(record, package)
     if package.get('material_selection'):
         task['material_selection'] = package['material_selection']
@@ -250,26 +249,18 @@ async def generate_fast(record, config):
     markdown = timestamp_references(markdown, blocks)
     atomic_bytes(draft_path, markdown.encode())
 
-    stage(record, task, folder, '生成 PDF')
-    provenance = {'layout_engine': 'chromium-markdown-katex-v1', 'pipeline': VERSION,
+    # Plain metadata: which course files, scope and chapters this note used.
+    provenance = {'pipeline': VERSION,
                   'course_files': {s['source_id']: s['sha256'] for s in package['sources']},
                   **({'learning_scope': {'enabled': True, 'sha256': review_scope.scope_hash(scope), 'version': review_scope.VERSION}} if scope.get('enabled') else {})}
-    from .note_pdf import chapter_provenance
-    provenance = chapter_provenance(provenance, record.metadata)
+    if chapter_labels := labels_from_metadata(record.metadata):
+        provenance['chapter_labels'] = chapter_labels
     provenance['material_coverage'] = config.get('_note_material_coverage', 'lesson')
-    try:
-        pdf, export = await asyncio.to_thread(export_pdf, markdown, folder, provenance)
-        report = disabled_review(pdf, export, folder)
-    except Exception as exc:  # the Markdown note is still published
-        pdf = export = None
-        report = pdf_failed_review(exc)
-    mark('pdf')
 
     figures_pending = not images and not package.get('sources')
     figures_pending_reason = '暂缺配图：本节暂无匹配课件，待补传课件后重新生成' if figures_pending else ''
     note = {'summary': markdown, 'abstract': abstract_from(markdown), 'source': 'post_recording', 'created_at': local_now(), 'updated_at': local_now(),
-            'review_package': relative, 'material_version': provenance, 'pdf_sha256': (export or {}).get('pdf_sha256'),
-            'pdf_ready': report['status'] in {'passed','skipped'}, 'review_enabled': False, 'review_policy': 'disabled_by_settings',
+            'review_package': relative, 'material_version': provenance,
             'source_map': {str(i): {'start': b['start'], 'end': b['end'], 'segment_ids': b.get('segment_ids', [])} for i, b in enumerate(blocks, 1)},
             'image_count': len(images), 'pipeline': VERSION}
     if figures_pending:
@@ -280,20 +271,18 @@ async def generate_fast(record, config):
     else:
         task.pop('figures_pending', None)
         task.pop('figures_pending_reason', None)
-    if report.get('policy') == 'pdf_failed':
-        note.update(pdf_status='failed', pdf_error=report.get('error', ''))
     atomic_json(folder / 'proposed-note.json', note)
     current = json.loads(record.meta_path.read_text())
     if body_hash(current.get('ai_note_summary')) != task['base_body_sha256'] or (current.get('ai_note_summary') or {}).get('source') in {'edited', 'ideashell_pull', 'restored'}:
         record.metadata.update(current)
-        record.metadata['ai_note_proposal'] = {'task_id': identity, 'pdf_ready': note['pdf_ready'], 'pdf_sha256': note['pdf_sha256']}
+        record.metadata['ai_note_proposal'] = {'task_id': identity}
         record.save_metadata()
         raise ProposalKept('生成期间或此前正文被人工修改；新版已保留为候选，未覆盖人工编辑')
     record.metadata.update(current)
     record.metadata['ai_note_summary'] = note
     record.save_all()
     mark('total')
-    stage(record, task, folder, '完成（暂缺配图）· 未审核' if figures_pending else '完成 · 未审核', status='completed')
+    stage(record, task, folder, '完成（暂缺配图）' if figures_pending else '完成', status='completed')
     record.metadata.pop('ai_note_summary_draft', None)
     record.save_metadata()
     return note

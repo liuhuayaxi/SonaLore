@@ -127,6 +127,9 @@ def queue_view():
             "items": [{"id": i["group"]["id"], "title": i["group"]["title"], "state": i["state"]} for i in queue_state["items"]]}
 
 for item in imports.values():
+    # The note PDF page-review phase was removed; older receipts may list it.
+    if isinstance(item.get("phases"), dict):
+        item["phases"].pop("review", None)
     if item.get("state") not in {"completed", "error", "interrupted"}:
         item.update(state="interrupted", message="服务已重启，可勾选原课次继续")
         for phase in item.get("phases", {}).values():
@@ -146,7 +149,7 @@ def save_imports(*, force=True):
     _last_import_save = now
 
 
-PHASE_WEIGHTS = {"download": 25, "asr": 45, "correction": 10, "verification": 5, "vga": 5, "summary": 10, "review": 5}
+PHASE_WEIGHTS = {"download": 25, "asr": 45, "correction": 10, "verification": 5, "vga": 5, "summary": 10}
 
 
 def begin_import_progress(entry, run_options):
@@ -161,7 +164,6 @@ def begin_import_progress(entry, run_options):
         phases["vga"] = {"label": "VGA 课件提取", "percent": 0, "detail": "等待转写归档", "state": "pending"}
     if run_options.get("generate_summary", True):
         phases["summary"] = {"label": "课堂笔记", "percent": 0, "detail": "等待转写完成", "state": "pending"}
-        phases["review"] = {"label": "笔记逐页审查", "percent": 0, "detail": "等待排版完成", "state": "pending"}
     for key,old in entry.get('phases',{}).items():
         if key in phases and old.get('state')=='completed':phases[key]={**old,'label':phases[key]['label']}
     entry["phases"] = phases
@@ -177,7 +179,7 @@ def update_import_phase(entry, key, percent, detail, phase_state="running"):
         detail=str(detail or ""),
         state=phase_state,
     )
-    active_weights = {name: PHASE_WEIGHTS[name] for name in entry["phases"]}
+    active_weights = {name: PHASE_WEIGHTS.get(name, 0) for name in entry["phases"]}
     total_weight = sum(active_weights.values()) or 1
     entry["progress"] = round(
         sum(entry["phases"][name]["percent"] * weight for name, weight in active_weights.items()) / total_weight,
