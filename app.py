@@ -673,8 +673,26 @@ async def review_material_choices(session_id: str):
     if record is None:raise HTTPException(404,'没有找到这次录音')
     items=CourseFiles(app_settings).list(record.metadata['category'])
     active=active_file_ids(items)
-    return {'selected':sanitize_selection(record.metadata.get('review_material_ids'),items),'materials':[
-        {'id':i['id'],'name':i['name'],'sha256':i['sha256']} for i in items if i['id'] in active]}
+    selected=sanitize_selection(record.metadata.get('review_material_ids'),items)
+    selection_meta=record.metadata.get('review_material_selection')
+    selection_source=str(selection_meta.get('source') or '') if (selected is not None and isinstance(selection_meta,dict)) else ''
+    return {
+        'selected':selected,
+        'selection_source':selection_source,
+        'material_coverage':str((record.metadata.get('summary_job') or {}).get('material_coverage') or 'lesson'),
+        'has_transcript':_has_transcript_text(record),
+        'materials':[
+            {
+                'id':i['id'],
+                'name':i['name'],
+                'sha256':i['sha256'],
+                'kind':i.get('kind') or '',
+                'created_at':i.get('created_at') or '',
+                'conversion_status':str((i.get('conversion') or {}).get('status') or 'none'),
+            }
+            for i in items if i['id'] in active
+        ],
+    }
 
 
 @app.get('/api/recordings/{session_id}/note-proposal')
@@ -1253,6 +1271,8 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
                 "queue_position": summary_queue_position(record.id),
                 "ai_activity": task_ai_activity(f"summary:{record.id}"),
                 "resume_stage": "abstract" if abstract_pending else "",
+                "figures_pending": bool(summary.get("figures_pending")),
+                "figures_pending_reason": str(summary.get("figures_pending_reason") or ""),
                 "retry_in_seconds": int(summary.get("retry_in_seconds") or 0),
                 "auto_retry_count": int(summary.get("auto_retry_count") or 0),
                 "actions": (["pause", "cancel"] if status in {"queued", "running", "waiting_retry"} else ["continue", "retry", "regenerate", "cancel"]),
@@ -1384,12 +1404,27 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
                 status = saved.get("status")
                 ident = f"{kind}:{record.id}"
                 if ident not in existing_ids and status in {"completed", "cancelled"} and not saved.get('task_hidden'):
-                    tasks.append({**base, "id": ident, "type": kind, "label": AI_TASK_LABELS[kind],
-                                  **ai_provider_snapshot(kind),
-                                  "status": status, "completed": saved.get("completed", 0),
-                                  "total": saved.get("total", 0), "progress": 100 if status == "completed" else 0,
-                                  "updated_at": saved.get("updated_at", ""), "error": "",
-                                  "actions": ["continue", "retry"] if status == "cancelled" else []})
+                    note_meta = (record.metadata.get("ai_note_summary") or {}) if kind == "summary" else {}
+                    figures_pending = bool(
+                        note_meta.get("figures_pending") if "figures_pending" in note_meta else saved.get("figures_pending")
+                    ) if kind == "summary" else False
+                    figures_pending_reason = str(
+                        note_meta.get("figures_pending_reason") or saved.get("figures_pending_reason") or ""
+                    ) if figures_pending else ""
+                    entry = {**base, "id": ident, "type": kind, "label": AI_TASK_LABELS[kind],
+                             **ai_provider_snapshot(kind),
+                             "status": status, "completed": saved.get("completed", 0),
+                             "total": saved.get("total", 0), "progress": 100 if status == "completed" else 0,
+                             "updated_at": saved.get("updated_at", ""), "error": "",
+                             "actions": ["continue", "retry"] if status == "cancelled" else []}
+                    if kind == "summary":
+                        entry["figures_pending"] = figures_pending
+                        entry["figures_pending_reason"] = figures_pending_reason
+                        if status == "completed" and figures_pending:
+                            entry["stage"] = "已完成（暂缺配图）"
+                            if figures_pending_reason:
+                                entry["warnings"] = [figures_pending_reason]
+                    tasks.append(entry)
     order = {"running": 0, "queued": 1, "waiting_retry": 2, "failed": 3, "interrupted": 4, "paused": 5, "pending": 6}
     return sorted(tasks, key=lambda item: (order.get(item["status"], 9), item.get("updated_at", "")), reverse=False)
 
@@ -1922,7 +1957,13 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         and not resume_abstract
         and _needs_material_recovery(saved_summary)
     )
-    effective_regenerate = (action == "regenerate") or material_recovery
+    figure_recovery = (
+        kind == "summary"
+        and action in {"continue", "retry"}
+        and not resume_abstract
+        and _needs_material_recovery(saved_summary, markers=_FIGURE_DEADLOCK_MARKERS)
+    )
+    effective_regenerate = (action == "regenerate") or material_recovery or figure_recovery
     if action == "regenerate" and kind == "summary":
         # Maintenance regeneration deliberately uses bounded detailed chunks;
         # a single very long Gemini response can otherwise hit its output cap
@@ -1937,7 +1978,7 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             for provider in ai.values():
                 if isinstance(provider, dict) and str(provider.get("transport") or "").lower() == "agy_cli":
                     provider["concurrency"] = max(4, int(provider.get("concurrency") or 0))
-    if action in {"retry", "regenerate"} or material_recovery:
+    if action in {"retry", "regenerate"} or material_recovery or figure_recovery:
         if kind == "summary":
             if not resume_abstract:
                 # A human-requested retry grants one new finite validation
@@ -1971,9 +2012,10 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         fresh_review = bool(
             action in {"continue", "retry"}
             and not material_recovery
+            and not figure_recovery
             and saved_summary.get("resume_stage") == "pdf"
         )
-        preserve_pending = bool(material_recovery and pending_manual)
+        preserve_pending = bool((material_recovery or figure_recovery) and pending_manual)
         coverage = (
             "lesson"
             if (action == "regenerate" or (material_recovery and not pending_manual and _has_transcript_text(record)))
@@ -1982,6 +2024,7 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         summary_payload = {
             "config": config,
             "regenerate": effective_regenerate,
+            "_preserve_review_materials": bool(figure_recovery and not pending_manual),
             "preserve_pending_materials": preserve_pending,
             "custom_prompt": saved_summary.get('custom_prompt', ''),
             "material_coverage": coverage,
@@ -2498,8 +2541,6 @@ def _has_transcript_text(record: RecordingRecord) -> bool:
 
 _MATERIAL_DEADLOCK_MARKERS = (
     "补选课件不属于本课程",
-    "本节需要教学配图，但尚未取得合适原图",
-    "实际看图后没有合适教学图",
     "课件版本改变，旧任务已保留",
     "请先通过“补选本节课件”选择需要完整覆盖的课件",
     "课件原件已改变，请先确认资料版本",
@@ -2507,8 +2548,13 @@ _MATERIAL_DEADLOCK_MARKERS = (
     "选中的课件无法打开",
 )
 
+_FIGURE_DEADLOCK_MARKERS = (
+    "本节需要教学配图，但尚未取得合适原图",
+    "实际看图后没有合适教学图",
+)
 
-def _needs_material_recovery(summary_job: Any) -> bool:
+
+def _needs_material_recovery(summary_job: Any, *, markers: tuple[str, ...] = _MATERIAL_DEADLOCK_MARKERS) -> bool:
     """Return True when a failed note checkpoint deadlocked on materials or figures before writing a draft."""
     if not isinstance(summary_job, dict):
         return False
@@ -2520,7 +2566,7 @@ def _needs_material_recovery(summary_job: Any) -> bool:
     if phase and phase not in {"排队中", "匹配课件", "核对学习范围", "识别本节新内容", "准备配图"}:
         return False
     err = str(summary_job.get("error") or "")
-    return any(marker in err for marker in _MATERIAL_DEADLOCK_MARKERS)
+    return any(marker in err for marker in markers)
 
 
 def _prepare_summary_materials(record: RecordingRecord, payload: dict[str, Any]) -> bool:
@@ -2721,6 +2767,8 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
         "status": "queued", "automatic": automatic, "started_at": local_now(), "error": "",
         "auto_retry_count": 0, "retry_in_seconds": 0, "pause_requested": False,
         "resume_stage": "pdf" if payload.get('_pdf_only') else "abstract" if resume_abstract else "",
+        "figures_pending": False,
+        "figures_pending_reason": "",
         "previous_error": previous_error,
         "checkpoint": {} if regenerate else copy.deepcopy(previous.get('checkpoint') or {}),
         "generation_id": generation_id,
@@ -2748,8 +2796,12 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
                     result = await (upgrade_library_note_pdf(session_id, payload) if payload.get('_pdf_only') else generate_library_summary_abstract(session_id, payload) if continue_abstract
                                     else generate_library_summary(session_id, payload))
                     note_result = result.get('summary') or {}
+                    figure_state = {
+                        "figures_pending": bool(note_result.get("figures_pending")),
+                        "figures_pending_reason": str(note_result.get("figures_pending_reason") or ""),
+                    }
                     if note_result.get('pdf_ready') is False:
-                        save_state('completed_with_errors',note_result.get('review_warning') or '候选笔记已保存，独立审查仍有待处理项',resume_stage='pdf')
+                        save_state('completed_with_errors',note_result.get('review_warning') or '候选笔记已保存，独立审查仍有待处理项',resume_stage='pdf',**figure_state)
                         return
                     abstract_error = (result.get("summary") or {}).get("abstract_error")
                     if abstract_error:
@@ -2761,11 +2813,11 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
                             save_state("running", resume_stage="abstract")
                             raise AIRequestError(str(abstract_error), kind=abstract_kind, retriable=True)
                         save_state("completed_with_errors", str(abstract_error), resume_stage="abstract",
-                                   retry_in_seconds=0, auto_retry_count=automatic_attempt)
+                                   retry_in_seconds=0, auto_retry_count=automatic_attempt, **figure_state)
                         return
                     save_state(
                         "completed", error_kind="", auto_retry_count=automatic_attempt,
-                        retry_in_seconds=0, resume_stage="",
+                        retry_in_seconds=0, resume_stage="", **figure_state,
                     )
                     return
                 except asyncio.CancelledError:

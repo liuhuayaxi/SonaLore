@@ -24,7 +24,7 @@ test('failed summary groupCard surfaces regenerate button prominently on materia
     legacyMineruProgress: () => null,
     mineruEstimateLabel: () => '',
     resourceStatus: () => null,
-    leadingTask: (group) => group.current_tasks[0],
+    leadingTask: (group) => group.current_tasks[0] || group.history?.at(-1) || {},
   };
   vm.createContext(context);
   vm.runInContext(snippet, context);
@@ -74,4 +74,29 @@ test('failed summary groupCard surfaces regenerate button prominently on materia
   const networkFocus = networkHtml.slice(networkHtml.indexOf('class="focus-actions"'), networkHtml.indexOf('<details class="group-details"'));
   assert.match(networkFocus, /<button data-action="continue" class="ui-button primary"[^>]*>继续<\/button>/);
   assert.match(networkFocus, /<button data-action="regenerate" class="ui-button"[^>]*>重新生成<\/button>/);
+
+  const noFiguresDone = {
+    id: 'summary:lesson3',
+    type: 'summary',
+    label: '课后复习笔记',
+    status: 'completed',
+    stage: '已完成（暂缺配图）',
+    figures_pending: true,
+    figures_pending_reason: '暂缺配图：当前课件中未找到合适教学图，已先按无图生成；待补传课件后重新生成',
+    actions: [],
+  };
+  const noFiguresHtml = context.groupCard({
+    id: 'recording:lesson3',
+    category: '物理光学',
+    title: '第五章衍射',
+    status: 'completed',
+    recording_id: 'lesson3',
+    result_url: '/library?recording=lesson3',
+    current_tasks: [],
+    history: [noFiguresDone],
+    errors: [],
+  });
+  assert.match(noFiguresHtml, /已按无图整理上线 · 暂缺配图/);
+  assert.match(noFiguresHtml, /<p class="group-notice">暂缺配图：当前课件中未找到合适教学图/);
+  assert.match(noFiguresHtml, /已完成 · 暂缺配图/);
 });

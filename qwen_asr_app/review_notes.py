@@ -36,6 +36,8 @@ logger=logging.getLogger(__name__)
 VERSION='illustrated-lesson-latex-v2'
 SCOPE_VERSION='illustrated-lesson-objectives-latex-v5'
 REVIEW_POLICY='visual-pages-and-originals-v3'
+FIGURES_PENDING_NO_CANDIDATE='暂缺配图：当前课件中未找到合适教学图，已先按无图生成；待补传课件后重新生成'
+FIGURES_PENDING_REJECTED='暂缺配图：已有课件看图后无合适教学图，已先按无图生成；待补传课件后重新生成'
 KINDS={'recap','first_introduction','new_development','material_supplement'}
 # Different notes share one review slot, including their native page work.
 # Weak values avoid retaining an event loop through a contended Lock._loop;
@@ -850,7 +852,11 @@ async def _visual_review_owned(pdf, export, folder, provider, ledger, evidence, 
             schema = {**REVIEW_SCHEMA,'required':[*REVIEW_SCHEMA['required'],'scope_policy_checked','scope_findings'],
                       'properties':{**REVIEW_SCHEMA['properties'],'scope_policy_checked':{'type':'boolean'},
                                     'scope_findings':review_scope.findings_schema(local_scope)}}
-        prompt=REVIEW+scope_review_instructions+'\n按本批页码检查相应内容，并用全文知识提纲核对章节范围；详细来源仅包含本批相关内容，不将本批未显示的前后页直接判为遗漏。native_page_text 是本次最终 PDF 的原生文字层，仅用于核对文字和公式拼写，避免看图误读；排版、裁切、图像和公式位置仍必须以实际页面图为准，不能用文字层代替看图。判断标题重复时须实际指出两处排版位置，原课件图片自带标题与规范图注同名不算重复排版。完整教学图因前页空间不足而独占末页的自然留白不算内容遗漏，不得为了填空白增加来源未要求的新内容。figure_pdf_locations 是通过原 PNG 像素摘要与最终 PDF 内嵌图像匹配得到的全文实际位置。图在其他页出现，不能仅因本批没有显示而称为全文缺图。context_pages 为相邻最终页面，须实际查看并用来核对跨页的图注、推导与例题步骤；下一页已有完整步骤时不得把正常续页判为掌握内容缺失。上下文页不计入本批 viewed_pages，问题页码也只能填本批 pages。\n'+json.dumps({'pages':numbers,'native_page_text':[{'page':number,'text':row['text']} for number,row in zip(numbers,rows)],'coverage':local_ledger,'transcript_evidence':transcript_evidence,
+        figures_pending_note = (
+            '\n注意：当前可用课件中暂未找到合适教学配图，本版已明确按暂缺配图版本生成，待后续补传课件后重新生成补全。不得以“缺少教学图/未插入原图”作为阻断或修订问题；请重点检查文字、概念、公式、符号、推导、例题与排版可读性。'
+            if (isinstance(ledger, dict) and ledger.get('figures_pending')) else ''
+        )
+        prompt=REVIEW+scope_review_instructions+figures_pending_note+'\n按本批页码检查相应内容，并用全文知识提纲核对章节范围；详细来源仅包含本批相关内容，不将本批未显示的前后页直接判为遗漏。native_page_text 是本次最终 PDF 的原生文字层，仅用于核对文字和公式拼写，避免看图误读；排版、裁切、图像和公式位置仍必须以实际页面图为准，不能用文字层代替看图。判断标题重复时须实际指出两处排版位置，原课件图片自带标题与规范图注同名不算重复排版。完整教学图因前页空间不足而独占末页的自然留白不算内容遗漏，不得为了填空白增加来源未要求的新内容。figure_pdf_locations 是通过原 PNG 像素摘要与最终 PDF 内嵌图像匹配得到的全文实际位置。图在其他页出现，不能仅因本批没有显示而称为全文缺图。context_pages 为相邻最终页面，须实际查看并用来核对跨页的图注、推导与例题步骤；下一页已有完整步骤时不得把正常续页判为掌握内容缺失。上下文页不计入本批 viewed_pages，问题页码也只能填本批 pages。\n'+json.dumps({'pages':numbers,'native_page_text':[{'page':number,'text':row['text']} for number,row in zip(numbers,rows)],'coverage':local_ledger,'transcript_evidence':transcript_evidence,
             'figure_pdf_locations':figure_pdf_locations,'figure_location_method':'原图 Pixmap.digest 匹配最终 PDF get_image_info(hashes=True).digest',
             'context_pages':([{'page':context_number,'path':str(context_paths[0]),'figure_ids':[ident for ident,locations in figure_pdf_locations.items() if context_number in locations]}] if context_paths else []),
             'source_evidence':relevant_evidence,'original_figures':refs,'source_scope':'本批相关原页，含不作正文配图的原公式页；OCR仅用于导航，公式以实际原图为准。全文知识清单另附',
@@ -1121,6 +1127,7 @@ async def generate(record, config):
             if missing:raise ValueError('覆盖清单遗漏转写片段：'+','.join(sorted(missing)))
             atomic_json(plan_path,plan)
         stage(record,task,folder,'准备配图')
+        strict_figures=config.get('_require_figures_strict') is True
         images_path=folder/'images.json'
         if images_path.exists():images=json.loads(images_path.read_text())
         else:
@@ -1129,11 +1136,14 @@ async def generate(record, config):
                 image=await owned_thread(extract_image,folder,package,chosen)
                 if scope.get('enabled'):image['objective_ids']=chosen['objective_ids']
                 if image['image_id'] not in {i['image_id'] for i in images}:images.append(image)
-            if not (plan.get('figures_required') and not images):
-                atomic_json(images_path,images)
-        if plan.get('figures_required') and not images:raise ValueError('本节需要教学配图，但尚未取得合适原图；成果保留待补选')
+            if plan.get('figures_required') and not images and strict_figures:
+                raise ValueError('本节需要教学配图，但尚未取得合适原图；成果保留待补选')
+            atomic_json(images_path,images)
         vision_path=folder/'figure-readings.json'
         if vision_path.exists():readings=json.loads(vision_path.read_text())
+        elif not images:
+            readings=[]
+            atomic_json(vision_path,readings)
         else:
             readings=[];accepted_images=[];rejections=[]
             async def inspect(batch):
@@ -1170,9 +1180,22 @@ async def generate(record, config):
                     rejections.append({'image':image,'reason':decision.get('reason') or decision.get('reading') or '实际看图不适合教学使用'})
                     atomic_json(folder/'image-rejections.json',rejections)
             images=accepted_images
-            if plan.get('figures_required') and not images:raise ValueError('实际看图后没有合适教学图；全部诊断保留，需要补选课件')
+            if plan.get('figures_required') and not images and strict_figures:
+                raise ValueError('实际看图后没有合适教学图；全部诊断保留，需要补选课件')
             atomic_json(images_path,images)
             atomic_json(vision_path,readings)
+        figures_pending=bool(plan.get('figures_required') and not images)
+        figures_pending_reason=''
+        if figures_pending:
+            if strict_figures:
+                raise ValueError('实际看图后没有合适教学图；全部诊断保留，需要补选课件' if (folder/'image-rejections.json').is_file() else '本节需要教学配图，但尚未取得合适原图；成果保留待补选')
+            figures_pending_reason=FIGURES_PENDING_REJECTED if (folder/'image-rejections.json').is_file() else FIGURES_PENDING_NO_CANDIDATE
+            task['figures_pending']=True
+            task['figures_pending_reason']=figures_pending_reason
+        else:
+            task.pop('figures_pending',None)
+            task.pop('figures_pending_reason',None)
+        atomic_json(task_path,task)
         stage(record,task,folder,'编写笔记')
         draft_path=folder/'note.md'
         payload={'transcript':source_blocks,'coverage':plan,'source_pages':package['relevant_pages'],
@@ -1180,8 +1203,13 @@ async def generate(record, config):
                  'history_scope':package['history_scope'],'warnings':package['warnings'],'learning_scope':scope}
         if (folder/'source-corrections.json').is_file():
             payload['verified_source_corrections']=json.loads((folder/'source-corrections.json').read_text())
-        payload['coverage']={**plan,'figures':[{'source_id':i['source_id'],'page':i['page'],'path':i['path'],'concept':i['concept']} for i in images]}
+        effective_plan={**plan,'figures':[{'source_id':i['source_id'],'page':i['page'],'path':i['path'],'concept':i['concept']} for i in images]}
+        if figures_pending:
+            effective_plan.update(figures_required=False,figures_pending=True,figures_pending_reason=figures_pending_reason)
+        payload['coverage']=effective_plan
         instructions=TEACHING+'\n'+str(config.get('_note_summary_system_prompt') or '')+'\n'+str(config.get('_note_summary_custom_prompt') or '')+(review_scope.instructions(scope) if scope.get('enabled') else '\n默认完整补全并写全本节与所选课件涉及的所有核心公式、符号定义、适用条件及关键推导或计算步骤，不得因标为“理解/了解”或未在学习要求列出而省略公式。')
+        if figures_pending:
+            instructions+='\n当前可用课件中暂未找到合适教学配图（待后续补传课件后重新生成补图）。请直接用清晰的文字、公式、推导和表格把概念与几何/物理关系讲清；不要输出任何 Markdown 图片链接 ![]()、图片占位提示或“暂无配图”之类的生成说明。'
         if yuketang_questions:
             from .yuketang.retrieval import instructions as yuketang_instructions, fit as fit_yuketang
             # The deterministic appendix uses the full bank, but model input
@@ -1249,7 +1277,7 @@ async def generate(record, config):
             stage(record,task,folder,'LaTeX 排版' if provenance['layout_engine']==AI_LATEX_ENGINE else '生成 PDF',revision=revision)
             pdf_error=None
             try:
-                (pdf,export),latex_manifest=await export_note_pdf(markdown,folder,provenance,config,plan,package,images,feedback=feedback)
+                (pdf,export),latex_manifest=await export_note_pdf(markdown,folder,provenance,config,effective_plan,package,images,feedback=feedback)
             except (ValueError,RuntimeError,OSError,subprocess.SubprocessError) as exc:
                 if provenance['layout_engine']==AI_LATEX_ENGINE:raise
                 # Fail soft: the Markdown note is saved and pushed; only the PDF is marked failed.
@@ -1266,13 +1294,13 @@ async def generate(record, config):
             stage(record,task,folder,'独立审查',pdf_sha256=export['pdf_sha256'],
                   review_report=str((pdf.parent/'review.json').relative_to(folder)),
                   **review_start_progress(task,export))
-            report=await visual_review(pdf,export,folder,review_provider,plan,package['relevant_pages'],generator_session_ids=task['writer_session_ids'],
+            report=await visual_review(pdf,export,folder,review_provider,effective_plan,package['relevant_pages'],generator_session_ids=task['writer_session_ids'],
                 progress=lambda done,total:stage(record,task,folder,f'独立审查 · 已查看 {done}/{total} 页',reviewed_pages=done,review_total_pages=total))
             if report['status']=='passed':break
             if export.get('source_format')=='latex' and report.get('issues'):
                 from .note_review_repair import repair_review
                 stage(record,task,folder,'修订 · 自动核对审查问题')
-                repair=await repair_review(markdown,folder,provenance,review_provider,plan,package,images,pdf,blocking_review(report),
+                repair=await repair_review(markdown,folder,provenance,review_provider,effective_plan,package,images,pdf,blocking_review(report),
                     generator_session_ids=task['writer_session_ids'],retry_round=config.get('_note_validation_retry_round'),
                     allow_changes=revision<2,
                     progress=lambda page,total:stage(record,task,folder,f'修订 · 自动核对第 {page} 页'))
@@ -1302,6 +1330,8 @@ async def generate(record, config):
             revision_payload={'draft':markdown,'review':feedback,'evidence':payload,
                 'latex_draft':(folder/'latex/body.tex').read_text() if provenance['layout_engine']==AI_LATEX_ENGINE else ''}
             revision_instructions=TEACHING+review_scope.instructions(scope)+'\n根据独立审查修订完整笔记，保留全部正确内容及图片引用。'
+            if figures_pending:
+                revision_instructions+='\n当前可用课件暂缺合适教学配图，不要新增任何 Markdown 图片链接 ![]() 或缺失配图提示。'
             atomic_json(folder/'revision-budget.json',request_budget(revision_instructions,revision_payload,config))
             require_budget(revision_instructions,revision_payload,config,label='审查修订材料',window=context_window_for(config,'summary'))
             revised=await request_ai_text(instructions=revision_instructions,
@@ -1319,6 +1349,9 @@ async def generate(record, config):
               'review_warning_count':review_details.get('warning_count',0)}
         if review_details.get('message'):
             note['review_warning'] = review_details['message']
+        if figures_pending:
+            note['figures_pending'] = True
+            note['figures_pending_reason'] = figures_pending_reason
         if report['status']=='skipped':note.update(review_enabled=False,review_policy='disabled_by_settings')
         if report.get('policy')=='pdf_failed':note.update(pdf_status='failed',pdf_error=report.get('error',''))
         atomic_json(folder/'proposed-note.json',note)
@@ -1363,7 +1396,7 @@ async def generate(record, config):
             if note.get('abstract_error'):record.metadata['ai_note_summary']['abstract_error']=note['abstract_error']
             record.save_all()
         finished=report['status'] in {'passed','skipped'}
-        stage(record,task,folder,'完成' if finished else '待处理',status='completed' if finished else 'pending')
+        stage(record,task,folder,('完成（暂缺配图）' if figures_pending else '完成') if finished else '待处理',status='completed' if finished else 'pending')
         record.metadata.pop('ai_note_summary_draft',None);record.save_metadata()
         return record.metadata['ai_note_summary']
     except BaseException as exc:
@@ -1407,6 +1440,8 @@ async def upgrade_pdf(record, config):
     note['material_version']=chapter_provenance(note['material_version'],record.metadata)
     images=json.loads((folder/'images.json').read_text()) if (folder/'images.json').exists() else []
     task_path=folder/'task.json';task=json.loads(task_path.read_text()) if task_path.exists() else None
+    if isinstance(ledger,dict) and (note.get('figures_pending') or (isinstance(task,dict) and task.get('figures_pending'))):
+        ledger={**ledger,'figures_required':False,'figures_pending':True}
     for repair_round in range(3):
         if task:stage(record,task,folder,'LaTeX 排版' if note['material_version']['layout_engine']==AI_LATEX_ENGINE else '生成 PDF',status='running')
         (pdf,export),latex_manifest=await export_note_pdf(note['summary'],folder,note['material_version'],config,ledger,package,images)

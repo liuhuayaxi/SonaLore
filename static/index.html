@@ -7,9 +7,9 @@
     <title>Qwen3-ASR · 本地语音工作台</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261119-paper"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261126-regen-materials" />
+    <link rel="modulepreload" href="/static/app.js?v=20261129-regenerate-materials" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
-    <link rel="stylesheet" href="/static/styles.css?v=20261117-modern-1" />
+    <link rel="stylesheet" href="/static/styles.css?v=20261129-regenerate-materials" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
     <link rel="stylesheet" href="/static/ui.css?v=20261119-paper" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
@@ -851,10 +851,28 @@
         <button id="closeRegenerateSummary" class="ghost-button" type="button">取消</button>
       </div>
       <div class="summary-prompt-body">
-        <label><input id="summaryCompleteMaterials" type="checkbox" />完整覆盖所选课件（用于补齐缺失录音；请先补选本节课件）</label>
+        <fieldset class="regenerate-materials-box">
+          <legend>本节使用的课件</legend>
+          <p id="regenerateMaterialHint" class="regenerate-materials-hint">正在读取课程资料…</p>
+          <div class="regenerate-material-modes" role="radiogroup" aria-label="课件选择方式">
+            <label class="regenerate-mode-option">
+              <input type="radio" name="regenerateMaterialMode" id="regenerateModeAuto" value="auto" />
+              <span><b>自动重新匹配</b><small>清空原固定范围，按当前课程资料库与转写内容重新匹配</small></span>
+            </label>
+            <label class="regenerate-mode-option">
+              <input type="radio" name="regenerateMaterialMode" id="regenerateModeManual" value="manual" />
+              <span><b>指定本节课件</b><small>仅使用下方勾选的课件（新补传的课件直接勾选即可）</small></span>
+            </label>
+          </div>
+          <div id="regenerateMaterialsList" class="regenerate-materials-list" aria-live="polite"></div>
+        </fieldset>
+        <label class="summary-checkbox-option">
+          <input id="summaryCompleteMaterials" type="checkbox" />
+          <span>完整覆盖所选课件<small>用于补齐缺失录音；仅在“指定本节课件”下生效</small></span>
+        </label>
         <label>
           <span>本次附加提示词 </span>
-          <textarea class="ui-field" id="summaryCustomPrompt" rows="5" placeholder="例如：重点整理第三章公式，并补充容易混淆的概念对比。"></textarea>
+          <textarea class="ui-field" id="summaryCustomPrompt" rows="4" placeholder="例如：重点整理第三章公式，并补充容易混淆的概念对比。"></textarea>
         </label>
         <div class="summary-prompt-actions">
           <button id="confirmRegenerateSummary" class="mini-button primary-mini-button" type="button">重新生成复习笔记</button>
@@ -960,6 +978,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261126-regen-materials" type="module"></script>
+    <script src="/static/app.js?v=20261129-regenerate-materials" type="module"></script>
   </body>
 </html>

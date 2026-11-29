@@ -265,11 +265,21 @@ async def generate_fast(record, config):
         report = pdf_failed_review(exc)
     mark('pdf')
 
+    figures_pending = not images and not package.get('sources')
+    figures_pending_reason = '暂缺配图：本节暂无匹配课件，待补传课件后重新生成' if figures_pending else ''
     note = {'summary': markdown, 'abstract': abstract_from(markdown), 'source': 'post_recording', 'created_at': local_now(), 'updated_at': local_now(),
             'review_package': relative, 'material_version': provenance, 'pdf_sha256': (export or {}).get('pdf_sha256'),
             'pdf_ready': report['status'] in {'passed','skipped'}, 'review_enabled': False, 'review_policy': 'disabled_by_settings',
             'source_map': {str(i): {'start': b['start'], 'end': b['end'], 'segment_ids': b.get('segment_ids', [])} for i, b in enumerate(blocks, 1)},
             'image_count': len(images), 'pipeline': VERSION}
+    if figures_pending:
+        note['figures_pending'] = True
+        note['figures_pending_reason'] = figures_pending_reason
+        task['figures_pending'] = True
+        task['figures_pending_reason'] = figures_pending_reason
+    else:
+        task.pop('figures_pending', None)
+        task.pop('figures_pending_reason', None)
     if report.get('policy') == 'pdf_failed':
         note.update(pdf_status='failed', pdf_error=report.get('error', ''))
     atomic_json(folder / 'proposed-note.json', note)
@@ -283,7 +293,7 @@ async def generate_fast(record, config):
     record.metadata['ai_note_summary'] = note
     record.save_all()
     mark('total')
-    stage(record, task, folder, '完成 · 未审核', status='completed')
+    stage(record, task, folder, '完成（暂缺配图）· 未审核' if figures_pending else '完成 · 未审核', status='completed')
     record.metadata.pop('ai_note_summary_draft', None)
     record.save_metadata()
     return note

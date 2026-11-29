@@ -145,7 +145,7 @@ function courseQueueDetails(task) {
     return `<article class="course-queue-item"><div class="course-queue-item-head"><b>${esc(item.title)}</b><span>${esc(item.state === 'running' ? '进行中' : item.state === 'paused' ? '已暂停' : '排队中')}</span></div><p>${esc(item.course || '')}${esc(window)}</p><div class="course-phases">${phases || `<small>${esc(item.message || '等待课程回放处理')}</small>`}</div></article>`;
   }).join('')}</div></details>`;
 }
-function taskStatus(task) { return task.recovered || task.display_status === 'recovered' ? '已恢复' : task.attention_kind === 'auto_review' ? '等待 AI 复核' : task.status === 'pending' && (task.attention_kind === 'review' || Number(task.review_required_blocks) > 0) ? '待核对' : labels[task.status] || task.status; }
+function taskStatus(task) { return task.recovered || task.display_status === 'recovered' ? '已恢复' : task.status === 'completed' && task.figures_pending ? '已完成 · 暂缺配图' : task.attention_kind === 'auto_review' ? '等待 AI 复核' : task.status === 'pending' && (task.attention_kind === 'review' || Number(task.review_required_blocks) > 0) ? '待核对' : labels[task.status] || task.status; }
 function taskActionLabel(task, action) { return task.type === 'course_queue' && ['continue', 'retry', 'pause', 'cancel'].includes(action) ? `${actionLabels[action]}课程队列` : actionLabels[action]; }
 function isReviewTask(task) { return task.status === 'pending' && task.attention_kind === 'review'; }
 function defaultBulkTasks(tasks) { return tasks.filter(task => !isReviewTask(task) && !task.is_context); }
@@ -198,6 +198,7 @@ function card(task, historical = false) {
     ${activity ? `<p class="task-ai-activity" role="status">${esc(activity.detail)}</p>` : ''}
     ${estimateLabel ? `<p class="task-estimate">${esc(estimateLabel)}</p>` : ''}
     ${error ? `<div class="task-error">${esc(error)}</div>` : ''}
+    ${task.figures_pending ? `<div class="task-notice">${esc(task.figures_pending_reason || '暂缺配图：待补传课件后重新生成补全配图')}</div>` : ''}
     ${!review && actions.length || task.result_url || task.download_url ? `${task.type === 'course_queue' && actions.length ? '<p class="task-queue-scope">队列操作会影响全部课次。</p>' : ''}<div class="task-actions">${review ? '' : buttons}
     ${task.result_url ? `<a href="${esc(task.result_url)}" class="${resultClass}${review ? ' primary' : ''}">${review ? '查看并核对' : task.type === 'course_queue' ? '打开课程回放' : task.family === 'ai' || task.type === 'upload' ? '查看笔记' : '查看课程文件'}</a>` : ''}${task.download_url ? `<a href="${esc(task.download_url)}" class="${resultClass}" download>下载 AI 友好 PDF</a>` : ''}</div>` : ''}
     ${review && actions.length ? `<details class="task-details task-reprocess" data-detail-key="reprocess"><summary>重新处理选项</summary><p>重新调用 AI 处理这些片段会使用当前已保存的配置，不会标记为已人工核对。</p><label>${select} 选择此步骤参与批量重新处理</label><div class="task-actions">${buttons}</div></details>` : ''}
@@ -228,18 +229,19 @@ function groupCard(group) {
   const phaseRail=view.steps?`<ol class="task-phase-rail" aria-label="笔记生成步骤">${view.steps.map((label,i)=>`<li data-state="${i<view.index?'done':i===view.index?'current':'next'}" ${i===view.index?'aria-current="step"':''}><i>${i<view.index?'✓':i+1}</i><span>${esc(label)}</span></li>`).join('')}</ol>`:'';
   const meter=view.percent!==null?`<progress class="task-progress focus-progress" value="${view.percent}" max="100" aria-label="${esc(task.label || '任务')}本阶段进度"></progress>`:'';
   const error=group.errors.length?`<p class="group-alert">${esc(friendlyError(current.find(t=>t.error) || {})) || `${group.errors.length} 个步骤需要处理，展开详情查看`}</p>`:'';
+  const figuresNotice=(!group.errors.length && group.status==='completed' && task.figures_pending)?`<p class="group-notice">${esc(task.figures_pending_reason || '暂缺配图：待补传课件后重新生成补全配图')}</p>`:'';
   return `<section class="task-group task-group-card" data-group-id="${esc(group.id)}" data-group-status="${esc(group.status)}" data-tone="${tone}">
     <header class="task-group-head"><div><p class="task-group-course">${esc(group.category || '本地资料')}</p><h3>${esc(group.title)}</h3></div><span class="group-status" data-tone="${tone}">${running?'<i class="live-dot"></i>':''}${esc(status)}</span></header>
     <div class="group-focus" data-id="${esc(task.id || '')}"><div class="focus-heading"><div><span class="focus-kind">${esc(task.label || '')}</span><p class="focus-stage">${esc(view.label)}</p></div><b class="focus-count">${esc(count)}</b></div>
     ${phaseRail}${meter}
     ${view.detail?`<p class="focus-note">${esc(view.detail)}</p>`:''}
     ${activity?.detail?`<p class="focus-note focus-live-detail" role="status">${esc(activity.detail)}</p>`:''}
-    <div class="focus-footer"><p class="focus-activity">${activity?`<i class="live-dot"></i>${esc(activity.label)}`:group.status==='paused'?'进度已保存，可随时继续':group.status==='completed'?'结果已保存':''}${time?`<span>${esc(time)}</span>`:''}</p><div class="focus-actions">
+    <div class="focus-footer"><p class="focus-activity">${activity?`<i class="live-dot"></i>${esc(activity.label)}`:group.status==='paused'?'进度已保存，可随时继续':group.status==='completed'?(task.figures_pending?'已按无图整理上线 · 暂缺配图':'结果已保存'):''}${time?`<span>${esc(time)}</span>`:''}</p><div class="focus-actions">
     ${regeneratePrimary?`<button data-action="regenerate" class="ui-button primary" ${state.busy?'disabled':''}>重新生成</button>`:''}
     ${primary && !review?`<button data-action="${primary}" class="ui-button ${primary==='continue' && !regeneratePrimary?'primary':''}" ${state.busy?'disabled':''}>${esc(actionLabels[primary])}</button>`:''}
     ${showRegenerate && !regeneratePrimary?`<button data-action="regenerate" class="ui-button" ${state.busy?'disabled':''}>重新生成</button>`:''}
     ${group.result_url?`<a class="ui-button ${review?'primary':''}" href="${esc(group.result_url)}">${review?'去核对':group.recording_id?'查看笔记':'查看结果'}</a>`:''}</div></div></div>
-    ${error}${running && group.review_count?`<p class="group-secondary">另有 ${group.review_count} 个校对步骤待核对，不影响当前处理</p>`:''}
+    ${error}${figuresNotice}${running && group.review_count?`<p class="group-secondary">另有 ${group.review_count} 个校对步骤待核对，不影响当前处理</p>`:''}
     <details class="group-details" data-detail-key="steps"><summary>任务详情<span>${current.length} 个当前步骤${history.length?` · ${history.length} 条历史`:''}</span></summary>
       ${current.map(t=>card(t)).join('')}
       ${group.context_tasks?.length?`<details class="task-details group-context" data-detail-key="queue-context"><summary>课程队列控制</summary>${group.context_tasks.map(contextQueueCard).join('')}</details>`:''}

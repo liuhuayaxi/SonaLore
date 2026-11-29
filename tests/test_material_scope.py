@@ -162,3 +162,13 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(ids, ["c4"])
         ids, _ = ms.choose(COURSE, {"c1": 1.0}, "第一章 半导体中光子与电子的互作用 1", coverage=cov(c1=(1.0, 1)))
         self.assertEqual(ids, ["c1"])
+
+    def test_missing_chapter_does_not_fall_back_to_other_chapters(self):
+        ids, rows = ms.choose(COURSE, {"c3": 0.6, "c4": 1.0}, "第五章 半导体探测器 1",
+                              coverage=cov(c3=(0.2, 4), c4=(0.8, 16)))
+        self.assertEqual(ids, [])
+        self.assertEqual(rows[0]["mode"], "missing_chapter")
+        self.assertIn("不从其他章节匹配", ms.summary(rows, "第五章 半导体探测器 1"))
+        ids_empty, rows_empty = ms.choose(COURSE, {}, "第五章 半导体探测器 1")
+        self.assertEqual(ids_empty, [])
+        self.assertEqual(rows_empty[0]["mode"], "missing_chapter")

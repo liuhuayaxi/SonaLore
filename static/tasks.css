@@ -195,6 +195,8 @@
 .focus-actions .ui-button { padding: 7px 13px; min-height: 34px; font-size: 12px; }
 .group-secondary { color: var(--muted); font-size: 12px; margin: -4px 0 16px; }
 .group-alert { margin: 0 0 16px; padding: 10px 12px; background: var(--danger-soft); color: var(--danger); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.group-notice { margin: 0 0 16px; padding: 10px 12px; background: var(--warning-soft); color: var(--warning); border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
+.task-card .task-notice { margin-top: 10px; }
 .group-details { border-top: 1px solid var(--line); }
 .group-details > summary { padding: 13px 0; color: var(--muted); font-size: 12px; }
 .group-details > summary > span { float: right; font-size: 11px; }

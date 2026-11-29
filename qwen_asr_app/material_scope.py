@@ -117,13 +117,23 @@ def choose(sources: list[dict], retrieval: dict[str, float], lesson_title: str =
         return [row["source_id"] for row in rows], rows
     order = sorted(rows, key=lambda r: (not r["chapter_match"], -(r["title_score"] >= 0.3), -r["retrieval_share"]))
     reliable = sum(r["votes"] for r in rows) >= COVERAGE_MIN_VOTES
-    if not any(r["retrieval_share"] for r in rows) and not any(r["chapter_match"] for r in rows):
+    if lesson_chapters and not intro_derived and not any(r["chapter_match"] for r in rows) and any(chapters(r["name"]) for r in rows):
+        chosen = [r for r in order if not chapters(r["name"]) and r["title_score"] >= 0.3]
+        if chosen:
+            mode = "lesson_match"
+        else:
+            for row in rows:
+                row["chosen"] = False
+                row["mode"] = "missing_chapter"
+                row["reasons"].append("当前课程资料中未找到本节对应章节课件，不从其他章节匹配")
+            return [], rows
+    elif not any(r["retrieval_share"] for r in rows) and not any(r["chapter_match"] for r in rows):
         # No usable signal at all: keep the old whole-course behaviour.
         for row in rows:
             row.update(chosen=True, mode="no_signal_all")
             row["reasons"].append("没有课次章节或转写检索信号，沿用全部课件")
         return [r["source_id"] for r in rows], rows
-    if any(r["chapter_match"] for r in rows):
+    elif any(r["chapter_match"] for r in rows):
         mode = "lesson_match"
         top = max(lesson_chapters, default=0)
         def keep(r):
@@ -193,6 +203,8 @@ def choose(sources: list[dict], retrieval: dict[str, float], lesson_title: str =
 
 def summary(rows: list[dict], lesson_title: str = "") -> str:
     chosen = [r["name"] for r in rows if r.get("chosen")]
+    if not chosen and any(r.get("mode") == "missing_chapter" for r in rows):
+        return f"按雨课堂课次「{lesson_title}」未找到对应章节课件，不从其他章节匹配（0/{len(rows)}）"
     head = (f"按雨课堂课次「{lesson_title}」" if lesson_title
             else "按转写段落覆盖" if any(r.get("mode") == "coverage" for r in rows) else "按转写检索")
     return f"{head}选用 {len(chosen)}/{len(rows)} 份课件：" + "、".join(chosen)

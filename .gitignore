@@ -51,3 +51,4 @@ yuketang-profile/
 
 # Private app state: settings, secrets, OAuth tokens, logins, backups, runtimes.
 /local-data/
+temp/

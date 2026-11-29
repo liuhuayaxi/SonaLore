@@ -8,6 +8,7 @@ import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=
 import { createNoteAutosave } from "./js/note-autosave.js?v=20260923-upgrade-1";
 import { downloadNotePdf } from "./js/note-download.js?v=20261031";
 import { chapterValue, chapterLabel, createChapterControls } from './js/recording-chapters.js?v=20261031-browser-fixes-2';
+import { createRegenerateMaterialsController } from './js/regenerate-materials.js?v=20261129-regenerate-materials';
 import { DEFAULT_NOTE_SUMMARY_PROMPT } from "./js/default-prompts.js?v=20261015-learning-scope-1";
 import { resample } from "./js/audio.js";
 import { createSummaryView } from "./js/summary-view.js?v=20261119-paper";
@@ -1120,6 +1121,7 @@ function renderLibrary() {
         ${hasSummary ? "" : canRegenerateAbstract ? `<button class="library-regenerate-abstract" type="button">重新生成短摘要</button>` : `<button class="library-generate-summary" type="button" ${canGenerateSummary ? "" : "disabled"}>生成课后复习笔记</button>`}
       </div>
       ${record.ideashell_auto_push ? `<p class="library-card-meta" role="status">${escapeHtml(autoPushLabel(record))}</p>` : ''}
+      ${record.ai_note_summary?.figures_pending ? `<p class="library-card-meta library-card-warning" role="status">${escapeHtml(record.ai_note_summary.figures_pending_reason || '暂缺配图 · 待补课件后可点击“重新生成复习笔记”补全')}</p>` : ''}
       ${!summaryBusy && record.ai_note_summary?.title_error ? `<p class="library-card-meta">自动取名未完成：${escapeHtml(record.ai_note_summary.title_error)}。可点击“AI 取名”重试。</p>` : ""}
       <div class="library-card-actions">
         <input class="library-title-input" value="${escapeHtml(record.title || "")}" aria-label="录音名称" />
@@ -1185,6 +1187,7 @@ function automaticSummaryPayload(record) {
 
 function summaryCompletionMessage(summary) {
   const notices = [];
+  if (summary.figures_pending) notices.push("暂缺配图，待补传课件后可点击“重新生成”补全");
   if (summary.abstract_error) notices.push(`课堂记录短摘要生成失败：${summary.abstract_error}`);
   if (summary.title_error) notices.push(`自动取名未完成，可点击“AI 取名”重试：${summary.title_error}`);
   return notices.length ? `课后复习笔记已保存；${notices.join("；")}` : "课后复习笔记已保存，名称已自动更新";
@@ -1277,6 +1280,7 @@ async function generateLibrarySummary(record, card = null, promptOverrides = {})
     });
     const accepted = await response.json();
     if (!response.ok) throw new Error(accepted.detail || "课后复习笔记生成失败");
+    promptOverrides.onAccepted?.(accepted);
     const payload = await waitForSummaryJob(record.id);
     if (!payload.summary?.summary) throw new Error("后台返回了空的课后复习笔记");
     if (state.noteSession?.id === record.id) {
@@ -1340,14 +1344,24 @@ async function generateLibraryAbstract(record, card = null) {
   }
 }
 
+const regenerateMaterials = createRegenerateMaterialsController({
+  hintEl: $("#regenerateMaterialHint"),
+  modeAutoEl: $("#regenerateModeAuto"),
+  modeManualEl: $("#regenerateModeManual"),
+  listEl: $("#regenerateMaterialsList"),
+  completeCheckboxEl: $("#summaryCompleteMaterials"),
+  confirmButtonEl: els.confirmRegenerateSummary,
+});
+
 function openRegenerateSummary(record) {
   state.regenerateRecord = record;
   els.regenerateSummaryTitle.textContent = `${record.category || "未分类"} · ${record.title || "未命名录音"}`;
   els.summarySystemPrompt.value = els.summarySystemPrompt.value.trim() || DEFAULT_NOTE_SUMMARY_PROMPT;
   els.abstractPrompt.value = els.abstractPrompt.value.trim() || DEFAULT_NOTE_ABSTRACT_PROMPT;
   els.summaryCustomPrompt.value = "";
-  $('#summaryCompleteMaterials').checked = false;
+  $("#summaryCompleteMaterials").checked = false;
   if (!els.regenerateSummaryDialog.open) els.regenerateSummaryDialog.showModal();
+  void regenerateMaterials.open(record);
 }
 
 async function generateLibraryTitle(record, card) {
@@ -1586,8 +1600,9 @@ function renderNoteSummary(session) {
       : session.ideashell_sync?.note_id ? " · 已关联 IdeaShell" : "";
     const abstractNotice = summary.abstract_error ? ` · 课堂记录短摘要失败：${summary.abstract_error}` : "";
     const titleNotice = summary.title_error ? " · 自动取名未完成，可在课堂记录点击“AI 取名”重试" : "";
+    const figuresNotice = summary.figures_pending ? " · 暂缺配图（待补课件后重新生成）" : "";
     const reviewNotice = summary.pdf_ready === true ? ' · 下载时核验当前 PDF' : ' · PDF 需要重新生成，下载时自动处理';
-    els.noteSummaryHint.textContent = `图文复习笔记${edited}${syncState}${abstractNotice}${titleNotice}${reviewNotice}${summary.updated_at ? ` · ${new Date(summary.updated_at).toLocaleString()}` : ""}`;
+    els.noteSummaryHint.textContent = `图文复习笔记${edited}${syncState}${figuresNotice}${abstractNotice}${titleNotice}${reviewNotice}${summary.updated_at ? ` · ${new Date(summary.updated_at).toLocaleString()}` : ""}`;
   } else {
     els.noteSummaryHint.textContent = summary.abstract_error
       ? `详细总结已保存，但课堂记录短摘要生成失败：${summary.abstract_error}`
@@ -2659,18 +2674,50 @@ els.confirmRegenerateSummary.addEventListener("click", async () => {
     toast("课后复习笔记提示词不能为空", 4200);
     return;
   }
+  const materialPlan = regenerateMaterials.resolveSubmit();
+  if (!materialPlan.ok) {
+    toast(materialPlan.error, 4800);
+    return;
+  }
   saveApiSettings();
-  const result = await generateLibrarySummary(record, null, {
+  if (Array.isArray(materialPlan.saveManualIds)) {
+    const originalText = els.confirmRegenerateSummary.textContent;
+    els.confirmRegenerateSummary.disabled = true;
+    els.confirmRegenerateSummary.textContent = "保存课件选择…";
+    try {
+      const response = await fetch(`/api/recordings/${encodeURIComponent(record.id)}/review-materials`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ material_ids: materialPlan.saveManualIds }),
+      });
+      const saved = await response.json();
+      if (!response.ok) throw new Error(saved.detail || "保存本节课件失败");
+      record.review_material_ids = materialPlan.saveManualIds;
+      if (state.noteSession?.id === record.id) state.noteSession.review_material_ids = materialPlan.saveManualIds;
+    } catch (error) {
+      toast(error.message || "保存本节课件失败", 4800);
+      els.confirmRegenerateSummary.disabled = false;
+      els.confirmRegenerateSummary.textContent = originalText;
+      return;
+    } finally {
+      els.confirmRegenerateSummary.disabled = false;
+      els.confirmRegenerateSummary.textContent = originalText;
+    }
+  }
+  await generateLibrarySummary(record, null, {
+    ...materialPlan.summaryOptions,
     systemPrompt,
     customPrompt: els.summaryCustomPrompt.value.trim(),
-    completeMaterials: $('#summaryCompleteMaterials').checked,
-    regenerate: true,
     button: els.confirmRegenerateSummary,
+    onAccepted: () => {
+      if (state.regenerateRecord?.id === record.id) {
+        els.regenerateSummaryDialog.close();
+        state.regenerateRecord = null;
+      }
+      void loadLibrary();
+      toast("已开始重新生成复习笔记，可在顶部“任务中心”查看进度", 4500);
+    },
   });
-  if (result) {
-    els.regenerateSummaryDialog.close();
-    state.regenerateRecord = null;
-  }
 });
 els.closeNoteDialog.addEventListener("click", closeNoteDialog);
 recordingDiscard = createRecordingDiscard({

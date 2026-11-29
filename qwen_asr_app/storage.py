@@ -1026,8 +1026,8 @@ class RecordingRecord:
                       downloads={name.replace('-', '_'): f'/api/recordings/{self.id}/download/{name}'
                                  for name in ('bundle', 'audio', 'transcript', 'raw-transcript', 'corrected-transcript', 'ai-summary', 'json')})
         for name, fields in {
-            'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'pdf_ready','review_enabled','review_warning','image_count'),
-            'summary_job': ('status', 'error', 'resume_stage', 'updated_at'),
+            'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'pdf_ready','review_enabled','review_warning','image_count','figures_pending','figures_pending_reason'),
+            'summary_job': ('status', 'error', 'resume_stage', 'updated_at', 'figures_pending', 'figures_pending_reason'),
             'finalization': ('status', 'error', 'updated_at'),
             'batch_progress': ('stage', 'message', 'progress', 'percent'),
             'ideashell_sync': ('status', 'note_id', 'note_ids', 'server_url', 'last_pushed_at'),
