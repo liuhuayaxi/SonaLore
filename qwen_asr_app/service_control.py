@@ -95,8 +95,11 @@ def request(name, path, method='GET', token=None, timeout=3):
 
 def process_snapshot():
     """OS evidence remains available even when the HTTP event loop is stuck."""
+    # lstart follows the caller's locale ("日 11月/29 …" in a Chinese
+    # terminal); the saved identity is always the C-locale form.
     output = subprocess.check_output(
-        ['/bin/ps', '-axo', 'pid=,ppid=,stat=,lstart=,command='], text=True, timeout=2)
+        ['/bin/ps', '-axo', 'pid=,ppid=,stat=,lstart=,command='], text=True, timeout=2,
+        env={**os.environ, 'LC_ALL': 'C', 'LANG': 'C'})
     rows = {}
     for line in output.splitlines():
         fields = line.split(None, 8)
@@ -216,12 +219,16 @@ def stop_services(instances):
         print('QwenASR 已停止。')
         return
     # Best-effort persistence is bounded and cannot prevent process termination.
+    responsive = False
     for name, saved in owned.values():
         try:
             request(name, '/api/service/request-stop', 'POST', saved['token'], timeout=.5)
+            responsive = True
         except (OSError, ValueError):
             pass
-    forced = terminate_processes(owned, snapshot)
+    # Only a server that answered can use uvicorn's graceful window; a stuck
+    # one gets the short window before SIGKILL.
+    forced = terminate_processes(owned, snapshot, GRACE_SECONDS if responsive else 2)
     # The event loop may have been too stuck to persist /request-stop. Only
     # touch this journal after all owned writers are gone, retaining all items.
     queue_path = PRIVATE_ROOT / 'smartclass' / 'queue.json'
