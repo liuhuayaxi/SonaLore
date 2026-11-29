@@ -275,6 +275,7 @@ async function refresh() {
       if (new URLSearchParams(location.search).has('returnTo')) $('accountDetails').open = true;
       $('accountLabel').textContent = s.identity?.name && s.authenticated ? '账号已连接 · ' + s.identity.name : '统一身份认证';
       window.courseStatus = s;
+      import('/static/js/notifications.js?v=20261129-notify').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
       renderCourseState(s);
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;

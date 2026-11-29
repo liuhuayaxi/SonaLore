@@ -23,7 +23,10 @@ class YuketangService:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.after_job = None
         self.job: dict[str, Any] = self._load_job()
+        from .auto_sync import AutoSync
+        self.auto_sync = AutoSync(self)
 
     def _load_job(self) -> dict[str, Any]:
         try:
@@ -65,6 +68,7 @@ class YuketangService:
         except ImportError:
             result["playwright"] = False
         result["login"] = self.login_state()
+        result["auto_sync"] = self.auto_sync.public()
         if category is not None:
             classrooms = []
             for item in self.store.classrooms_for(category):
@@ -119,6 +123,12 @@ class YuketangService:
                     self._update(status="login_required" if login else "failed", error=safe_error(exc),
                                  missing_playwright=isinstance(exc, PlaywrightMissing), finished_at=now_iso(),
                                  message=safe_error(exc))
+                finally:
+                    if self.after_job:
+                        try:
+                            self.after_job(kind, self.job.get("status", ""))
+                        except Exception:
+                            pass
             self._thread = threading.Thread(target=run, name=f"yuketang-{kind}", daemon=True)
             self._thread.start()
             return self.job

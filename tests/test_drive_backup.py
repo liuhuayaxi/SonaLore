@@ -358,11 +358,16 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(set(self.fake.files), ids)
             self.assertNotIn('tokens', self.manager.state)
 
-    async def test_manual_stop_disables_automatic_and_maintenance_blocks_start(self):
+    async def test_stop_keeps_automatic_and_explicit_toggle_disables_it(self):
         self.connect()
         self.manager.state['options']['automatic'] = True
         await self.manager.stop()
+        self.assertTrue(self.manager.state['options']['automatic'])
+        await self.manager.disable_automatic()
         self.assertFalse(self.manager.state['options']['automatic'])
+
+    async def test_maintenance_blocks_start(self):
+        self.connect()
         self.manager.can_run = lambda: False
         with self.assertRaises(DriveError):
             self.manager.start()

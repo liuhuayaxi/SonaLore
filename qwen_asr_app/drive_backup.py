@@ -700,8 +700,13 @@ class DriveBackup:
             self.save()
             self.next_run = time.monotonic() + self.state["options"]["interval_minutes"] * 60
 
-    async def stop(self):
+    async def disable_automatic(self):
         self.state["options"]["automatic"] = False
+        self.schedule_changed.set()
+        self.save()
+
+    async def stop(self):
+        # Stops only the current run; the automatic schedule stays on (use disable_automatic to turn it off).
         if self.busy:
             self.stop_requested = True
             self.job["status"] = "stopping"
@@ -799,6 +804,8 @@ def drive_backup_router(manager):
                     return manager.start(sample=action == "test")
                 elif action == "stop":
                     await manager.stop()
+                elif action == "auto-off":
+                    await manager.disable_automatic()
                 else:
                     raise HTTPException(404, "未找到云盘操作")
                 return manager.public()
