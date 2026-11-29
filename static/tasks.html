@@ -50,7 +50,7 @@
           <button id="refreshTasks" class="ui-button">刷新</button>
         </div></div>
         <details class="task-management"><summary>批量与历史管理</summary>
-        <div class="task-bulk"><label><input id="selectAll" type="checkbox"> 全选当前处理步骤</label><span id="selectionCount">可选择具体步骤批量处理</span><div><button data-bulk="continue" class="ui-button" disabled>继续</button><button data-bulk="pause" class="ui-button" disabled>暂停</button><button data-bulk="retry" class="ui-button" disabled>重试</button><button data-bulk="cancel" class="ui-button danger" disabled>取消</button><details class="task-history-tools"><summary>历史记录管理</summary><button id="retryFailed" class="ui-button primary" type="button">重试当前失败步骤</button><button id="clearCompleted" class="ui-button" type="button">收起当前结果中的已完成记录</button><button id="restoreCompleted" class="ui-button" type="button" hidden>恢复刚收起的记录</button></details></div></div>
+        <div class="task-bulk"><label><input id="selectAll" type="checkbox"> 全选当前处理步骤</label><span id="selectionCount">可选择具体步骤批量处理</span><div><button data-bulk="continue" class="ui-button" disabled>继续</button><button data-bulk="pause" class="ui-button" disabled>暂停</button><button data-bulk="retry" class="ui-button" disabled>重试</button><button data-bulk="cancel" class="ui-button danger" disabled>取消</button><button id="resumeAll" class="ui-button primary" type="button" hidden>全部继续</button><details class="task-history-tools"><summary>历史记录管理</summary><button id="retryFailed" class="ui-button primary" type="button">重试当前失败步骤</button><button id="clearCompleted" class="ui-button" type="button">收起当前结果中的已完成记录</button><button id="restoreCompleted" class="ui-button" type="button" hidden>恢复刚收起的记录</button></details></div></div>
         </details>
         <p id="loadError" class="task-notice error" role="alert" hidden></p>
         <p id="sourceWarning" class="task-notice" role="status" hidden></p>
@@ -67,6 +67,6 @@
   </dialog>
   <div id="toast" class="task-toast" role="status" hidden></div>
   <script type="module" src="/static/js/settings-bridge.js?v=20261111-current-surface"></script>
-  <script type="module" src="/static/js/tasks.js?v=20261128-no-figures-note"></script>
+  <script type="module" src="/static/js/tasks.js?v=20261129-resume-all"></script>
 </body>
 </html>

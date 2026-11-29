@@ -155,6 +155,10 @@ async def lifespan(_: FastAPI):
                 lambda ident: ident in record_operations or ident in finalization_tasks or ident in running_batch_ids or recording_discard.busy(ident),
                 claim=backlog_record_claim,on_completed=backlog_completed,on_idle=schedule_memory_cleanup))
             correction_recovery=asyncio.create_task(resume_correction_verifications())
+            from qwen_asr_app.auto_resume import AutoResume, realtime_lease_active
+            auto_resume=asyncio.create_task(AutoResume(lambda: task_center.snapshot(), lambda p,t: task_center.perform(p,t),
+                lambda: bool(live_sessions or record_operations or model_manager.active_jobs or realtime_lease_active()
+                             or (recording_store.active and recording_store.active.metadata.get('status')=='active'))).run())
             if os.getenv('QWEN_ASR_PREVIEW') != '1':
                 await ideashell_auto_push.start()
             try:
@@ -163,8 +167,8 @@ async def lifespan(_: FastAPI):
                 await ideashell_auto_push.close()
                 await drive_backup_manager.close()
                 backlog.cancel()
-                correction_recovery.cancel()
-                await asyncio.gather(backlog,correction_recovery,return_exceptions=True)
+                correction_recovery.cancel();auto_resume.cancel()
+                await asyncio.gather(backlog,correction_recovery,auto_resume,return_exceptions=True)
                 await recording_discard.close()
                 intelligence_service = getattr(intelligence_router, 'intelligence_service', None)
                 if intelligence_service and hasattr(intelligence_service, 'close'):
@@ -4726,7 +4730,8 @@ app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 from qwen_asr_app.knowledge.task_adapter import IntelligenceTasks
 intelligence_tasks = IntelligenceTasks(knowledge_service, intelligence_router.intelligence_service, recording_store)
-app.include_router(task_center_router(compact_ai_tasks, ai_task_action, course_file_api, pdf_jobs, upload_jobs, intelligence_tasks))
+task_center = task_center_router(compact_ai_tasks, ai_task_action, course_file_api, pdf_jobs, upload_jobs, intelligence_tasks)
+app.include_router(task_center)
 
 
 from qwen_asr_app.note_routes import note_router

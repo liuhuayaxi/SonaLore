@@ -121,3 +121,15 @@ export function progressGroups(groups) {
   const running=group=>(group.current_tasks||[]).some(t=>activeStatuses.has(t.status));
   return groups.toSorted((a,b)=>Number(running(b))-Number(running(a)));
 }
+
+// "全部继续": only interrupted/failed steps that can continue; paused and cancelled
+// steps are the user's decision and keep their own status, so they never match.
+export function resumeAllTargets(tasks) {
+  return tasks.filter(task => !task.is_context && ['interrupted', 'failed', 'error'].includes(task.status) && (task.actions || []).includes('continue'));
+}
+
+// 409 + Retry-After means the owner is busy right now; wait that long (1–15 s).
+export function retryAfterMs(value) {
+  const seconds = Number(value);
+  return Math.min(15, Math.max(1, Number.isFinite(seconds) && seconds > 0 ? seconds : 3)) * 1000;
+}

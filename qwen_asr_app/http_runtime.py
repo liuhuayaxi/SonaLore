@@ -192,8 +192,18 @@ class IdleServer(uvicorn.Server):
             except asyncio.TimeoutError:pass
             counter=(counter+10)%864000
 
+    def drain_streams(self):
+        """End long-lived SSE streams so graceful shutdown need not wait for the timeout."""
+        watcher=getattr(sys.modules.get(str(self.config.app).split(':',1)[0]),'library_watch',None)
+        if watcher is None:return
+        watcher.draining=True
+        for channel in tuple(watcher.listeners):
+            if channel.empty():channel.put_nowait(watcher.revision)
+
     def handle_exit(self,sig,frame):
         self.standby_cancelled=True
+        try:self.drain_streams()
+        except Exception:pass
         super().handle_exit(sig,frame)
         event=getattr(self,'_exit_event',None)
         if event is not None:event.set()
@@ -204,8 +214,12 @@ def run(args):
     from .standby import mode
     mode_path=PRIVATE_ROOT/'services/mode.json';mode_path.parent.mkdir(parents=True,exist_ok=True)
     mode(mode_path,'active')
-    config=uvicorn.Config(args.app,host=args.host,port=args.port,http='h11',
+    from .log_setup import log_config,install_print_timestamps
+    config=uvicorn.Config(args.app,host=args.host,port=args.port,http='h11',log_config=log_config(),
                           timeout_graceful_shutdown=args.timeout_graceful_shutdown)
+    # After uvicorn bound its handlers to the raw streams: its lines carry the
+    # formatter's timestamp, application prints get the wrapper's.
+    install_print_timestamps()
     server=IdleServer(config)
     descriptor=os.environ.pop('QWEN_ASR_LISTEN_FD','')
     sockets=[socket.socket(fileno=int(descriptor))] if descriptor else None
