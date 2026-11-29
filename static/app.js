@@ -15,6 +15,7 @@ import { createSummaryView } from "./js/summary-view.js?v=20261119-paper";
 import { createTranscriptView } from "./js/transcript-view.js?v=20261031-browser-fixes-1";
 import { createRecordingDiscard } from "./js/recording-discard.js?v=20261015-reader-math-scope-8";
 import { IDEASHELL_SERVERS, normalizeIdeashellServer } from "./js/ideashell-config.js?v=20261007";
+import { autoPushLabel, createEditAutoPushToggle, ideashellConnected } from "./js/ideashell-push-status.js?v=20261129-edit-push";
 import { createMineruSettings } from "./js/mineru-settings.js?v=20261031-browser-fixes-1";
 import { createInferenceSettings } from "./js/inference-settings.js?v=20261015-illustrated-windows";
 import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=20261031-browser-fixes-1";
@@ -191,7 +192,8 @@ const noteAutosave = createNoteAutosave({
     els.noteSummaryEditor.dataset.savedValue = doc.savedInput;
     els.downloadNoteSummary.href = state.noteSession.downloads?.ai_summary || "#";
     els.downloadNoteSummary.classList.remove("disabled-download");
-    els.noteSummaryHint.textContent = `修改已保存到本机${state.noteSession.ideashell_sync?.note_id ? " · 有尚未推送的修改" : ""}`;
+    els.noteSummaryHint.textContent = `修改已保存到本机${state.noteSession.ideashell_sync?.note_id ? " · 有尚未推送的修改" : ""}${autoPushLabel(state.noteSession) ? ` · ${autoPushLabel(state.noteSession)}` : ""}`;
+    els.pushNoteSummary.title = autoPushLabel(state.noteSession);
   },
 });
 
@@ -1058,14 +1060,6 @@ function courseReplayLinks(record) {
   }));
 }
 
-function autoPushLabel(record) {
-  const push = record.ideashell_auto_push;
-  const labels = {queued:'笔记已保存，等待自动推送到闪念贝壳', running:'正在自动推送到闪念贝壳',
-    waiting_retry:'自动推送暂未完成，将在后台重试', completed:'已自动推送总结＋精修原文到闪念贝壳',
-    failed:'自动推送未完成，可使用推送按钮处理'};
-  return push ? (labels[push.status] || '') + (push.error ? `：${push.error}` : '') : '';
-}
-
 function renderLibrary() {
   const category = els.libraryCategory.value;
   const categoryRecords = state.library.filter((record) => !category || record.category === category);
@@ -1114,7 +1108,7 @@ function renderLibrary() {
         <p>${summaryBusy ? "课后复习笔记正在后台生成，刷新或关闭网页后仍会继续。" : summaryFailure ? `上次生成未完成：${escapeHtml(summaryFailure)}。可点击重新生成，已有笔记仍保留。` : hasSummary ? escapeHtml(record.library_summary) : summaryError ? `短摘要生成失败：${escapeHtml(summaryError)}` : detailedSummary ? "课后复习笔记已生成，但课堂记录短摘要尚未生成。" : "尚未生成，可重新生成课后复习笔记。"}</p>
         ${hasSummary ? "" : canRegenerateAbstract ? `<button class="library-regenerate-abstract" type="button">重新生成短摘要</button>` : `<button class="library-generate-summary" type="button" ${canGenerateSummary ? "" : "disabled"}>生成课后复习笔记</button>`}
       </div>
-      ${record.ideashell_auto_push ? `<p class="library-card-meta" role="status">${escapeHtml(autoPushLabel(record))}</p>` : ''}
+      ${autoPushLabel(record) ? `<p class="library-card-meta" role="status">${escapeHtml(autoPushLabel(record))}</p>` : ''}
       ${record.ai_note_summary?.figures_pending ? `<p class="library-card-meta library-card-warning" role="status">${escapeHtml(record.ai_note_summary.figures_pending_reason || '暂缺配图 · 待补课件后可点击“重新生成复习笔记”补全')}</p>` : ''}
       ${!summaryBusy && record.ai_note_summary?.title_error ? `<p class="library-card-meta">自动取名未完成：${escapeHtml(record.ai_note_summary.title_error)}。可点击“AI 取名”重试。</p>` : ""}
       <div class="library-card-actions">
@@ -1125,7 +1119,7 @@ function renderLibrary() {
         <input class="library-chapter-input" value="${escapeHtml(chapterValue(record))}" data-original="${escapeHtml(chapterValue(record))}" maxlength="500" placeholder="章节待确认；跨章用；分隔" aria-label="所属章节" />
         <button class="library-save" type="button" ${canEdit ? "" : "disabled"}>保存名称、分类与章节</button>
         <button class="library-open" type="button">查看笔记</button>
-        <button class="library-sync" type="button" ${canEdit ? "" : "disabled"}>${syncLabel}</button>
+        <button class="library-sync" type="button" title="${escapeHtml(autoPushLabel(record))}" ${canEdit ? "" : "disabled"}>${syncLabel}</button>
         ${["interrupted", "failed"].includes(record.status) ? '<button class="library-resume" type="button">继续处理</button>' : ""}
         <button class="library-delete" type="button" ${canEdit ? "" : "disabled"}>删除</button>
       </div>
@@ -1605,7 +1599,8 @@ function renderNoteSummary(session) {
   else if (["failed", "interrupted"].includes(session.summary_job?.status)) {
     els.noteSummaryHint.textContent = `上次生成未完成：${session.summary_job.error || "任务中断"}；已有笔记保留，可重新生成`;
   }
-  if (session.ideashell_auto_push) els.noteSummaryHint.textContent += ` · ${autoPushLabel(session)}`;
+  if (autoPushLabel(session)) els.noteSummaryHint.textContent += ` · ${autoPushLabel(session)}`;
+  els.pushNoteSummary.title = autoPushLabel(session);
 }
 
 els.downloadNoteSummary.addEventListener('click', async event => {
@@ -1886,7 +1881,7 @@ async function confirmPush() {
   $("#pushDestination").disabled = true;
   try {
     const serverUrl = ideashellServerForRecord(record);
-    await ensureIdeashellConnected(serverUrl);
+    if (!await ideashellConnected(serverUrl)) await ensureIdeashellConnected(serverUrl);
     const response = await fetch(`/api/recordings/${encodeURIComponent(record.id)}/ideashell/push`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1928,7 +1923,7 @@ async function pullNoteSummaryFromIdeashell() {
   els.pullNoteSummary.textContent = "拉取中…";
   try {
     const serverUrl = ideashellServerForRecord(session);
-    await ensureIdeashellConnected(serverUrl);
+    if (!await ideashellConnected(serverUrl)) await ensureIdeashellConnected(serverUrl);
     const response = await fetch(`/api/recordings/${encodeURIComponent(session.id)}/ideashell/pull`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ server_url: serverUrl }),
@@ -2786,6 +2781,7 @@ els.connectIdeashell.addEventListener("click", async () => {
     toast(error.message, 6200);
   } finally { els.connectIdeashell.disabled = false; }
 });
+createEditAutoPushToggle($("#ideashellEditAutoPush"), $("#ideashellEditAutoPushLabel"), {notify: message => toast(message, 4200)});
 els.ideashellRegion.addEventListener("change", () => {
   localStorage.setItem(IDEASHELL_STORAGE_KEY, JSON.stringify({ region: els.ideashellRegion.value }));
   loadIdeashellStatus();

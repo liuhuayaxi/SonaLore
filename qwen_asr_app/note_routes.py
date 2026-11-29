@@ -68,6 +68,8 @@ def note_router(store, recording_operation):
         # keeps the displaced current version through _persisted_note.
         record.metadata['ai_note_summary'] = dict(previous)
         summary = record.update_note_summary(previous['summary'], source='restored')
+        from .ideashell_edit_push import note_edited
+        note_edited(record)
         return {'summary': summary, 'session': record.public()}
 
     @router.get('/api/recordings/{session_id}/playback')

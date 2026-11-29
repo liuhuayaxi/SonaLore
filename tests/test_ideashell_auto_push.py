@@ -69,6 +69,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
     async def test_automatic_payload_uses_combined_text_without_audio(self):
         import app
         self.record.metadata['ideashell_sync'] = {'server_url': 'https://mcp.ideashell.cn/mcp'}
+        self.record.segments = [{'id': 1, 'raw': '课堂原文', 'start': 0, 'end': 1}]  # combined needs a transcript
         preview = AsyncMock(return_value={'digest': 'text', 'assets_digest': 'images'})
         push = AsyncMock(return_value={'synced': True})
         with patch.object(app.recording_store, 'find', return_value=self.record), \

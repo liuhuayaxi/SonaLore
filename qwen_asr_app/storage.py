@@ -1030,7 +1030,7 @@ class RecordingRecord:
             'finalization': ('status', 'error', 'updated_at'),
             'batch_progress': ('stage', 'message', 'progress', 'percent'),
             'ideashell_sync': ('status', 'note_id', 'note_ids', 'server_url', 'last_pushed_at'),
-            'ideashell_auto_push': ('status', 'error', 'attempts', 'updated_at'),
+            'ideashell_auto_push': ('status', 'error', 'attempts', 'updated_at', 'kind', 'due_at', 'quiet_seconds'),
         }.items():
             value = self.metadata.get(name)
             if isinstance(value, dict):
@@ -1080,10 +1080,12 @@ class RecordingRecord:
 
     def relocate(self, directory: Path, title: str, category: str) -> None:
         old_directory = self.directory
+        # Saving an unchanged name/course leaves the linked IdeaShell note as is.
+        changed = (self.metadata.get("title"), self.metadata.get("category")) != (title, category)
         self.metadata["title"] = title
         self.metadata["category"] = category
         sync = self.metadata.get("ideashell_sync")
-        if isinstance(sync, dict) and sync.get("note_id"):
+        if isinstance(sync, dict) and sync.get("note_id") and changed:
             sync["status"] = "local_changes"
         self.metadata["updated_at"] = local_now()
         self.save_all()

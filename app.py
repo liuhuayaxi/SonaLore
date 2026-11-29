@@ -343,7 +343,7 @@ def standby_context():
     if drive.state['options']['automatic'] and drive.public()['connected']:
         deadlines['drive']=time.time()+max(0,drive.next_run-time.monotonic())
     for item in ideashell_auto_push.items:
-        if item['status']=='waiting_retry':deadlines['push:'+item['id']]=item['next_attempt']
+        if item['status'] in {'waiting_retry','queued'} and item.get('next_attempt'):deadlines['push:'+item['id']]=item['next_attempt']
     for record in recording_store.iter_records():
         package=(record.metadata.get('ai_note_summary') or {}).get('review_package')
         if package:
@@ -2289,6 +2289,8 @@ def change_library_category(category: str, name: str | None = None) -> dict[str,
         except (OSError, ValueError) as exc:
             print(f"雨课堂课程绑定未能随分类更新：{exc}", flush=True)
     for record in records:
+        if name != category and record.metadata.get("category") == category:  # moved to another course
+            ideashell_edit_push.note_edited(recording_store.find(record.id))
         course_stream_manager.jobs.pop(record.id, None)
         session = live_sessions.pop(record.id, None)
         if session is not None:
@@ -2344,6 +2346,7 @@ async def update_recording(session_id: str, payload: dict[str, Any] = Body(...))
         updated = recording_store.update(session_id, title, category) if ('title' in payload or 'category' in payload) else record
         if chapter is not None:
             save_chapter_fields(updated, chapter)
+        ideashell_edit_push.note_edited(updated)
         return {"session": updated.public(), **app_settings.public()}
     except (ValueError, TypeError, OSError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2389,6 +2392,7 @@ async def generate_title(session_id: str, payload: dict[str, Any] = Body(...)) -
         result = {"title": title, "summary": summary, "summary_source": "ai"}
         if payload.get("apply") is True:
             updated = apply_recording_title(record, title)
+            ideashell_edit_push.note_edited(updated)
             result["session"] = updated.public(include_segments=False)
         return result
     except ValueError as exc:
@@ -2971,6 +2975,7 @@ async def save_recording_summary(
             })
     try:
         summary = record.update_note_summary(str(payload.get("summary") or ""))
+        ideashell_edit_push.note_edited(record)
         return {"summary": summary, "session": record.public(include_segments=False)}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -3265,18 +3270,28 @@ async def auto_push_generated_note(session_id: str, generation_id: str = '') -> 
         if len(saved) != 1:
             raise ValueError('请先在设置中连接闪念贝壳；自动推送需要已授权的区域')
         server = saved[0]
-    payload = {'content_mode': 'combined', 'include_audio': False, 'server_url': server,
+    # Keep the user's last pushed layout; a courseware-only note has no transcript to combine.
+    mode = sync.get('content_mode') if sync.get('content_mode') in {'combined', 'summary', 'transcript'} else (
+        'combined' if transcript_blocks(record) else 'summary')
+    payload = {'content_mode': mode, 'include_audio': False, 'server_url': server,
                '_auto_generation_id': generation_id}
-    preview = await preview_ideashell_push(session_id, payload)
+    try:
+        preview = await preview_ideashell_push(session_id, payload)
+    except HTTPException as exc:
+        if exc.status_code == 400:  # compose/prepare rejected the note itself
+            raise PermanentPushError(exc.detail) from exc
+        raise
     return await push_recording_summary_to_ideashell(session_id, {
         **payload, 'preview_digest': preview['digest'], 'assets_digest': preview['assets_digest'],
         'audio_sha256s': [],
     })
 
 
-from qwen_asr_app.ideashell_auto_push import AutoPushQueue
+from qwen_asr_app.ideashell_auto_push import AutoPushQueue, PermanentPushError
 ideashell_auto_push = AutoPushQueue(PRIVATE_ROOT / 'ideashell-auto-push.json',
                                   recording_store.find, recording_is_busy, auto_push_generated_note)
+from qwen_asr_app import ideashell_edit_push
+app.include_router(ideashell_edit_push.edit_push_router(ideashell_auto_push))
 
 
 @app.post("/api/recordings/{session_id}/ideashell/push")
@@ -3454,21 +3469,35 @@ async def push_recording_summary_to_ideashell(
         # Persist the created/updated note before moving it. A failed move
         # must not lose the note id and cause a duplicate on the next push.
         await connection.call_tool("note_move", {"note_ids": [note_id], "folder_id": folder_id})
-        retired = []
+        # The new note is complete and linked. Retiring old versions is best
+        # effort: a refused call (e.g. IdeaShell 429) is retried by the next
+        # push and never turns this successful push into a failure.
+        replaced = [value for value in dict.fromkeys([*replaced, *(sync.pop("retire_pending", None) or [])]) if value != note_id]
+        retired, pending = [], []
         visible_old = ""
-        if replaced and "folder_notes" in schemas:
-            # Only retire notes still in the course folder: moving a note the
-            # user already trashed would pull it back out of the recycle bin.
-            visible_old = json.dumps(await connection.call_tool("folder_notes", {"folder_id": folder_id}), ensure_ascii=False)
+        try:
+            if replaced and "folder_notes" in schemas:
+                # Only retire notes still in the course folder: moving a note the
+                # user already trashed would pull it back out of the recycle bin.
+                visible_old = json.dumps(await connection.call_tool("folder_notes", {"folder_id": folder_id}), ensure_ascii=False)
+        except Exception as exc:
+            sync["retire_error"] = ideashell_error_text(exc)
+            pending, replaced = replaced, []
+            print(f"IdeaShell 旧版笔记暂未移入待删除 recording={session_id}: {sync['retire_error']}", flush=True)
         for old_id in replaced:
-            if old_id == note_id or old_id not in visible_old:
+            if old_id not in visible_old:
                 continue
             try:
                 trash = await ensure_ideashell_course_folder(connection, IDEASHELL_TRASH_FOLDER)
                 await connection.call_tool("note_move", {"note_ids": [old_id], "folder_id": trash})
                 retired.append(old_id)
             except Exception as exc:  # the new note is already linked; report, don't fail
-                sync["retire_error"] = str(exc)
+                sync["retire_error"] = ideashell_error_text(exc)
+                pending.append(old_id)
+        if pending:
+            sync["retire_pending"] = pending
+        else:
+            sync.pop("retire_error", None)
         sync.update(
             {
                 "note_id": note_ids[0],
@@ -3498,6 +3527,7 @@ async def push_recording_summary_to_ideashell(
             sync.pop("audio_error", None)
         if payload.get('_auto_generation_id'):
             sync['auto_generation_id'] = payload['_auto_generation_id']
+        ideashell_auto_push.cancel_edits(record)  # this push already carries every edit
         record.metadata["ideashell_sync"] = sync
         record.save_metadata()
         return {
@@ -3648,6 +3678,7 @@ async def pull_recording_summary_from_ideashell(
                 "status": "synced",
             }
         )
+        ideashell_auto_push.cancel_edits(record)
         record.metadata["ideashell_sync"] = sync
         record.save_all()
         return {"synced": True, "direction": "pull", "note_id": note_id, "summary": summary, "session": record.public(include_segments=False)}
