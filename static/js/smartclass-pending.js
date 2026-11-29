@@ -39,8 +39,8 @@
       const row = document.createElement('div'); row.className = 'lesson';
       row.append(document.createTextNode(`${describe(i)} — ${REASONS[i.hidden_reason] || i.hidden_reason}`));
       if (['user_lesson', 'user_course'].includes(i.hidden_reason)) row.append(button('恢复显示', () => editRules(r => {
-        r.hidden_groups = r.hidden_groups.filter(v => v !== i.group_id);
-        r.hidden_courses = r.hidden_courses.filter(v => v !== i.course_key);
+        if (i.hidden_reason === 'user_lesson') r.hidden_groups = r.hidden_groups.filter(v => v !== i.group_id);
+        else r.hidden_courses = r.hidden_courses.filter(v => v !== i.course_key);
       }).catch(e => $('pendingStatus').textContent = e.message)));
       return row;
     }));
