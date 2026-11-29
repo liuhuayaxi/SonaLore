@@ -60,6 +60,7 @@ async function main(){
         else{assert.equal(body.category,'合成课程');state.vga={id:'vga-fixture',category:body.category,status:'running',progress:25,stage:'正在提取最终稳定画面'};data=state.vga;}
       }
       else if(p==='/api/course-files/from-vga')data={job:state.vga||null};
+      else if(p==='/api/course-files/auto-settings')data={auto_convert_new_materials:true,env_disabled:false,enabled:true,pending:0};
       else if(p==='/api/course-files/from-vga/vga-fixture/cancel'){state.vga={...state.vga,status:'cancelled',stage:'已取消，未导入课件'};data=state.vga;}
       else if(p==='/api/course-files/from-vga/vga-fixture')data=state.vga;
       else if(p==='/api/notes')data={category:url.searchParams.get('category')||'未分类',categories:['未分类','合成课程'],notes:[],lessons:[{id:'A',title:'合成课堂 A',date:'2026-10-10'}],prompt_template:'合成提示词',storage_root:'/synthetic'};
@@ -84,6 +85,7 @@ async function main(){
       else if(p==='/api/intelligence/related')data={results:state.related};
       else if(/^\/api\/section-page-links\/[^/]+$/.test(p))data={};
       else if(p==='/api/ideashell/status')data={status:'disconnected'};
+      else if(p==='/api/ideashell/edit-auto-push')data={enabled:true,quiet_seconds:1800};
       else if(p==='/api/library/drive')data={options:{pdf:true,transcripts:true,notes:true,automatic:false,interval_minutes:60},connected:false,configured:false,busy:false,authorizing:false,account:{},job:null};
       else if(p==='/api/library/backup')data={backup:null};
       else if(p==='/api/library/events'){await route.fulfill({status:200,contentType:'text/event-stream',body:': offline\n\n'});return;}

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -326,6 +327,9 @@ class SyncTests(unittest.TestCase):
 
     def test_subjective_question_survives_missing_answer_report_with_empty_answer(self):
         activity = activities()["34996679"]
+        # 'ungraded' applies to recent lessons only (RECENT_LESSON_DAYS); the
+        # fixture date aged out, so pin the lesson to now.
+        activity["create_time"] = int(time.time() * 1000)
 
         class MissingAnswer(FakeSession):
             def get_json(self, url, headers=None):

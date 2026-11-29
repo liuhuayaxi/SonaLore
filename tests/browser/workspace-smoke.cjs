@@ -49,6 +49,7 @@ async function fixtures(route) {
  else if(p==='/api/ai/classroom-chat/settings')data={provider:{transport:'api',model:'fake-model',base_url:'http://synthetic.invalid',context_window:131072,max_output_tokens:1000},context:{},system_prompt:'合成',include_context:true,include_terminology:true,include_summary:true,include_history:true,include_partial:false};
  else if(p==='/api/ai/classroom-chat/models')data={models:[]};
  else if(p==='/api/ideashell/status')data={status:'connected',connected:true};
+ else if(p==='/api/ideashell/edit-auto-push')data={enabled:true,quiet_seconds:1800};
  else if(p==='/api/library/events'){await route.fulfill({status:200,contentType:'text/event-stream',body:': offline\n\n'});return;}
  else if(p===`/api/recordings/${record.id}`)data={session:record};
  else if(p.endsWith('/summary-status'))data={job:{running:false,status:'completed'},session:record};
