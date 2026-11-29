@@ -105,9 +105,9 @@ class CoursewareAuto:
                 item, _ = self.api.store.get(category, asset_id)
                 if self.eligible_item(item) and self.local_provider():
                     await self.api.start_conversion(category, asset_id)
-            except (ValueError, OSError):
-                pass
-            self.queue.remove(key)
+            except Exception as exc:
+                print(f'课件自动转换未能开始：{exc}', flush=True)
+            if key in self.queue: self.queue.remove(key)
             task = self.api.tasks.get(key)
             if task is not None:
                 await asyncio.wait([task])
