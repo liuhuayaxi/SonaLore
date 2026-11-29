@@ -5,6 +5,7 @@
 __pycache__/
 *.pyc
 server.log
+server.log.[0-9]*
 course-sync.log
 models/*/.cache/
 
