@@ -30,6 +30,12 @@ class RuleTests(unittest.TestCase):
         self.assertEqual([i['group_id'] for i in items], ['today', 'a'])
         self.assertEqual(hidden, [])
 
+    def test_real_import_status_objects_are_read(self):
+        # lesson_import_statuses returns objects, not bare strings.
+        real = lambda state: {'state': state, 'label': '', 'detail': '', 'completed': 0, 'total': 2, 'periods': []}
+        items, _ = self.split([group('a', status=real('new')), group('b', status=real('completed'))])
+        self.assertEqual([i['group_id'] for i in items], ['a'])
+
     def test_alternating_week_rule(self):
         name = '微型计算机原理与接口技术'
         skipped = group('s', name, '2026-11-26', '15:35', '17:10')

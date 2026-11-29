@@ -127,7 +127,10 @@ def split_pending(groups, days, rules, local_keys, now=None):
     naive_now = now.astimezone(TZ).replace(tzinfo=None)
     items, hidden = [], []
     for group in groups:
-        if group.get('import_status') != 'new' or group['date'] < first or group['date'] > today.isoformat():
+        # lesson_import_statuses returns {'state': 'new', 'periods': [...], ...}.
+        state = group.get('import_status')
+        state = state.get('state') if isinstance(state, dict) else state
+        if state != 'new' or group['date'] < first or group['date'] > today.isoformat():
             continue
         if datetime.fromisoformat(group['stop']) > naive_now:
             continue
