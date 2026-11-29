@@ -7,6 +7,8 @@ from typing import Any
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from .settings import normalize_asr_params, DEFAULT_ASR_PARAMS
+from .manual_course import check_manual_upload
+from .storage import app_settings
 
 
 def upload_router(jobs, store, require_recording_available):
@@ -43,6 +45,14 @@ def upload_router(jobs, store, require_recording_available):
         except (json.JSONDecodeError, ValueError) as exc:
             detail = str(exc) or "转写配置不是有效的 JSON 对象"
             raise HTTPException(status_code=400, detail=detail) from exc
+        try:
+            if config.get('manual_course') is True:
+                visit = getattr(store, 'iter_list_items', None) or store.list_records
+                check_manual_upload(config, app_settings.categories, [r if isinstance(r, dict) else r.list_item() for r in visit()])
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         suffix = Path(file.filename or "recording").suffix.lower()[:12] or ".audio"
         total_bytes = 0
