@@ -1272,8 +1272,11 @@ async def resume_queue():
 
 @app.post("/api/stop")
 async def stop(reason="user"):
+    # A service stop must not turn a pause the user chose into one that the
+    # next startup lifts on its own; only a user pause may replace a reason.
+    if reason == "user" or not queue_state.get("paused"):
+        queue_state["paused_reason"] = reason
     queue_state["paused"] = True
-    queue_state["paused_reason"] = reason
     for item in queue_state["items"]:
         if item["state"] in {"queued", "running", "interrupted"}:
             if item["state"] != "running":

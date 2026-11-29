@@ -228,8 +228,11 @@ def stop_services(instances):
     if queue_path.exists():
         try:
             queue = json.loads(queue_path.read_text())
+            # Keep an existing pause (and its reason): a user's pause must
+            # survive the restart instead of being auto-resumed as 'service'.
+            if not queue.get('paused'):
+                queue['paused_reason'] = 'service'
             queue['paused'] = True
-            queue['paused_reason'] = 'service'
             for item in queue['items']:
                 if item.get('state') in {'queued', 'running', 'interrupted'}:
                     item['state'] = 'paused'

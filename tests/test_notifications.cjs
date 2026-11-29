@@ -32,6 +32,15 @@ test('observers seed on first look and fire only for new transitions', async () 
   h.n.observeTasks([{id: 1, status: 'failed'}]); h.n.observeTasks([{id: 1, status: 'failed'}, {id: 2, status: 'failed'}]);
   assert.equal(h.shown.length, 2);
 });
+test('a quiet push of a user edit never raises the generated-note notification', async () => {
+  const {createNotifier} = await mod; const h = harness(createNotifier);
+  const edit = status => ({id: 'a', ideashell_auto_push: {kind: 'edit', status}});
+  h.n.observeRecords([edit('queued')]); h.n.observeRecords([edit('running')]); h.n.observeRecords([edit('completed')]);
+  assert.equal(h.shown.length, 0);
+  h.n.observeRecords([{id: 'a', ideashell_auto_push: {status: 'queued'}}]);
+  h.n.observeRecords([{id: 'a', ideashell_auto_push: {status: 'completed'}}]);
+  assert.deepEqual(h.shown, ['笔记已生成并推送到 IdeaShell']);
+});
 test('yuketang login expiry notifies only on transition', async () => {
   const {createNotifier} = await mod; const h = harness(createNotifier);
   h.n.observeYuketang({auto_sync: {login_pending: []}, job: {}});

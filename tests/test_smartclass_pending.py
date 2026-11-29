@@ -83,6 +83,22 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(service.queue_state['paused_reason'], 'service')
         service.stop_event.clear()
 
+    def test_service_stop_keeps_user_pause(self):
+        item = {'state': 'paused', 'group': {'id': 'a'}}
+        service.queue_state.update(items=[item], paused=True, paused_reason='user')
+        with patch.object(service, 'save_queue'), patch.object(service, 'save_imports'):
+            asyncio.run(service.stop('service'))
+            self.assertEqual(service.queue_state['paused_reason'], 'user')
+            service.auto_resume_service_pause()
+        self.assertTrue(service.queue_state['paused'])
+        self.assertEqual(item['state'], 'paused')
+        # A later user pause still replaces a service pause.
+        service.queue_state.update(paused_reason='service')
+        with patch.object(service, 'save_queue'), patch.object(service, 'save_imports'):
+            asyncio.run(service.stop('user'))
+        self.assertEqual(service.queue_state['paused_reason'], 'user')
+        service.stop_event.clear()
+
 
 class EndpointTests(unittest.TestCase):
     def test_import_reloads_course_when_groups_missing(self):

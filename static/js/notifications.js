@@ -42,7 +42,8 @@ export function createNotifier({isEnabled, show, now = Date.now, setTimer = setT
   return {push,
     observeRecords: records => {
       for (const r of records || []) {
-        const done = r.ideashell_auto_push?.status === 'completed';
+        // A quiet push of the user's own edit (kind 'edit') is not a newly generated note.
+        const done = r.ideashell_auto_push?.status === 'completed' && r.ideashell_auto_push?.kind !== 'edit';
         if (done && pushState.get(r.id) === false) push('note_pushed');
         pushState.set(r.id, done);
       }

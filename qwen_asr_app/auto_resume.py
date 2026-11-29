@@ -16,6 +16,9 @@ START_DELAY = 45
 GAP_SECONDS = 4
 RECHECK_SECONDS = 30
 MAX_PASSES = 120
+# Ledger value for tasks that were already interrupted when auto-resume first
+# ran on this library: that backlog is left for the user, never resumed.
+BASELINE = 'baseline'
 
 
 def enabled():
@@ -27,11 +30,16 @@ def ledger_path():
 
 
 def read_ledger(path=None):
+    return _load(path) or {}
+
+
+def _load(path=None):
+    """The ledger, or None when it is missing or unreadable (auto-resume never ran here)."""
     try:
         data = json.loads(Path(path or ledger_path()).read_text(encoding='utf-8'))
-        return data if isinstance(data, dict) else {}
+        return data if isinstance(data, dict) else None
     except (OSError, ValueError):
-        return {}
+        return None
 
 
 def realtime_lease_active():
@@ -66,6 +74,9 @@ class AutoResume:
         self.snapshot, self.perform, self.busy = snapshot, perform, busy
         self.path, self.delay, self.gap, self.recheck = Path(path) if path else None, delay, gap, recheck
         self.resumed = []
+        # Ids interrupted when this process first looked; later passes only
+        # retry these, so nothing interrupted afterwards is resumed unasked.
+        self.candidates = None
 
     def ledger(self):
         return read_ledger(self.path)
@@ -88,13 +99,22 @@ class AutoResume:
     async def once(self):
         """One pass; True when work remains for a later pass (busy or retryable)."""
         tasks = self.snapshot()['tasks']
+        if self.candidates is None:
+            self.candidates = {task['id'] for task in tasks if eligible(task)}
+            ledger = _load(self.path)
+            if ledger is None:
+                # First run on this library: whatever is interrupted now may be
+                # weeks old. Record it as a baseline instead of resuming it.
+                self.save({ident: BASELINE for ident in self.candidates})
+                self.candidates = set()
+                return False
         ledger = self.ledger()
         live = {task['id'] for task in tasks if task.get('status') != 'completed'}
         pruned = {key: value for key, value in ledger.items() if key in live}
         if pruned != ledger:
             ledger = pruned
             self.save(ledger)
-        pending = [task for task in tasks if eligible(task) and task['id'] not in ledger]
+        pending = [task for task in tasks if eligible(task) and task['id'] in self.candidates and task['id'] not in ledger]
         retry = False
         for task in pending:
             if self.busy():

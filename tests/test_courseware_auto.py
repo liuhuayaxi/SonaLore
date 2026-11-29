@@ -111,6 +111,18 @@ class AutoTests(unittest.IsolatedAsyncioTestCase):
         await self.api.auto.scan(); await self.settle()
         self.assertEqual(self.started, [ident])
 
+    async def test_scan_leaves_older_unconverted_pdfs_alone(self):
+        ident = await self.upload(); await self.settle()
+        self.started.clear(); self.api.auto.seen.clear()
+        listing = self.api.store.list
+        aged = lambda days: (lambda category: [dict(item, created_at=ago(days)) for item in listing(category)])
+        with patch.object(self.api.store, 'list', aged(30)):
+            await self.api.auto.scan(); await self.settle()
+        self.assertEqual(self.started, [])  # a textbook added weeks ago stays unconverted
+        with patch.object(self.api.store, 'list', aged(1)):
+            await self.api.auto.scan(); await self.settle()
+        self.assertEqual(self.started, [ident])
+
 
 class SuggestionTests(unittest.TestCase):
     def setUp(self):

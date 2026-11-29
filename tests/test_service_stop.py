@@ -75,6 +75,26 @@ time.sleep(60)
                 control.stop_services({'workbench': {'pid': pid, 'token': 'wrong', 'started': 'old'}})
             kill.assert_not_called()
 
+    def test_journal_keeps_user_pause_reason(self):
+        with tempfile.TemporaryDirectory() as raw:
+            private = Path(raw)
+            queue_path = private / 'smartclass' / 'queue.json'
+            queue_path.parent.mkdir(parents=True)
+            for before, reason in (({'paused': True, 'paused_reason': 'user'}, 'user'),
+                                   ({'paused': False}, 'service')):
+                queue_path.write_text(json.dumps({**before, 'items': [{'state': 'queued', 'group': {'id': 'A'}}]}))
+                saved = {'pid': 4242, 'token': 't'}
+                with patch.object(control, 'PRIVATE_ROOT', private), \
+                        patch.object(control, 'process_snapshot', return_value={}), \
+                        patch.object(control, 'owned_process', return_value=True), \
+                        patch.object(control, 'request', side_effect=TimeoutError), \
+                        patch.object(control, 'terminate_processes', return_value=False):
+                    control.stop_services({'workbench': saved})
+                queue = json.loads(queue_path.read_text())
+                self.assertTrue(queue['paused'])
+                self.assertEqual(queue['paused_reason'], reason)
+                self.assertEqual(queue['items'][0]['state'], 'paused')
+
     def test_missing_process_is_already_stopped(self):
         with patch.object(control, 'process_snapshot', return_value={}), patch.object(control.os, 'kill') as kill:
             control.stop_services({'workbench': {'pid': 12345, 'token': 'old'}})

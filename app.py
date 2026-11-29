@@ -3282,17 +3282,28 @@ async def auto_push_generated_note(session_id: str, generation_id: str = '') -> 
     # Keep the user's last pushed layout; a courseware-only note has no transcript to combine.
     mode = sync.get('content_mode') if sync.get('content_mode') in {'combined', 'summary', 'transcript'} else (
         'combined' if transcript_blocks(record) else 'summary')
-    payload = {'content_mode': mode, 'include_audio': False, 'server_url': server,
+    # A re-push publishes a fresh note and retires the old one, so a note the
+    # user pushed with its recording must carry the recording again.
+    keep_audio = bool(sync.get('note_id') and sync.get('audio_sha256'))
+    payload = {'content_mode': mode, 'include_audio': keep_audio, 'server_url': server,
                '_auto_generation_id': generation_id}
+    if keep_audio:
+        payload['reuse_confirmed_audio'] = True
     try:
         preview = await preview_ideashell_push(session_id, payload)
     except HTTPException as exc:
-        if exc.status_code == 400:  # compose/prepare rejected the note itself
+        # compose/prepare rejected the note itself; a file read error may heal.
+        if exc.status_code == 400 and not isinstance(exc.__cause__, OSError):
             raise PermanentPushError(exc.detail) from exc
         raise
+    audio = [item['sha256'] for item in preview.get('audio_parts') or []]
+    if keep_audio and not audio:
+        # Never replace the linked note (with its audio) by an audio-less one.
+        raise RuntimeError('上次推送带有录音，但录音附件暂时无法准备：'
+                           + str(preview.get('audio_error') or '未知原因') + '；可在推送预览中手动推送')
     return await push_recording_summary_to_ideashell(session_id, {
         **payload, 'preview_digest': preview['digest'], 'assets_digest': preview['assets_digest'],
-        'audio_sha256s': [],
+        'audio_sha256s': audio,
     })
 
 
@@ -3421,6 +3432,7 @@ async def push_recording_summary_to_ideashell(
                       and operation.get('content_digest') == archive['digest']
                       and sync.get('assets_digest') == archive['assets_digest']
                       and 0 < int(sync.get('images_uploaded') or 0) < len(images))
+        created_note = False
         if resume:
             first_image_count = int(sync['images_uploaded'])
             remaining_batches = image_attachment_batches(schemas.get('note_update', {}), images[first_image_count:], IDEASHELL_APPEND_BATCH_BYTES)
@@ -3429,6 +3441,7 @@ async def push_recording_summary_to_ideashell(
             arguments["note_id"] = note_id
             result = await connection.call_tool("note_update", arguments)
         else:
+            created_note = True
             arguments.update({"tag": "QwenASR", "folder_id": folder_id})
             if operation:
                 sync.setdefault('create_history', []).append(dict(operation))
@@ -3484,11 +3497,16 @@ async def push_recording_summary_to_ideashell(
         replaced = [value for value in dict.fromkeys([*replaced, *(sync.pop("retire_pending", None) or [])]) if value != note_id]
         retired, pending = [], []
         visible_old = ""
+        # After a course move the old version still sits in the folder of the
+        # previous push (sync["folder_id"] is updated only below).
+        old_folders = [value for value in dict.fromkeys([folder_id, str(sync.get("folder_id") or ""),
+                                                         *(sync.pop("retire_folder_ids", None) or [])]) if value]
         try:
             if replaced and "folder_notes" in schemas:
-                # Only retire notes still in the course folder: moving a note the
+                # Only retire notes still in a course folder: moving a note the
                 # user already trashed would pull it back out of the recycle bin.
-                visible_old = json.dumps(await connection.call_tool("folder_notes", {"folder_id": folder_id}), ensure_ascii=False)
+                visible_old = json.dumps([await connection.call_tool("folder_notes", {"folder_id": value})
+                                          for value in old_folders], ensure_ascii=False)
         except Exception as exc:
             sync["retire_error"] = ideashell_error_text(exc)
             pending, replaced = replaced, []
@@ -3505,6 +3523,7 @@ async def push_recording_summary_to_ideashell(
                 pending.append(old_id)
         if pending:
             sync["retire_pending"] = pending
+            sync["retire_folder_ids"] = old_folders
         else:
             sync.pop("retire_error", None)
         sync.update(
@@ -3530,6 +3549,10 @@ async def push_recording_summary_to_ideashell(
                 "audio_sha256": [item["sha256"] for item in audio_parts] if len(audio_parts) > 1 else audio_parts[0]["sha256"],
                 "audio_bytes": [item["bytes"] for item in audio_parts] if len(audio_parts) > 1 else audio_parts[0]["bytes"],
             })
+        elif created_note:
+            # The new note has no recording: no stale fingerprint may claim one.
+            for key in ("audio_filename", "audio_sha256", "audio_bytes"):
+                sync.pop(key, None)
         if audio_error:
             sync["audio_error"] = audio_error
         else:

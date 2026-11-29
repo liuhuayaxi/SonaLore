@@ -8,6 +8,9 @@ from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 
 SUGGESTION_DAYS = 14
+# A folder scan (startup, folder change) converts only PDFs added this recently;
+# older unconverted files (textbooks, past exams) wait for an explicit click.
+NEW_ARRIVAL_DAYS = 3
 IDLE_BLOCKERS = {'recording', 'recording_operation', 'batch', 'classroom_chat', 'inference', 'pdf'}
 
 
@@ -63,18 +66,24 @@ class CoursewareAuto:
                 pass
 
     async def scan(self):
-        """Queue every unconverted PDF; called after folder changes and at startup."""
+        """Queue newly added unconverted PDFs; called after folder changes and at startup."""
         if not self.enabled():
             return
         store = self.api.store
+        now = datetime.now()
         for category in list(store.settings.categories):
             try:
                 items = await asyncio.to_thread(store.list, category)
             except (ValueError, OSError):
                 continue
             for item in reversed(items):
-                if self.eligible_item(item):
+                if self.eligible_item(item) and not item.get('missing') and self.arrived_recently(item, now):
                     self.request(category, item['id'])
+
+    @staticmethod
+    def arrived_recently(item, now=None):
+        added = _parse(item.get('created_at'))
+        return added is not None and (now or datetime.now()) - added <= timedelta(days=NEW_ARRIVAL_DAYS)
 
     def schedule_scan(self):
         try:

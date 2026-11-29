@@ -66,6 +66,29 @@ class QuietQueueTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.deliver.await_args.args[1].startswith('edit-'))
         self.assertEqual(self.queue.items[0]['status'], 'completed')
 
+    async def test_due_pushes_are_spaced_apart(self):
+        other = SimpleNamespace(id='second-class', metadata={
+            'status': 'completed', 'ai_note_summary': {'summary': '另一节'}, 'ideashell_sync': dict(LINKED)},
+            save_metadata=lambda: None)
+        records = {self.record.id: self.record, other.id: other}
+        self.queue.find = records.get
+        self.queue.spacing = 0.4
+        self.queue.schedule_edit(self.record, 0)
+        self.queue.schedule_edit(other, 0)
+        await self.queue.start()
+        self.addAsyncCleanup(self.queue.close)
+        for _ in range(100):
+            if self.deliver.await_count:
+                break
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.1)
+        self.assertEqual(self.deliver.await_count, 1)  # the second waits for the spacing
+        for _ in range(100):
+            if self.deliver.await_count == 2:
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(self.deliver.await_count, 2)
+
     async def test_already_synced_note_completes_without_pushing(self):
         item = self.queue.schedule_edit(self.record, 0)
         self.record.metadata['ideashell_sync']['status'] = 'synced'  # pushed by hand meanwhile
@@ -248,7 +271,7 @@ class EditSitesTests(unittest.IsolatedAsyncioTestCase):
 
 
 class AutoPushContentTests(unittest.IsolatedAsyncioTestCase):
-    async def deliver(self, segments, sync=None, preview=None):
+    async def deliver(self, segments, sync=None, preview=None, payload=False):
         record = SimpleNamespace(id='content-mode', segments=segments, metadata={
             'ai_note_summary': {'summary': '正文'}, 'ideashell_sync': {'server_url': LINKED['server_url'], **(sync or {})}})
         push = AsyncMock(return_value={'synced': True})
@@ -256,7 +279,33 @@ class AutoPushContentTests(unittest.IsolatedAsyncioTestCase):
              patch.object(app, 'preview_ideashell_push', preview or AsyncMock(return_value={'digest': 'd', 'assets_digest': 'a'})), \
              patch.object(app, 'push_recording_summary_to_ideashell', push):
             await app.auto_push_generated_note(record.id, 'g')
-        return push.await_args.args[1]['content_mode']
+        return push.await_args.args[1] if payload else push.await_args.args[1]['content_mode']
+
+    async def test_note_pushed_with_audio_keeps_its_audio(self):
+        segments = [{'id': 1, 'raw': '原文', 'start': 0, 'end': 1}]
+        preview = AsyncMock(return_value={'digest': 'd', 'assets_digest': 'a', 'audio_parts': [{'sha256': 's1'}, {'sha256': 's2'}]})
+        sent = await self.deliver(segments, {**LINKED, 'audio_sha256': ['s1', 's2']}, preview, payload=True)
+        self.assertTrue(preview.await_args.args[1]['include_audio'])
+        self.assertEqual((sent['include_audio'], sent['reuse_confirmed_audio'], sent['audio_sha256s']), (True, True, ['s1', 's2']))
+        sent = await self.deliver(segments, dict(LINKED), payload=True)  # pushed without audio stays without
+        self.assertEqual((sent['include_audio'], sent['audio_sha256s']), (False, []))
+
+    async def test_missing_audio_never_replaces_a_note_that_had_audio(self):
+        preview = AsyncMock(return_value={'digest': 'd', 'assets_digest': 'a', 'audio_parts': [], 'audio_error': '录音底稿不存在'})
+        with self.assertRaises(RuntimeError) as ctx:
+            await self.deliver([], {**LINKED, 'audio_sha256': 's1'}, preview)
+        self.assertNotIsInstance(ctx.exception, PermanentPushError)
+
+    async def test_file_read_error_is_retried_not_permanent(self):
+        def unreadable():
+            try:
+                raise PermissionError('图片暂时无法读取')
+            except OSError as exc:
+                raise HTTPException(400, str(exc)) from exc
+        preview = AsyncMock(side_effect=lambda *_: unreadable())
+        with self.assertRaises(HTTPException) as ctx:
+            await self.deliver([], preview=preview)
+        self.assertNotIsInstance(ctx.exception, PermanentPushError)
 
     async def test_courseware_only_note_pushes_summary(self):
         self.assertEqual(await self.deliver([]), 'summary')
@@ -322,6 +371,43 @@ class RetireAfterSuccessTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sorted(result['retired_note_ids']), ['a' * 32, 'b' * 32])
             self.assertNotIn('retire_pending', record.metadata['ideashell_sync'])
             self.assertNotIn('retire_error', record.metadata['ideashell_sync'])
+
+
+class CourseMoveRepushTests(unittest.IsolatedAsyncioTestCase):
+    async def test_old_version_in_previous_course_folder_is_retired_and_stale_audio_cleared(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            record = RecordingRecord(Path(tmp), {'id': 'moved-course', 'title': '合成笔记', 'category': '新课程',
+                'status': 'completed', 'started_at': '2026-10-13T08:00:00+08:00', 'ai_note_summary': {'summary': '合成笔记'},
+                'ideashell_sync': {'note_id': 'a' * 32, 'note_ids': ['a' * 32], 'status': 'local_changes',
+                                   'server_url': 'https://synthetic.invalid', 'folder_id': 'o' * 32,
+                                   'audio_sha256': 's' * 64, 'audio_filename': '合成.aac', 'audio_bytes': 10}})
+            record.segments = [{'id': 1, 'start': 0, 'end': 1, 'raw': '合成逐字稿'}]
+            record.save_all()
+            calls = []
+
+            async def remote(name, args):
+                calls.append((name, args))
+                if name == 'note_create':
+                    return {'note_id': 'b' * 32}
+                if name == 'folder_notes':  # the old version is still in the old course folder
+                    return {'notes': [{'note_id': 'a' * 32}] if args['folder_id'] == 'o' * 32 else []}
+                return {}
+
+            async def folder(_connection, name):
+                return 't' * 32 if name == app.IDEASHELL_TRASH_FOLDER else 'n' * 32
+            connection = SimpleNamespace(server_url='https://synthetic.invalid', call_tool=remote,
+                                         list_tools=AsyncMock(return_value={'note_create': {}, 'note_update': {}, 'folder_notes': {}}))
+            with patch.object(app.recording_store, 'find', side_effect=lambda _: record), \
+                 patch.object(app, 'ideashell_recording_audio_parts', AsyncMock(return_value=[])), \
+                 patch.object(app.ideashell_manager, 'connection', return_value=connection), \
+                 patch.object(app, 'ensure_ideashell_course_folder', side_effect=folder):
+                result = await app.push_recording_summary_to_ideashell(record.id, {'include_audio': False})
+            sync = record.metadata['ideashell_sync']
+            self.assertEqual(result['retired_note_ids'], ['a' * 32])
+            self.assertIn(('note_move', {'note_ids': ['a' * 32], 'folder_id': 't' * 32}), calls)
+            self.assertEqual((sync['note_id'], sync['folder_id']), ('b' * 32, 'n' * 32))
+            self.assertNotIn('audio_sha256', sync)  # the new note has no recording
+            self.assertNotIn('retire_folder_ids', sync)
 
 
 class SessionCloseTests(unittest.IsolatedAsyncioTestCase):

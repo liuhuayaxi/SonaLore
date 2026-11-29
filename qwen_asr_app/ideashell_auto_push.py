@@ -10,6 +10,9 @@ from pathlib import Path
 from .durable import atomic_json
 
 PENDING = {'queued', 'waiting_retry'}
+# Pause between two delivery attempts: a bulk course rename makes many quiet
+# pushes due at once, and each push is several IdeaShell calls (429 otherwise).
+DELIVERY_SPACING_SECONDS = 10
 
 
 class PermanentPushError(ValueError):
@@ -24,6 +27,7 @@ class AutoPushQueue:
     def __init__(self, path: Path, find, busy, deliver, edit_enabled=lambda: True):
         self.path, self.find, self.busy, self.deliver = path, find, busy, deliver
         self.edit_enabled = edit_enabled
+        self.spacing = DELIVERY_SPACING_SECONDS
         self.task = None
         self.wake = asyncio.Event()
         try:
@@ -179,7 +183,10 @@ class AutoPushQueue:
             self.wake.clear()
             for item in list(self.items):
                 if item['status'] in {'queued', 'waiting_retry'} and item.get('next_attempt', 0) <= time.time():
+                    attempts = item.get('attempts', 0)
                     await self.process(item)
+                    if item.get('attempts', 0) != attempts:  # a push was sent; space out the next one
+                        await asyncio.sleep(self.spacing)
             try:
                 await asyncio.wait_for(self.wake.wait(), timeout=3)
             except asyncio.TimeoutError:

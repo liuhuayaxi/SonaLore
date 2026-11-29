@@ -21,6 +21,7 @@ class Harness:
         self.tasks, self.calls, self.fail = tasks, [], fail or {}
         self.dir = tempfile.TemporaryDirectory()
         self.path = Path(self.dir.name) / 'ledger.json'
+        self.path.write_text('{}')  # auto-resume already ran on this library
 
     def snapshot(self):
         return {'tasks': self.tasks}
@@ -73,6 +74,26 @@ class AutoResumeTests(unittest.IsolatedAsyncioTestCase):
         h.fail.clear()
         await h.make().once()
         self.assertEqual(h.calls, [])
+
+    async def test_first_run_records_backlog_and_never_resumes_it(self):
+        h = Harness([task('summary:old'), task('course_pdf:stale', type='course_pdf', family='mineru', error_kind='')])
+        h.path.unlink()
+        self.assertFalse(await h.make().once())
+        self.assertEqual(h.calls, [])
+        self.assertEqual(h.make().ledger(), {'summary:old': 'baseline', 'course_pdf:stale': 'baseline'})
+        await h.make().once()  # a later restart still leaves the backlog alone
+        self.assertEqual(h.calls, [])
+        h.tasks.append(task('summary:new'))
+        await h.make().once()
+        self.assertEqual(h.calls, [('summary:new', 'continue')])
+
+    async def test_only_tasks_interrupted_at_startup_are_resumed(self):
+        h = Harness([task('summary:1')])
+        runner = h.make()
+        self.assertFalse(await runner.once())
+        h.tasks.append(task('summary:later'))  # interrupted while this process runs
+        await runner.once()
+        self.assertEqual(h.calls, [('summary:1', 'continue')])
 
     async def test_kill_switch(self):
         h = Harness([task('summary:1')])
