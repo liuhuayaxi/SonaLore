@@ -54,7 +54,7 @@ fi
 
 say_line "正在启动本地服务；模型将在点击转写时按需加载…"
 "$PYTHON" -m qwen_asr_app.service_control start
-if [ "${WTP_NO_OPEN:-0}" != "1" ]; then
+if [ "${WTP_NO_OPEN:-0}" != "1" ] && [ "${QWEN_ASR_RESTART:-0}" != "1" ]; then
   open "$URL"
 fi
 say_line "关闭本窗口不会中断录音或课程任务。停止服务请运行 stop_qwen_asr.command。"

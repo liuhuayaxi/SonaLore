@@ -1,4 +1,4 @@
-import {taskGroups, filterTaskGroups, groupCounts, actionableTasks, completedTasks, taskMatchesType, activeStatuses, errorStatuses, leadingTask, taskProgressView, progressGroups} from './task-center-view.js?v=20261111-note-stages';
+import {taskGroups, filterTaskGroups, groupCounts, actionableTasks, completedTasks, taskMatchesType, activeStatuses, errorStatuses, leadingTask, taskProgressView, progressGroups, resumeAllTargets, retryAfterMs} from './task-center-view.js?v=20261129-resume-all';
 import {createTaskPdfDialog} from './task-pdf-dialog.js?v=20261018-recovery-1';
 import {aiTaskPayload} from './task-config.js?v=20260913-tasks-1';
 import {mergeLiveCourseProgress} from './course-progress.js?v=20261018-recovery-1';
@@ -46,10 +46,15 @@ function refreshAsrResources() {
 function notice(id, message) { $(id).textContent = message; $(id).hidden = !message; }
 function toast(message) { notice('toast', message); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000); }
 async function api(path, body) {
-  const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-QwenASR-Client': 'task-center'}, body: JSON.stringify(body),
-  })});
-  let data;
+  let response, data;
+  // A busy owner answers 409 + Retry-After; retry the same request up to 5 times.
+  for (let attempt = 0; ; attempt++) {
+    response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : {
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-QwenASR-Client': 'task-center'}, body: JSON.stringify(body),
+    })});
+    if (response.status !== 409 || body === undefined || attempt >= 5 || !response.headers.get('Retry-After')) break;
+    await new Promise(resolve => setTimeout(resolve, retryAfterMs(response.headers.get('Retry-After'))));
+  }
   try { data = await response.json(); } catch { throw new Error('任务服务响应不完整，正在尝试重新连接'); }
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（${response.status}）`);
   return data;
@@ -73,6 +78,7 @@ function failedTargets() {
   return filteredTasks().filter(task => !task.is_context && attention.has(task.status) &&
     (task.actions || []).some(action => ['retry', 'continue'].includes(action)));
 }
+function resumeTargets() { return resumeAllTargets(filteredTasks()); }
 function dateLabel(value) {
   if (!value) return '';
   const date = new Date(typeof value === 'number' ? value * 1000 : value);
@@ -145,7 +151,7 @@ function courseQueueDetails(task) {
     return `<article class="course-queue-item"><div class="course-queue-item-head"><b>${esc(item.title)}</b><span>${esc(item.state === 'running' ? '进行中' : item.state === 'paused' ? '已暂停' : '排队中')}</span></div><p>${esc(item.course || '')}${esc(window)}</p><div class="course-phases">${phases || `<small>${esc(item.message || '等待课程回放处理')}</small>`}</div></article>`;
   }).join('')}</div></details>`;
 }
-function taskStatus(task) { return task.recovered || task.display_status === 'recovered' ? '已恢复' : task.status === 'completed' && task.figures_pending ? '已完成 · 暂缺配图' : task.attention_kind === 'auto_review' ? '等待 AI 复核' : task.status === 'pending' && (task.attention_kind === 'review' || Number(task.review_required_blocks) > 0) ? '待核对' : labels[task.status] || task.status; }
+function taskStatus(task) { return task.recovered || task.display_status === 'recovered' ? '已恢复' : task.status === 'completed' && task.figures_pending ? '已完成 · 暂缺配图' : task.attention_kind === 'auto_review' ? '等待 AI 复核' : task.status === 'pending' && (task.attention_kind === 'review' || Number(task.review_required_blocks) > 0) ? '待核对' : (labels[task.status] || task.status) + (task.auto_resumed_at ? ' · 已自动继续' : ''); }
 function taskActionLabel(task, action) { return task.type === 'course_queue' && ['continue', 'retry', 'pause', 'cancel'].includes(action) ? `${actionLabels[action]}课程队列` : actionLabels[action]; }
 function isReviewTask(task) { return task.status === 'pending' && task.attention_kind === 'review'; }
 function defaultBulkTasks(tasks) { return tasks.filter(task => !isReviewTask(task) && !task.is_context); }
@@ -281,6 +287,9 @@ function selectionControls() {
   $('restoreCompleted').hidden = state.busy || !state.history.can_restore;
   $('restoreCompleted').disabled = state.busy;
   $('retryFailed').disabled = state.busy || !failedTargets().length;
+  const resumable = resumeTargets().length;
+  $('resumeAll').hidden = !resumable; $('resumeAll').disabled = state.busy;
+  $('resumeAll').textContent = `全部继续（${resumable}）`;
 }
 function detailKey(node) {
   return `${node.closest('[data-group-id]')?.dataset.groupId || ''}|${node.closest('[data-id]')?.dataset.id || ''}|${node.dataset.detailKey || ''}`;
@@ -430,6 +439,19 @@ document.querySelectorAll('[data-bulk]').forEach(button => button.addEventListen
   perform(targets, button.dataset.bulk, true);
 }));
 $('refreshTasks').addEventListener('click', load);
+$('resumeAll').addEventListener('click', async () => {
+  const targets = resumeTargets();
+  if (state.busy || !targets.length) return;
+  if (targets.length > 200) { toast('每次最多操作 200 项任务，请缩小筛选范围'); return; }
+  if (!confirm(`确认继续 ${targets.length} 个中断或失败的处理步骤？已暂停、已取消的任务不会受影响，已完成的内容会保留。`)) return;
+  state.busy = true; state.revision += 1; render(); notice('actionResult', '');
+  try {
+    const result = await api('/api/tasks/bulk-action', {action: 'continue', items: targets.map(task => aiTaskPayload(task, 'continue'))});
+    const failures = result.results.filter(item => !item.ok).map(item => `${targets.find(task => task.id === item.id)?.title || '任务'}：${item.error}`);
+    notice('actionResult', `已提交继续 ${result.accepted}/${result.requested} 项任务${failures.length ? '\n' + failures.join('\n') : ''}`);
+  } catch (error) { notice('actionResult', error.message); }
+  finally { state.busy = false; lastPayload = ''; await load(); render(); }
+});
 $('retryFailed').addEventListener('click', async () => {
   const targets = failedTargets();
   if (state.busy || !targets.length) return;

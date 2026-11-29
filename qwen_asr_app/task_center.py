@@ -14,6 +14,7 @@ from .pdf_ai import validate_pdf_sources, find_mineru_binary
 from .remote_operations import receipt
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
+from .auto_resume import read_ledger
 
 ACTIVE = {"running", "queued", "waiting_retry", "stopping"}
 ATTENTION = {"failed", "interrupted", "pending", "stale", "completed_with_errors"}
@@ -323,6 +324,10 @@ def task_center_router(ai_tasks, ai_action, courses, pdfs, uploads=None, intelli
             if task['status'] == 'completed':
                 task['actions'] = []
             task['history_generation'] = history_generation(task)
+        resumed = read_ledger()
+        for task in tasks:
+            if task['id'] in resumed and task['status'] != 'completed':
+                task['auto_resumed_at'] = resumed[task['id']]
         if include_archived:
             can_restore = False
         else:
@@ -530,4 +535,5 @@ def task_center_router(ai_tasks, ai_action, courses, pdfs, uploads=None, intelli
             raise HTTPException(404, "结果文件已移动或删除")
         return FileResponse(path, filename=path.name, headers={"Cache-Control": "no-store"})
 
+    router.snapshot, router.perform = snapshot, perform
     return router

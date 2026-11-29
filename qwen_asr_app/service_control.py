@@ -23,6 +23,25 @@ BASE_URL = f'http://127.0.0.1:{PORT}'
 ENDPOINTS = {'workbench': BASE_URL, 'courses': BASE_URL + '/course'}
 
 
+LOG_LIMIT = 50 * 1024 * 1024
+
+
+def rotate_log(path=None, limit=LOG_LIMIT):
+    """Rotate server.log -> .1 -> .2 before the service starts (never while it runs)."""
+    path = path or ROOT / 'server.log'
+    try:
+        if path.stat().st_size <= limit:
+            return False
+        older = path.with_name(path.name + '.2')
+        newer = path.with_name(path.name + '.1')
+        if newer.exists():
+            os.replace(newer, older)
+        os.replace(path, newer)
+        return True
+    except OSError:
+        return False
+
+
 def cleanup_legacy_course_listener():
     """Remove only the old QwenASR standalone 8766 listener.
 
@@ -132,7 +151,13 @@ def owned_process(saved, snapshot):
     return True
 
 
-def terminate_processes(roots, snapshot, grace_seconds=2):
+# uvicorn waits up to --timeout-graceful-shutdown (10 s) for open connections
+# and the lifespan to finish; leave headroom before SIGKILL.
+GRACEFUL_SHUTDOWN_SECONDS = 10
+GRACE_SECONDS = GRACEFUL_SHUTDOWN_SECONDS + 2
+
+
+def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
     """Stop owned roots and their children, including detached worker sessions."""
     targets = set(roots)
     while True:
@@ -222,7 +247,7 @@ def health(name):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['start', 'status', 'stop'])
+    parser.add_argument('action', choices=['start', 'status', 'stop', 'restart'])
     args = parser.parse_args()
     run = PRIVATE_ROOT / 'services'
     run.mkdir(parents=True, exist_ok=True)
@@ -240,6 +265,11 @@ def main():
                 value = health(name)
                 print(name + ': ' + ('运行中' if value else '已停止'))
             return
+        if args.action == 'restart':
+            # Programmatic restart: the launcher must not open another browser tab.
+            stop_services(instances)
+            instances, args.action = {}, 'start'
+            os.environ['WTP_NO_OPEN'] = '1'
         if args.action == 'start':
             cleanup_legacy_course_listener()
             current = {name: health(name) for name in ENDPOINTS}
@@ -255,8 +285,9 @@ def main():
                     return
                 raise RuntimeError('QwenASR 主服务已运行但课程页面未挂载，请先停止后再启动新版')
 
+            rotate_log()
             token = uuid.uuid4().hex
-            command = [sys.executable, '-m', 'qwen_asr_app.server', 'app:app', '--host', '127.0.0.1', '--port', str(PORT), '--timeout-graceful-shutdown', '10']
+            command = [sys.executable, '-m', 'qwen_asr_app.server', 'app:app', '--host', '127.0.0.1', '--port', str(PORT), '--timeout-graceful-shutdown', str(GRACEFUL_SHUTDOWN_SECONDS)]
             from .launch_memory import service_environment
             env = {**service_environment(), 'QWEN_ASR_INSTANCE': token}
             if sys.platform == 'darwin':
