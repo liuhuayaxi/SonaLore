@@ -21,7 +21,7 @@ async function api(path, body) {
 function setNotice(text, {error = false, login = false, loginLabel = '登录雨课堂'} = {}) {
   const node = $('ykt-notice');
   node.hidden = !text; node.classList.toggle('error', error);
-  node.innerHTML = text ? `${esc(text)}${login ? ' <button class="ghost-button mini-button" type="button" data-ykt="login">${esc(loginLabel)}</button>' : ''}` : '';
+  node.innerHTML = text ? `${esc(text)}${login ? ` <button class="ghost-button mini-button" type="button" data-ykt="login">${esc(loginLabel)}</button>` : ''}` : '';
 }
 
 function renderBind() {
@@ -30,7 +30,7 @@ function renderBind() {
   area.hidden = view.mode === 'hidden';
   let markup = '';
   if (view.mode === 'login') {
-    markup = `<span class="muted">登录雨课堂后即可从课程列表中选择要绑定的课程。</span><button class="ui-button primary mini-button" type="button" data-ykt="login">${esc(loginLabel)}</button>${state.rebinding ? '<button class="ghost-button mini-button" type="button" data-ykt="cancel">取消</button>' : ''}`;
+    markup = `<span class="muted">登录雨课堂后即可从课程列表中选择要绑定的课程。</span><button class="ui-button primary mini-button" type="button" data-ykt="login">登录雨课堂</button>${state.rebinding ? '<button class="ghost-button mini-button" type="button" data-ykt="cancel">取消</button>' : ''}`;
   } else if (view.mode === 'select') {
     markup = `<label class="sr-only" for="ykt-course">雨课堂课程</label><select id="ykt-course" class="ui-field">${view.options.map(option => `<option value="${esc(option.value)}" data-university="${esc(option.university)}"${option.value === view.selected ? ' selected' : ''}>${esc(option.label)}</option>`).join('')}</select><button class="ui-button primary mini-button" type="button" data-ykt="bind">绑定</button>${state.rebinding ? '<button class="ghost-button mini-button" type="button" data-ykt="cancel">取消</button>' : ''}<button class="ghost-button mini-button" type="button" data-ykt="courses" title="重新读取雨课堂课程列表">刷新列表</button>`;
   }
