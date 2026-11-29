@@ -104,6 +104,7 @@ from qwen_asr_app.settings import (
     normalize_asr_params,
     normalize_live_params,
 )
+from qwen_asr_app.manual_course import course_time_for_upload
 from qwen_asr_app.storage import (
     RecordingRecord,
     app_settings,
@@ -4190,7 +4191,7 @@ async def batch_transcription_stream(
                 title,
                 category,
                 session_id=config.get("_upload_recording_id"),
-                course_time=config.get('course_time') if original_filename.startswith('smartclass_') else None,
+                course_time=course_time_for_upload(config, original_filename),
             ))
             cancelled = False
             while True:
