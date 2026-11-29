@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -27,6 +28,7 @@ from .replay_bridge import replay_bridge_router
 from .course_import_status import VGA_FALLBACK_WARNING, lesson_import_statuses, recording_inventory, video_ids
 from .ai_preferences import ai_preferences, PROVIDER_FIELDS
 from .smartclass_vga import extract_courseware
+from . import smartclass_pending as pending_rules
 
 ROOT = Path(__file__).resolve().parent.parent
 status = {"state": "idle", "message": "请配置统一身份认证账号", "identity": None, "authenticated": False}
@@ -91,6 +93,28 @@ queue_state = read_json(STATE_DIR / "queue.json", {"items": [], "paused": False}
 for item in queue_state["items"]:
     if item.get("state") == "running":
         item["state"] = "paused" if queue_state.get("paused") else "interrupted"
+
+
+def settle_queue_pause():
+    """Drop a stale pause when nothing is left to run; paused_reason is 'user' or 'service'."""
+    if queue_state.get("paused") and all(i.get("state") == "completed" for i in queue_state["items"]):
+        queue_state["paused"] = False
+    if not queue_state.get("paused"):
+        queue_state.pop("paused_reason", None)
+
+
+def auto_resume_service_pause():
+    """A pause written by a service stop (not by the user) is lifted on startup."""
+    if queue_state.get("paused") and queue_state.get("paused_reason") == "service":
+        queue_state["paused"] = False
+        queue_state.pop("paused_reason", None)
+        for item in queue_state["items"]:
+            if item.get("state") == "paused":
+                item["state"] = "queued"
+        save_queue()
+
+
+settle_queue_pause()
 
 
 def save_queue():
@@ -250,7 +274,7 @@ app.include_router(replay_bridge_router(client, platform_lock))
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:8765", "http://localhost:8765"],
-                   allow_methods=["POST"], allow_headers=["Content-Type", "X-QwenASR-Client"])
+                   allow_methods=["POST", "PUT"], allow_headers=["Content-Type", "X-QwenASR-Client"])
 
 
 @app.middleware("http")
@@ -300,7 +324,7 @@ async def service_stop_guard(action: str, request: Request):
         return {"ready": False}
     if action == "request-stop":
         service_draining = True
-        await stop()
+        await stop("service")
         return {"ready": True}
     if action != "prepare-stop":
         raise HTTPException(404, "操作不存在")
@@ -364,6 +388,7 @@ async def connect(username, password, save, replay_only=False):
             await reconcile_imports()
         except (httpx.HTTPError, ValueError):
             pass
+        auto_resume_service_pause()
         if not queue_state.get("paused") and any(i["state"] in {"queued", "interrupted"} for i in queue_state["items"]):
             stop_event.clear()
             await run_queue()
@@ -503,22 +528,82 @@ async def refresh_courses():
     return {"started": True}
 
 
+async def load_course_groups(course):
+    """Fetch one course's lessons (with import_status) and register them in group_rows."""
+    def load():
+        return client.ensure_login(), client.videos(course_rows[course])
+    identity, videos = await platform_call(load)
+    status.update(identity=identity, authenticated=True)
+    groups = lesson_groups(videos, course_rows[course])
+    course_rows[course]["VideoTotal"] = len(videos)
+    group_rows.update({g["id"]: g for g in groups})
+    states = await import_statuses(groups)
+    return [{**group, 'import_status': states[group['id']]} for group in groups]
+
+
 @app.get("/api/lessons")
 async def lessons(course: str):
     if course not in course_rows:
         raise HTTPException(404, "请先选择本学期课程")
     try:
-        def load():
-            return client.ensure_login(), client.videos(course_rows[course])
-        identity, videos = await platform_call(load)
-        status.update(identity=identity, authenticated=True)
-        groups = lesson_groups(videos, course_rows[course])
-        course_rows[course]["VideoTotal"] = len(videos)
-        group_rows.update({g["id"]: g for g in groups})
-        states = await import_statuses(groups)
-        return {"groups": [{**group, 'import_status': states[group['id']]} for group in groups]}
+        return {"groups": await load_course_groups(course)}
     except (SmartClassError, httpx.HTTPError, ValueError):
         raise HTTPException(502, "获取回放失败，请刷新登录状态后重试")
+
+
+pending_cache = {}
+PENDING_TTL = 120
+PENDING_DELAY = 0.2
+
+
+@app.get("/api/pending")
+async def pending(days: int = 3, refresh: bool = False):
+    """Unimported recent lessons across all non-excluded courses (needs a logged-in session).
+
+    GET /course/api/pending?days=3[&refresh=true] -> {"items": [...], "hidden": [...], "days": 3, "generated_at": ISO}
+    Each entry: {group_id, course_key, course_name, teacher, date, start, stop, title, periods, duration};
+    hidden entries add hidden_reason: user_lesson | user_course | rule | local_recording.
+    Only lessons with import_status 'new', already ended, dated within the last `days` days
+    (Asia/Shanghai, today inclusive). Results are cached for ~2 minutes. Import the items with
+    POST /course/api/import {"ids": [group_id...], "course": course_key} (one course per request)."""
+    days = min(max(days, 1), 31)
+    if not status.get("identity") or not course_rows:
+        raise HTTPException(400, "请先登录并加载本学期课程")
+    cached = pending_cache.get(days)
+    if cached and not refresh and time.monotonic() - cached[0] < PENDING_TTL:
+        return cached[1]
+    rules = pending_rules.load_rules()
+    groups = []
+    for key, course in list(course_rows.items()):
+        if pending_rules.course_excluded(course, rules):
+            continue
+        try:
+            groups += await load_course_groups(key)
+        except (SmartClassError, httpx.HTTPError, ValueError):
+            raise HTTPException(502, "获取回放失败，请刷新登录状态后重试")
+        await asyncio.sleep(PENDING_DELAY)
+    store = getattr(app.state, 'recording_store', None)
+    local = pending_rules.local_recording_keys(store.list_records()) if store is not None else set()
+    items, hidden = pending_rules.split_pending(groups, days, rules, local)
+    result = {"items": items, "hidden": hidden, "days": days, "generated_at": datetime.now(pending_rules.TZ).isoformat(timespec='seconds')}
+    pending_cache[days] = (time.monotonic(), result)
+    return result
+
+
+@app.get("/api/import-rules")
+async def get_import_rules():
+    pending_rules.ensure_rules_file()
+    return pending_rules.load_rules()
+
+
+@app.put("/api/import-rules")
+async def put_import_rules(request: Request):
+    try:
+        rules = pending_rules.save_rules(await request.json())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    pending_cache.clear()
+    return rules
 
 
 @app.post("/api/options")
@@ -986,6 +1071,7 @@ async def import_group(group: dict, run_options: dict | None = None):
 
 class Selection(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=30)
+    course: str = ""
 
 
 @app.post('/api/queue/remove')
@@ -1093,6 +1179,16 @@ async def start_import(data: Selection):
     if not status.get("identity"):
         raise HTTPException(400, "请先登录")
     if any(ident not in group_rows for ident in data.ids):
+        # group_rows is empty after a restart: reload the course server-side and retry once.
+        keys = [data.course] if data.course in course_rows else ([] if data.course else list(course_rows))
+        for key in keys:
+            try:
+                await load_course_groups(key)
+            except (SmartClassError, httpx.HTTPError, ValueError):
+                continue
+            if all(ident in group_rows for ident in data.ids):
+                break
+    if any(ident not in group_rows for ident in data.ids):
         raise HTTPException(400, "课次列表已更新，请重新选择")
     added = []
     for ident in dict.fromkeys(data.ids):
@@ -1112,6 +1208,8 @@ async def start_import(data: Selection):
     if not added:
         return {"started": False, "already_queued": True, "added": []}
     queue_state["paused"] = False
+    queue_state.pop("paused_reason", None)
+    pending_cache.clear()
     save_queue()  # Persist acceptance before returning to the browser.
     save_imports()
     stop_event.clear()
@@ -1132,6 +1230,7 @@ async def resume_queue():
         if item["state"] != "completed":
             item["state"] = "queued"
     queue_state["paused"] = False
+    queue_state.pop("paused_reason", None)
     save_queue()
     stop_event.clear()
     status.update(state="running", message="正在继续已保存队列")
@@ -1161,8 +1260,9 @@ async def resume_queue():
 
 
 @app.post("/api/stop")
-async def stop():
+async def stop(reason="user"):
     queue_state["paused"] = True
+    queue_state["paused_reason"] = reason
     for item in queue_state["items"]:
         if item["state"] in {"queued", "running", "interrupted"}:
             if item["state"] != "running":

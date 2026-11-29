@@ -204,6 +204,7 @@ def stop_services(instances):
         try:
             queue = json.loads(queue_path.read_text())
             queue['paused'] = True
+            queue['paused_reason'] = 'service'
             for item in queue['items']:
                 if item.get('state') in {'queued', 'running', 'interrupted'}:
                     item['state'] = 'paused'
