@@ -424,7 +424,8 @@
                 <button id="driveBackupStart" class="mini-button primary-mini-button" type="button" data-drive-action="start">立即备份</button>
                 <a id="driveBackupFolder" class="mini-button hidden" target="_blank" rel="noopener noreferrer">打开云盘目录</a>
                 <button id="driveBackupSave" class="mini-button hidden" type="button" data-drive-action="configure">保存修改</button>
-                <button id="driveBackupStop" class="mini-button hidden" type="button" data-drive-action="stop">暂停自动备份</button>
+                <button id="driveBackupStop" class="mini-button hidden" type="button" data-drive-action="stop">停止本次</button>
+                <button id="driveBackupAutoOff" class="mini-button hidden" type="button" data-drive-action="auto-off">关闭自动备份</button>
               </div>
               <progress id="driveBackupProgress" class="wide hidden" style="width:100%" max="100" aria-label="Google Drive 备份进度"></progress>
               <p id="driveBackupStatus" class="setting-hint wide" style="white-space:pre-line;overflow-wrap:anywhere" role="status" aria-live="polite"></p>
@@ -820,6 +821,15 @@
             </div>
           </section>
 
+          <section class="settings-group wide" data-settings-page="connections">
+            <div class="settings-group-heading">
+              <b>浏览器通知</b>
+            </div>
+            <div class="settings-group-grid">
+              <label class="wide"><input id="notifyToggle" type="checkbox"> <span>完成或需要处理时通知我</span>
+                <small id="notifyHint" class="setting-hint">仅显示标题，不含笔记内容；一分钟内的多条通知会合并。</small></label>
+            </div>
+          </section>
           <section class="settings-group wide" data-settings-page="connections">
             <div class="settings-group-heading">
               <b>IdeaShell 同步</b>

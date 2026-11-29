@@ -622,6 +622,9 @@ async def set_options(request: Request):
     return {"saved": True}
 
 
+import_completed_hooks = []  # callables(entry) run after a lesson import completes
+
+
 def category_for(name, profiles):
     def norm(text):
         text = re.sub(r"[（(].*?[）)]", "", text)
@@ -950,6 +953,7 @@ async def import_group(group: dict, run_options: dict | None = None):
             save_imports()
             return
         category = category_for(group["course_name"], library.get("category_profiles", {}))
+        entry["category"] = category
         profile = library.get("category_profiles", {}).get(category, {})
         config = {"title": group["title"], "category": category, "language": "", "translation": "off",
                   "course_time": {'start': group['start'], 'end': group['stop']},
@@ -1109,6 +1113,11 @@ async def run_queue(*, retry_interrupted=True):
         try:
             await import_group(group, item["options"])
             item["state"] = "completed"
+            for hook in import_completed_hooks:
+                try:
+                    hook(imports.get(group["id"]) or {})
+                except Exception:
+                    pass
         except (Exception, asyncio.CancelledError) as exc:
             item["state"] = "paused" if queue_state.get("paused") else "interrupted"
             message = str(exc) if isinstance(exc, SmartClassError) else "网络或本机服务中断，已保存进度，可继续"

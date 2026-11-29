@@ -243,6 +243,7 @@ app.include_router(classroom_chat_router(recording_store, ai_preferences, ai_sec
 from qwen_asr_app.yuketang.service import YuketangService
 from qwen_asr_app.yuketang.routes import yuketang_router
 yuketang_service = YuketangService()
+smartclass_service.import_completed_hooks.append(lambda entry: yuketang_service.auto_sync.on_import_completed(entry.get('category')))
 app.include_router(yuketang_router(yuketang_service, course_file_api.guard, lambda: list(app_settings.categories)))
 
 

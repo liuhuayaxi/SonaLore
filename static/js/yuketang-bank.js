@@ -1,5 +1,6 @@
 // 雨课堂习题 panel on the course page: bind via dropdown, one-click sync,
 // optional question browser. Talks only to /api/yuketang.
+import {notifier} from './notifications.js?v=20261129-notify';
 import {createVisiblePoll} from './visible-poll.js';
 import {esc, countsText, questionHtml, headerLine, bindView, currentCategory, hydrateImages, releaseImages} from './yuketang-render.js?v=20261028-ykt-5';
 
@@ -17,10 +18,10 @@ async function api(path, body) {
   return data;
 }
 
-function setNotice(text, {error = false, login = false} = {}) {
+function setNotice(text, {error = false, login = false, loginLabel = '登录雨课堂'} = {}) {
   const node = $('ykt-notice');
   node.hidden = !text; node.classList.toggle('error', error);
-  node.innerHTML = text ? `${esc(text)}${login ? ' <button class="ghost-button mini-button" type="button" data-ykt="login">登录雨课堂</button>' : ''}` : '';
+  node.innerHTML = text ? `${esc(text)}${login ? ` <button class="ghost-button mini-button" type="button" data-ykt="login">${esc(loginLabel)}</button>` : ''}` : '';
 }
 
 function renderBind() {
@@ -71,6 +72,7 @@ function render() {
   $('ykt-browseSummary').textContent = `浏览题目 · ${countsText(status.counts)}`;
   const needsLogin = job.status === 'login_required';
   if (!status.playwright) setNotice('需要先安装 Playwright：.venv/bin/pip install playwright', {error: true});
+  else if (!running && (status.auto_sync?.login_pending || []).includes(state.category)) setNotice('雨课堂登录已过期，登录后会自动同步新课次的习题。', {error: true, login: true, loginLabel: '扫码登录后自动同步'});
   else if (needsLogin) setNotice('雨课堂登录已过期或尚未登录。', {error: true, login: true});
   else if (!running && job.status === 'partial') setNotice('同步部分完成，有题目或图片读取失败，请查看同步详情后重试。', {error: true});
   else if (!running && job.status === 'failed' && job.error) setNotice(`${KIND[job.kind] || '任务'}失败：${job.error}`, {error: true});
@@ -113,6 +115,7 @@ async function refresh() {
   ]);
   if (category !== currentCategory()) return;
   state.status = status; state.courses = courses;
+  notifier?.observeYuketang(status);
   render();
   await loadQuestions(Boolean(wasRunning && !status.running));
 }

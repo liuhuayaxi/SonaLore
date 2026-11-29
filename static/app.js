@@ -21,6 +21,7 @@ import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=20
 import { createClassroomChat } from "./js/classroom-chat.js?v=20261031-browser-fixes-1";
 import { createSettingsNavigation } from "./js/settings-navigation.js?v=20261019-idle-lifecycle-1";
 import { createLibraryBackup } from "./js/library-backup.js?v=20261014-daily";
+import { notifier, bindNotificationToggle } from "./js/notifications.js?v=20261129-notify";
 import { createDriveBackup } from "./js/drive-backup.js?v=20261022-ykt-drive-1";
 
 import { createContinuation, recognitionText } from "./js/workbench/continuation.js?v=20261029-recovered-task-sync";
@@ -142,6 +143,7 @@ const summaryStatusRequests = new Map(), summaryStatuses = new Map();
 const settingsNavigation = createSettingsNavigation();
 createLibraryBackup();
 createDriveBackup();
+bindNotificationToggle($('#notifyToggle'), $('#notifyHint'));
 
 
 document.getElementById("courseFilesLink")?.addEventListener("click", (event) => {
@@ -817,6 +819,7 @@ async function loadAiTasks() {
     const nextTasks = payload.tasks || [];
     const tasksChanged = JSON.stringify(nextTasks) !== JSON.stringify(state.aiTasks || []);
     state.aiTasks = nextTasks;
+    notifier?.observeTasks(nextTasks);
     if (state.noteSession && tasksChanged) refreshOpenNoteTranscript();
   } catch (error) {
     // Keep the last task status while the backend reconnects.
@@ -1415,6 +1418,7 @@ async function loadLibrary() {
       state.libraryPage = Math.floor((payload.total - 1) / 20); return loadLibrary();
     }
     state.library = payload.records || [];
+    notifier?.observeRecords(state.library);
     chapterControls.updateOptions(payload.chapter_counts || []);
     chapterControls.syncLibraryUrl(els.libraryCategory, state);
     document.dispatchEvent(new Event('qwenasr:library-filters'));

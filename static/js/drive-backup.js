@@ -31,7 +31,7 @@ export function createDriveBackup() {
     const busy = pending || current?.busy || current?.authorizing;
     root.querySelectorAll('[data-drive-action]').forEach(button => {
       const action = button.dataset.driveAction;
-      button.disabled = pending || (busy && !['stop','cancel-auth'].includes(action))
+      button.disabled = pending || (busy && !['stop','cancel-auth','auto-off'].includes(action))
         || (['start','disconnect'].includes(action) && !current?.connected)
         || (['start','connect'].includes(action) && dirty)
         || (action === 'connect' && !current?.configured)
@@ -41,6 +41,7 @@ export function createDriveBackup() {
     root.querySelectorAll('input,select').forEach(input => { input.disabled = !!busy; });
     byId('driveBackupSave').classList.toggle('hidden', !dirty);
     byId('driveBackupStop').classList.toggle('hidden', !current?.busy);
+    byId('driveBackupAutoOff').classList.toggle('hidden', !current?.options?.automatic);
   }
   function render(data) {
     const signature = JSON.stringify([data, dirty, previewPanel.open]);
