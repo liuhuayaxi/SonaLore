@@ -140,6 +140,7 @@ async def lifespan(_: FastAPI):
         # without opening another listener.
         async with smartclass_service.lifespan(smartclass_service.app):
             await library_watch.start()
+            course_file_api.auto.schedule_scan()
             await sharingnotes_publisher.start()
             yuketang_service.loop = asyncio.get_running_loop()
             from qwen_asr_app.standby_state import restore_deadlines
@@ -209,7 +210,9 @@ pdf_jobs = PDFJobs(pdf_ai_lock)
 pdf_ai_jobs = pdf_jobs.jobs
 pdf_ai_background_tasks = pdf_jobs.tasks
 course_file_api = CourseFileAPI(app_settings, recording_store, ideashell_manager, pdf_ai_lock)
+course_file_api.auto.busy = lambda: bool({'recording','recording_operation','batch','classroom_chat','inference','pdf'} & set(standby_blockers()))
 library_watch = LibraryWatch(app_settings, recording_store)
+library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
 sharingnotes_publisher = AutoPublisher(recording_store, courseware=CoursewareSource(CourseFiles(app_settings)))
 backup_manager = BackupManager()
 app.include_router(course_file_api.router)

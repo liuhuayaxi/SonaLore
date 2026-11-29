@@ -1,6 +1,7 @@
 import { IDEASHELL_SERVERS as servers } from './ideashell-config.js?v=20261007';
 import {mineruEstimateLabel} from './mineru-progress-view.js?v=20261013-time-1';
 import {createVisiblePoll} from './visible-poll.js';
+import {createCoursewareSuggestions, initAutoConvertToggle} from './courseware-suggestions.js?v=20261129-1';
 
 const $ = (id) => document.getElementById(id);
 const storageKey = 'qwen-asr-ideashell-settings-v1';
@@ -106,7 +107,8 @@ function renderFiles() {
     const pdf = `/api/course-files/${file.id}/download?${query({category: state.category, variant: 'pdf'})}`;
     const previewVariant = /\.pdf$/i.test(file.name) ? 'original' : ready ? 'pdf' : '';
     const title = previewVariant ? `<button type="button" class="file-title-link" data-action="open-pdf" data-variant="${previewVariant}" title="在 Chrome 中查看${previewVariant === 'pdf' ? ' AI 优化后' : ''} PDF">${esc(file.name)}</button>` : esc(file.name);
-    const fileControls = state.sharedFolder ? `<button class="ui-button" data-action="rename">重命名</button><button class="ui-button" data-action="replace">替换原件</button><button class="ui-button danger" data-action="delete">移到废纸篓</button>` : '';
+    const lockAttr = working ? ' disabled title="正在转换 PDF，完成或停止后才能重命名或删除"' : '';
+    const fileControls = state.sharedFolder ? `<button class="ui-button" data-action="rename"${lockAttr}>重命名</button><button class="ui-button" data-action="replace"${lockAttr}>替换原件</button><button class="ui-button danger" data-action="delete"${lockAttr}>移到废纸篓</button>` : '';
     const taskAction = taskLink && conversion.status && conversion.status !== 'none'
       ? embedded
         ? '<button class="ui-button" type="button" data-action="open-task-center">查看识别任务</button>'
@@ -133,7 +135,7 @@ async function load() {
       $('courseMeta').textContent = state.sharedFolder ? '与本机课程文件夹实时同步，原件在外层，AI 友好型文件单独保存。' : '原件与 PDF 成对保存，和课堂笔记建立关联。';
       $('directory').textContent = `保存位置：${data.directory}`;
       $('capabilities').textContent = `Word / PPT / Excel 转 PDF：${data.capabilities.office ? '已具备转换工具' : '需安装 LibreOffice'} · MinerU 识别：${data.capabilities.mineru ? '可用' : '需配置 MinerU'}`;
-      notice('loadError', ''); renderCourses(); renderFiles();
+      notice('loadError', ''); renderCourses(); renderFiles(); suggestions.update();
       await review.load(state.category);
       if (epoch !== state.epoch) return;
       const asset = new URLSearchParams(location.search).get('asset');
@@ -569,4 +571,6 @@ libraryEvents.onmessage = () => {
 polling = createVisiblePoll({run: () => {
   if (!state.managing && !state.uploading && !state.syncing) return load();
 }, delay: () => state.files.some(f => ['queued', 'running', 'stopping'].includes(f.conversion?.status)) ? 2500 : 60000});
+const suggestions = createCoursewareSuggestions({container: $('courseSuggestions'), getFiles: () => state.files, getCategory: () => state.category, toast});
+initAutoConvertToggle({checkbox: $('autoConvert'), hint: $('autoConvertHint'), api, toast});
 load();

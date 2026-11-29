@@ -62,6 +62,7 @@ class LibraryWatch:
         self.stop = asyncio.Event()
         self.revision = time.time_ns()
         self.draining = False
+        self.on_change = None
 
     def publish(self, paths=None):
         from .background_wakeup import library_changes
@@ -99,6 +100,8 @@ class LibraryWatch:
                         discover_courses(self.settings)
                         self.recordings.refresh()
                         self.publish(relevant)
+                        if self.on_change:
+                            self.on_change()
             except (OSError, ValueError) as exc:
                 print(f'资料文件夹监听暂未完成：{exc}', flush=True)
                 try:

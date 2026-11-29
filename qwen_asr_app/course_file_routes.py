@@ -200,6 +200,8 @@ class CourseFileAPI:
         self.tasks = {}
         self.controls = {}
         self.previews = {}
+        from .courseware_auto import CoursewareAuto
+        self.auto = CoursewareAuto(self)
         self.router = APIRouter(prefix="/api/course-files")
         from .vga_jobs import VGAJobs
         self.vga_jobs = VGAJobs(self.store, self.lock, self.tasks)
@@ -259,6 +261,8 @@ class CourseFileAPI:
                         raise ValueError("不能添加空文件")
                     async with self.lock:
                         item, duplicate = await asyncio.to_thread(store.import_file, category, temporary, file.filename, kind)
+                    if not duplicate and item.get("conversion", {}).get("status", "none") == "none":
+                        self.auto.request(category, item["id"])
                     return {"file": item, "duplicate": duplicate}
             except (ValueError, OSError) as exc:
                 raise HTTPException(400, str(exc)) from exc
@@ -390,6 +394,28 @@ class CourseFileAPI:
             self.guard(request)
             try:
                 return await self.start_conversion(payload.get("category"), asset_id)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+
+        @router.get("/auto-settings")
+        async def auto_settings():
+            return self.auto.status()
+
+        @router.post("/auto-settings")
+        async def save_auto_settings(request: Request, payload: dict = Body(...)):
+            self.guard(request)
+            try:
+                self.auto.settings.save(payload)
+            except (ValueError, OSError) as exc:
+                raise HTTPException(400, str(exc)) from exc
+            self.auto.schedule_scan()
+            return self.auto.status()
+
+        @router.get("/{asset_id}/suggestions")
+        async def suggestions(asset_id: str, category: str):
+            from .courseware_auto import suggest_lessons
+            try:
+                return await asyncio.to_thread(suggest_lessons, store, self.recordings, category, asset_id)
             except (ValueError, OSError) as exc:
                 raise HTTPException(400, str(exc)) from exc
 
