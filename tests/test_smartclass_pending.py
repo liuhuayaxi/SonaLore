@@ -1,0 +1,110 @@
+from tests import isolation
+
+import asyncio
+import unittest
+from datetime import datetime
+from unittest.mock import AsyncMock, patch
+
+from fastapi import HTTPException
+
+from qwen_asr_app import smartclass_pending as rules_mod
+from qwen_asr_app import smartclass_service as service
+
+NOW = datetime(2026, 11, 29, 12, 0, tzinfo=rules_mod.TZ)
+
+
+def group(ident, name='光电子学', date='2026-11-28', start='08:00', stop='09:35', status='new', key='k1'):
+    return {'id': ident, 'course_key': key, 'course_name': name, 'teacher': 't', 'date': date,
+            'start': f'{date} {start}:00', 'stop': f'{date} {stop}:00', 'title': name, 'periods': ['1', '2'],
+            'duration': 5000, 'import_status': status}
+
+
+class RuleTests(unittest.TestCase):
+    def split(self, groups, rules=None, local=(), days=3):
+        return rules_mod.split_pending(groups, days, rules or rules_mod.clean_rules({}), set(local), NOW)
+
+    def test_window_status_and_ended(self):
+        items, hidden = self.split([group('a'), group('old', date='2026-11-20'), group('done', status='completed'),
+                                    group('live', date='2026-11-29', start='11:00', stop='13:00'),
+                                    group('today', date='2026-11-29', start='08:00', stop='09:35')])
+        self.assertEqual([i['group_id'] for i in items], ['today', 'a'])
+        self.assertEqual(hidden, [])
+
+    def test_alternating_week_rule(self):
+        name = '微型计算机原理与接口技术'
+        skipped = group('s', name, '2026-11-26', '15:35', '17:10')
+        kept = group('k', name, '2026-11-19', '15:35', '17:10')
+        items, hidden = self.split([skipped, kept], days=14)
+        self.assertEqual([i['group_id'] for i in items], ['k'])
+        self.assertEqual(hidden[0]['hidden_reason'], 'rule')
+
+    def test_user_hides_and_local_recording(self):
+        rules = rules_mod.clean_rules({'hidden_groups': ['a'], 'hidden_courses': ['k2']})
+        items, hidden = self.split([group('a'), group('b', key='k2'), group('c', name='通信原理C（混合式）'), group('d')],
+                                   rules, local=[(rules_mod.norm_name('通信原理 C'), '2026-11-28')])
+        self.assertEqual([i['group_id'] for i in items], ['d'])
+        self.assertEqual({h['group_id']: h['hidden_reason'] for h in hidden},
+                         {'a': 'user_lesson', 'b': 'user_course', 'c': 'local_recording'})
+
+    def test_exclusions_and_validation(self):
+        rules = rules_mod.clean_rules({})
+        self.assertTrue(rules_mod.course_excluded({'key': 'x', 'CourseName': '就业指导'}, rules))
+        self.assertTrue(rules_mod.course_excluded({'key': 'replays:950b05c5fefb1407d701', 'CourseName': '物理光学'}, rules))
+        with self.assertRaises(ValueError):
+            rules_mod.clean_rules({'hidden_groups': 'x'})
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = dict(service.queue_state)
+        self.addCleanup(lambda: (service.queue_state.clear(), service.queue_state.update(self.saved)))
+
+    def test_stale_pause_cleared_when_all_done(self):
+        service.queue_state.update(items=[{'state': 'completed', 'group': {'id': 'a'}}], paused=True, paused_reason='user')
+        service.settle_queue_pause()
+        self.assertFalse(service.queue_state['paused'])
+        self.assertNotIn('paused_reason', service.queue_state)
+
+    def test_only_service_pause_auto_resumes(self):
+        item = {'state': 'paused', 'group': {'id': 'a'}}
+        service.queue_state.update(items=[item], paused=True, paused_reason='user')
+        with patch.object(service, 'save_queue'):
+            service.auto_resume_service_pause()
+            self.assertTrue(service.queue_state['paused'])
+            service.queue_state['paused_reason'] = 'service'
+            service.auto_resume_service_pause()
+        self.assertFalse(service.queue_state['paused'])
+        self.assertEqual(item['state'], 'queued')
+
+    def test_stop_records_reason(self):
+        service.queue_state.update(items=[], paused=False)
+        with patch.object(service, 'save_queue'), patch.object(service, 'save_imports'):
+            asyncio.run(service.stop('service'))
+        self.assertEqual(service.queue_state['paused_reason'], 'service')
+        service.stop_event.clear()
+
+
+class EndpointTests(unittest.TestCase):
+    def test_import_reloads_course_when_groups_missing(self):
+        service.group_rows.clear()
+        service.course_rows['k1'] = {'key': 'k1', 'CourseName': 'x'}
+        self.addCleanup(service.course_rows.pop, 'k1', None)
+        async def load(course):
+            service.group_rows['g1'] = group('g1')
+        with patch.object(service, 'load_course_groups', side_effect=load) as loader, \
+                patch.dict(service.status, {'identity': {'name': 'n'}}), patch.object(service, 'job', None):
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(service.start_import(service.Selection(ids=['zzz'], course='k1')))
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(loader.call_count, 1)
+        service.group_rows.clear()
+
+    def test_pending_requires_login(self):
+        with patch.dict(service.status, {'identity': None}):
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(service.pending(3))
+        self.assertEqual(ctx.exception.status_code, 400)
+
+
+if __name__ == '__main__':
+    unittest.main()

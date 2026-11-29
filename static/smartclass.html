@@ -34,6 +34,15 @@
   <main class="replay-main">
     <header class="page-heading"><div><span class="eyebrow">COURSE REPLAY</span><h1>课程回放</h1></div></header>
     <p id="notice" role="alert"></p>
+    <section class="card" id="pendingPanel" hidden>
+      <h2 id="pendingTitle">最近 3 天未入库</h2>
+      <div id="pendingList"></div>
+      <p id="pendingStatus" class="muted" role="status"></p>
+      <button id="pendingImport" type="button" class="ui-button primary" disabled>一键入库</button>
+      <button id="pendingReload" type="button" class="ui-button secondary">重新检查</button>
+      <button id="hiddenToggle" type="button" class="ui-button secondary" hidden>已隐藏 0 节</button>
+      <div id="hiddenList" hidden></div>
+    </section>
     <div class="replay-grid">
       <div class="replay-setup">
 <section class="card">
@@ -101,5 +110,6 @@
   </script>
   <script type="module" src="/static/js/settings-bridge.js?v=20261111-current-surface"></script>
   <script src="/static/js/smartclass.js?v=20261124-vga-option"></script>
+  <script src="/static/js/smartclass-pending.js?v=20261129"></script>
 </body>
 </html>

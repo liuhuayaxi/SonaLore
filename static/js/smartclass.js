@@ -173,6 +173,9 @@ function renderCourseState(s) {
     }
     if (retained) {
       $('courses').value = selected;
+    } else {
+      let last = ''; try { last = localStorage.getItem('smartclass.lastCourse') || ''; } catch {}
+      if (last && s.courses.some(c => c.key === last)) { $('courses').value = last; if (!loadingCourse) loadLessons(); }
     }
   }
   if (s.course_revision !== catalogRevision && !busy) {
@@ -275,6 +278,7 @@ async function refresh() {
       if (new URLSearchParams(location.search).has('returnTo')) $('accountDetails').open = true;
       $('accountLabel').textContent = s.identity?.name && s.authenticated ? '账号已连接 · ' + s.identity.name : '统一身份认证';
       window.courseStatus = s;
+      window.dispatchEvent(new Event('smartclass-status'));
       renderCourseState(s);
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;
@@ -318,7 +322,7 @@ $('reconnect').onclick = async () => {
   try { await post('/api/reconnect', {replay_only:!!pendingReplayURL()}); replayLoginSubmitted = true; await refresh(); } catch (e) { notice(e.message); }
 };
 $('resumeQueue').onclick = async () => { try { await post('/api/resume'); await refresh(); } catch (e) { notice(e.message); } };
-$('courses').onchange = () => { clearLessons(); if ($('courses').value) loadLessons(); };
+$('courses').onchange = () => { clearLessons(); try { localStorage.setItem('smartclass.lastCourse', $('courses').value); } catch {} if ($('courses').value) loadLessons(); };
 $('loadLessons').onclick = loadLessons;
 $('allowSingle').onchange = renderLessons;
 $('refresh').onclick = async () => {
@@ -370,7 +374,7 @@ $('import').onclick = async () => {
   submitting = true; updateSelection(); notice();
   try {
     await saveOptions();
-    const result = await post('/api/import', {ids});
+    const result = await post('/api/import', {ids, course});
     if ($('courses').value === course) {
       for (const id of ids) selectedLessonIds.delete(id);
       for (const input of $('lessons').querySelectorAll('input')) input.checked = selectedLessonIds.has(input.value);
