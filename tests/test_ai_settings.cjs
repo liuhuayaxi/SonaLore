@@ -43,12 +43,16 @@ async function main() {
     assert.equal(env.field('summaryBaseUrl').value,silicon.base_url);
     assert.equal(env.field('summaryModel').value,'saved-summary');
     assert.equal(env.requests.length,1); // Loading a page does not rewrite its settings.
-    assert.equal(env.field('noteReviewEnabled').checked,false);
-    env.field('noteReviewEnabled').checked=true;
+    assert.equal(env.field('noteStrictScopeEnabled').checked,false);
+    env.field('noteStrictScopeEnabled').checked=true;
     await env.ctx.saveApiSettings();
     assert.equal(env.requests.at(-1).url,'/api/ai/settings');
-    assert.equal(env.requests.at(-1).body.settings.function_providers.summary.model,'saved-summary');
-    assert.equal(env.requests.at(-1).body.settings.note_review_enabled,true);
+    const saved=env.requests.at(-1).body.settings;
+    assert.equal(saved.function_providers.summary.model,'saved-summary');
+    assert.equal(saved.note_strict_scope_enabled,true);
+    // The removed note PDF review/LaTeX settings are never sent again.
+    for (const key of ['note_review_enabled','note_ai_latex_enabled']) assert.equal(key in saved,false);
+    assert.equal('note_review' in saved.function_providers,false);
   }
   const migration=environment({},silicon);
   await migration.ctx.restoreApiSettings();

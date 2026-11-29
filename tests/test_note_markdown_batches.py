@@ -37,4 +37,17 @@ class MarkdownBatchTests(unittest.IsolatedAsyncioTestCase):
                 await write_batches('写作要求',changed,{},Path(raw))
 
 
+    def test_figure_placement_uses_evidence_and_respects_depth(self):
+        from qwen_asr_app.note_markdown_batches import _figure_batches
+        ledger=[{'id':'early','topic':'光纤衰减','sources':['S1']},
+            {'id':'later','topic':'四波混频 FWM','sources':['S9']},
+            {'id':'brief','topic':'四波混频 FWM','sources':['S9'],'scope_level':'familiarity'}]
+        figures=[{'path':'assets/fig-0000000000000000.png','concept':'FWM频率图','reason':'课堂S9讲解'}]
+        batches,owners=_figure_batches(ledger,figures,[ledger])
+        self.assertEqual(owners[figures[0]['path']],'later')
+        self.assertEqual(batches[0][0]['assigned_knowledge_id'],'later')
+        with self.assertRaisesRegex(ValueError,'不符合学习深度'):
+            _figure_batches(ledger,[dict(figures[0],knowledge_id='brief')],[ledger])
+
+
 if __name__=='__main__':unittest.main()

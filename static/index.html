@@ -7,7 +7,7 @@
     <title>Qwen3-ASR · 本地语音工作台</title>
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261119-paper"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261129-regenerate-materials" />
+    <link rel="modulepreload" href="/static/app.js?v=20261129-markdown-notes" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261129-regenerate-materials" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
@@ -503,7 +503,6 @@
 <button type="button" data-ai-tab="review">分段整理</button>
 <button type="button" data-ai-tab="global">长文本复核</button>
 <button type="button" data-ai-tab="summary">课后复习笔记</button>
-<button type="button" data-ai-tab="note_review">独立审核</button>
 <button type="button" data-ai-tab="chat">课堂问答</button>
 </nav>
 <p class="muted">最大输出 tokens：API 按此限制输出；AGY 的课后笔记按此规划批次，实际输出上限由模型决定。超限时会尝试恢复完整续写，无法恢复则拆批继续，保留已完成结果。</p>
@@ -604,8 +603,6 @@
   "store": false
 }</textarea></label>
 
-<label class="wide toggle-row note-latex-toggle"><span><b>AI LaTeX 重新排版（较慢）</b><small>默认关闭。关闭时笔记直接由 Markdown + KaTeX 打印为 PDF（几秒、不调用 AI）；开启后由 AI 重写为 LaTeX 再编译，每节约多 15–20 分钟。</small></span><input id="noteAiLatexEnabled" type="checkbox" /><span class="toggle" aria-hidden="true"></span></label>
-<label class="wide toggle-row note-review-toggle"><span><b>生成后开启 AI 逐页审核</b><small>默认关闭。仅在你明确开启后，生成或重新导出笔记才会进行审核；关闭时直接保存可下载的未审核版本。</small></span><input id="noteReviewEnabled" type="checkbox" /><span class="toggle" aria-hidden="true"></span></label>
 <label class="wide toggle-row note-strict-scope-toggle"><span><b>严格按课件学习范围限制公式（较慢）</b><small>默认关闭。关闭时默认补全并推导全部公式；开启后才按原课件掌握/理解/了解层级拦截范围外独立公式并可能触发多轮打回。</small></span><input id="noteStrictScopeEnabled" type="checkbox" /><span class="toggle" aria-hidden="true"></span></label>
 <label class="wide">
                 <span>课后复习笔记提示词 </span>
@@ -621,20 +618,6 @@
 <label class="wide"><span>AI 标题提示词 </span><textarea id="titlePrompt" rows="4">请根据录音总结生成一个准确、具体、便于日后检索的中文标题。优先体现课程主题或核心议题，不要使用“录音总结”“课堂记录”等空泛词，不要添加总结中没有的信息，控制在 6–20 个汉字。</textarea></label>
                 <label class="wide"><span>API 最大并发请求数 </span><input id="summaryConcurrency" type="number" min="1" max="8" step="1" value="3" /></label></div>
               </details>
-<details class="provider-settings hidden" data-ai-section="note_review" open>
- <summary><b>独立审核</b><span><i id="note_reviewBaseSummary"></i><strong id="note_reviewModelSummary"></strong></span></summary>
- <div class="provider-settings-body settings-group-grid">
- <label class="wide"><span>Base URL</span><span class="provider-url-row"><input id="note_reviewBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="note_review">测试连接</button></span><output class="provider-test-result" id="test-note_review" role="status"></output></label>
- <label><span>整理通道</span><select id="note_reviewTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
- <label><span>模型名称 / AGY 模型</span><input id="note_reviewModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-high" autocomplete="off" /></label>
- <label><span>AGY 思考强度</span><select id="note_reviewEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
- <label><span>Context Window </span><input id="note_reviewContextWindow" type="number" min="2048" max="2000000" step="1024" value="1048576" /></label>
- <label><span>最大输出 tokens </span><input id="note_reviewMaxOutput" type="number" min="128" max="32768" step="128" value="16384" /></label>
- <label><span>接口格式</span><select id="note_reviewApiMode" class="field-select"><option value="auto">自动识别</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select></label>
- <label><span>API Key</span><input id="note_reviewApiKey" type="password" autocomplete="off" /></label>
- <label class="wide"><span>自定义发送参数（JSON）</span><textarea id="note_reviewApiParams" rows="5" class="code-input">{}</textarea></label>
- <label class="wide"><span>审核补充提示词（可选）</span><textarea id="note_reviewPrompt" rows="4" placeholder="留空即按系统内置逐页视觉审核与修复标准执行。"></textarea></label>
- <label class="wide"><span>API 最大并发请求数 </span><input id="note_reviewConcurrency" type="number" min="1" max="8" step="1" value="4" /></label></div></details>
 <details class="provider-settings hidden" data-ai-section="correction" open>
  <summary><b>转写校对</b><span><i id="correctionBaseSummary"></i><strong id="correctionModelSummary"></strong></span></summary>
  <div class="provider-settings-body settings-group-grid">
@@ -916,7 +899,7 @@
           <div class="note-pane-heading">
             <div><b>课堂笔记</b></div>
             <div class="note-summary-actions">
-              <a id="downloadNoteSummary" class="mini-button note-download-button" href="#">下载复习笔记 PDF</a>
+              <a id="downloadNoteSummary" class="mini-button note-download-button" href="#" download>下载 Markdown</a>
               <button id="chooseReviewMaterials" type="button" class="mini-button">补选本节课件</button>
               <button id="previewNoteProposal" type="button" class="mini-button" hidden>查看新候选版本</button>
               <button id="pullNoteSummary" class="mini-button" type="button">从 IdeaShell 拉取</button>
@@ -978,6 +961,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261129-regenerate-materials" type="module"></script>
+    <script src="/static/app.js?v=20261129-markdown-notes" type="module"></script>
   </body>
 </html>

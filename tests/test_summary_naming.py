@@ -7,20 +7,21 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import app
+from qwen_asr_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
 from qwen_asr_app.storage import RecordingRecord, RecordingStore
 
 
 class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
     async def test_status_treats_non_mapping_summary_as_missing_without_rewriting_it(self):
         for saved in [{'summary': 'previous valid note'}, 'legacy summary', '', None, [], ['invalid'], 42, {},
-                      {'summary': 'saved note', 'review_status': 'approved'}]:
+                      {'summary': 'saved note', 'abstract': '摘要'}]:
             with self.subTest(saved=saved):
                 self.record.metadata['ai_note_summary'] = saved
                 self.record.save_metadata()
                 result = await app.summary_status(self.record.id)
                 valid = saved if isinstance(saved, dict) else {}
                 self.assertEqual(result['has_summary'], bool(valid.get('summary')))
-                self.assertEqual(result['review_status'], valid.get('review_status', 'unreviewed'))
+                self.assertFalse({'review_status', 'pdf_ready', 'review_issues'} & set(result))
                 self.assertEqual(self.store.find(self.record.id).metadata['ai_note_summary'], saved)
                 self.assertFalse(app._summary_abstract_pending(self.store.find(self.record.id)))
 
@@ -124,21 +125,20 @@ class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
         saved = await self.run_job()
         self.assertEqual(saved.metadata["title"], "光纤归一化频率")
         self.assertEqual(saved.metadata["category"], "光电子学")
-        # Independent note review is off unless explicitly saved as enabled, so a
-        # text-provider note is complete rather than "unreviewed".
+        # A text-provider note is complete once its Markdown is saved.
         self.assertEqual(saved.metadata["summary_job"]["status"], "completed")
-        self.assertEqual(saved.metadata['ai_note_summary']['pdf_ready'],True)
-        self.assertEqual(saved.metadata['ai_note_summary']['review_policy'],'disabled_by_settings')
+        self.assertFalse(LEGACY_NOTE_PDF_FIELDS & set(saved.metadata['ai_note_summary']))
         self.assertTrue(saved.ai_summary_path.exists())
         self.assertFalse(self.record.directory.exists())
         self.title.assert_awaited_once()
 
-    async def test_explicitly_enabled_review_marks_text_note_unreviewed(self):
+    async def test_stale_review_setting_no_longer_marks_text_note_unfinished(self):
         with patch.object(app.ai_preferences, "task_config",
                           side_effect=lambda config, **_: {**(config or {}), "note_review_enabled": True}):
             saved = await self.run_job()
-        self.assertEqual(saved.metadata["summary_job"]["status"], "completed_with_errors")
-        self.assertEqual(saved.metadata['ai_note_summary']['pdf_ready'],False)
+        self.assertEqual(saved.metadata["summary_job"]["status"], "completed")
+        self.assertEqual(saved.metadata["summary_job"]["resume_stage"], "")
+        self.assertFalse(LEGACY_NOTE_PDF_FIELDS & set(saved.metadata['ai_note_summary']))
 
     async def test_direct_generation_uses_saved_prompt_then_default(self):
         result = await app.generate_library_summary(self.record.id, self.payload)
@@ -162,7 +162,7 @@ class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
         self.title.side_effect = RuntimeError("取名服务暂时失败")
         saved = await self.run_job()
         # A naming failure keeps the note; it is recorded as title_error and the
-        # job itself is complete (review disabled by default settings).
+        # job itself is complete.
         self.assertEqual(saved.metadata["summary_job"]["status"], "completed")
         self.assertEqual(saved.metadata["title"], "原标题")
         self.assertEqual(saved.metadata["ai_note_summary"]["title_error"], "取名服务暂时失败")

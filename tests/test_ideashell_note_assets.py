@@ -71,7 +71,8 @@ class NoteAssetsTests(unittest.TestCase):
             record.metadata['ai_note_summary'].update(pdf_ready=True, pdf_sha256='old')
             archive, _, documents, _ = prepare_push_assets(record, compose_push(record, 'summary'))
             self.assertEqual(documents, [])
-            self.assertEqual(archive['pdf_warning'], '')
+            self.assertEqual(archive['documents'], [])
+            self.assertNotIn('pdf_warning', archive)
             (folder / 'assets' / 'fig-0000000000000000.png').unlink()
             with self.assertRaisesRegex(ValueError, '图片不存在'):
                 prepare_push_assets(record, compose_push(record, 'summary'))

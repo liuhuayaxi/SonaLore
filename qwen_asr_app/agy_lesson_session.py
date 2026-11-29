@@ -6,7 +6,7 @@ re-sent the full transcript, source pages, learning scope and coverage. For a
 typical lesson that was ~10 cold starts and the same ~90k-token context
 re-read (as 20+ file chunks) four or five times.
 
-Now ``review_notes.generate`` opens a LessonSession. Each text request made
+A note generator may open a LessonSession. Each text request made
 while it is active continues the same AGY conversation (``--conversation``)
 and replaces every top-level INPUT field (and the instructions) that is
 byte-identical to one already sent in this conversation with a short

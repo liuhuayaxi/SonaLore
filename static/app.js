@@ -6,7 +6,7 @@ import { createBatchView } from "./js/batch-view.js?v=20261015-reader-math-scope
 import { createLibraryTools } from "./js/library-tools.js?v=20261119-paper";
 import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=20261119-paper";
 import { createNoteAutosave } from "./js/note-autosave.js?v=20260923-upgrade-1";
-import { downloadNotePdf } from "./js/note-download.js?v=20261031";
+import { downloadNoteMarkdown } from "./js/note-download.js?v=20261129-markdown-notes";
 import { chapterValue, chapterLabel, createChapterControls } from './js/recording-chapters.js?v=20261031-browser-fixes-2';
 import { createRegenerateMaterialsController } from './js/regenerate-materials.js?v=20261129-regenerate-materials';
 import { DEFAULT_NOTE_SUMMARY_PROMPT } from "./js/default-prompts.js?v=20261015-learning-scope-1";
@@ -42,8 +42,6 @@ const els = {
   partialCard: $("#partialCard"), partialText: $("#partialText"), copyButton: $("#copyButton"),
   clearButton: $("#clearButton"), language: $("#language"), aiCorrection: $("#aiCorrection"),
   summaryEnabled: $("#summaryEnabled"),
-  noteReviewEnabled: $("#noteReviewEnabled"),
-  noteAiLatexEnabled: $("#noteAiLatexEnabled"),
   noteStrictScopeEnabled: $("#noteStrictScopeEnabled"),
   translation: $("#translation"), aiBaseUrl: $("#aiBaseUrl"),
   aiModel: $("#aiModel"), reviewBaseUrl: $("#reviewBaseUrl"), reviewModel: $("#reviewModel"),
@@ -384,7 +382,7 @@ function renderProviderSummaries() {
   els.reviewModelSummary.textContent = els.reviewModel.value.trim() || "未设置模型";
   els.summaryBaseSummary.textContent = providerSummary("summary", "summaryBaseUrl");
   els.summaryModelSummary.textContent = els.summaryModel.value.trim() || "未设置模型";
-  for (const mode of ["global", "correction", "note_review"]) {
+  for (const mode of ["global", "correction"]) {
     const baseSummary = $(`#${mode}BaseSummary`), modelSummary = $(`#${mode}ModelSummary`);
     if (baseSummary) baseSummary.textContent = providerSummary(mode, `${mode}BaseUrl`);
     if (modelSummary) modelSummary.textContent = $(`#${mode}Model`)?.value.trim() || "未设置模型";
@@ -488,8 +486,6 @@ function saveApiSettings() {
     base_url: els.aiBaseUrl.value, model: els.aiModel.value,
     context_window: els.contextWindow.value, summary_interval: els.summaryInterval.value,
     summary_enabled: els.summaryEnabled.checked, api_key: els.aiApiKey.value,
-    note_review_enabled: els.noteReviewEnabled.checked,
-    note_ai_latex_enabled: els.noteAiLatexEnabled.checked,
     note_strict_scope_enabled: Boolean(els.noteStrictScopeEnabled?.checked),
     extra_params: els.apiParams.value, ai_correction: els.aiCorrection.checked,
     api_mode: els.aiApiMode.value, history_chars: els.historyChars.value,
@@ -499,7 +495,7 @@ function saveApiSettings() {
     review_base_url: els.reviewBaseUrl.value, review_model: els.reviewModel.value,
     review_api_key: els.reviewApiKey.value, review_api_mode: els.reviewApiMode.value,
     review_context_window: els.reviewContextWindow.value, review_extra_params: els.reviewApiParams.value,
-    function_providers: Object.fromEntries(["sentence", "review", "summary", "note_review", "global", "correction"].map((mode) => [mode, rawProvider(mode)])),
+    function_providers: Object.fromEntries(["sentence", "review", "summary", "global", "correction"].map((mode) => [mode, rawProvider(mode)])),
     summary_base_url: els.summaryBaseUrl.value, summary_model: els.summaryModel.value,
     summary_api_key: els.summaryApiKey.value, summary_api_mode: els.summaryApiMode.value,
     summary_context_window: els.summaryContextWindow.value, summary_extra_params: els.summaryApiParams.value,
@@ -552,8 +548,6 @@ async function restoreApiSettings() {
     els.contextWindow.value = saved.context_window || String(DEFAULT_CONTEXT_TOKENS);
     els.summaryInterval.value = saved.summary_interval || "10";
     els.summaryEnabled.checked = Boolean(saved.summary_enabled);
-    els.noteReviewEnabled.checked = saved.note_review_enabled === true;
-    els.noteAiLatexEnabled.checked = saved.note_ai_latex_enabled === true;
     if (els.noteStrictScopeEnabled) els.noteStrictScopeEnabled.checked = saved.note_strict_scope_enabled === true;
     els.aiApiMode.value = saved.api_mode || "auto";
     els.aiApiKey.value = saved.api_key || "";
@@ -1140,7 +1134,7 @@ function renderLibrary() {
         <a href="${record.downloads.audio}">AAC</a>
         <a href="${record.downloads.raw_transcript || record.downloads.transcript}">原始转写 TXT</a>
         <a href="${record.downloads.corrected_transcript || record.downloads.transcript}">AI 修正 TXT</a>
-        <a data-review-pdf="${escapeHtml(record.id)}" data-pdf-ready="${record.ai_note_summary?.pdf_ready === true && (record.ai_note_summary?.review_enabled !== false || !els.noteReviewEnabled.checked)}" class="${detailedSummary ? "" : "disabled-download"}" href="${record.downloads.ai_summary}">复习笔记 PDF</a>
+        <a class="${detailedSummary ? "" : "disabled-download"}" href="${record.downloads.ai_summary}" download>复习笔记 Markdown</a>
         ${courseReplayLinks(record).map((link) => `<a class="library-replay-link" href="${link.url}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(link.title || "在南邮 Smart Class 打开对应回放")}">${escapeHtml(link.label)}</a>`).join("")}
         <button class="library-regenerate-summary" type="button" ${canGenerateSummary ? "" : "disabled"}>重新生成复习笔记</button>
       </div>` : ""}`;
@@ -1178,7 +1172,7 @@ function postRecordingAiConfig(record = null) {
 
 function automaticSummaryPayload(record) {
   return { config: { terminology: record?.course_settings?.terminology || terminologyValues(), ai: { summary_provider: rawProvider("summary"),
-    note_review_provider: rawProvider("note_review"), correction_provider: rawProvider("correction"),
+    correction_provider: rawProvider("correction"),
     system_prompt: record?.course_settings?.ai_system_prompt || els.systemPrompt.value.trim() } },
     summary_system_prompt: els.summarySystemPrompt.value.trim(),
     abstract_system_prompt: els.abstractPrompt.value.trim(),
@@ -1601,8 +1595,7 @@ function renderNoteSummary(session) {
     const abstractNotice = summary.abstract_error ? ` · 课堂记录短摘要失败：${summary.abstract_error}` : "";
     const titleNotice = summary.title_error ? " · 自动取名未完成，可在课堂记录点击“AI 取名”重试" : "";
     const figuresNotice = summary.figures_pending ? " · 暂缺配图（待补课件后重新生成）" : "";
-    const reviewNotice = summary.pdf_ready === true ? ' · 下载时核验当前 PDF' : ' · PDF 需要重新生成，下载时自动处理';
-    els.noteSummaryHint.textContent = `图文复习笔记${edited}${syncState}${figuresNotice}${abstractNotice}${titleNotice}${reviewNotice}${summary.updated_at ? ` · ${new Date(summary.updated_at).toLocaleString()}` : ""}`;
+    els.noteSummaryHint.textContent = `图文复习笔记${edited}${syncState}${figuresNotice}${abstractNotice}${titleNotice}${summary.updated_at ? ` · ${new Date(summary.updated_at).toLocaleString()}` : ""}`;
   } else {
     els.noteSummaryHint.textContent = summary.abstract_error
       ? `详细总结已保存，但课堂记录短摘要生成失败：${summary.abstract_error}`
@@ -1616,36 +1609,15 @@ function renderNoteSummary(session) {
 }
 
 els.downloadNoteSummary.addEventListener('click', async event => {
+  // Save pending edits first so the downloaded Markdown is the current text.
   event.preventDefault();
   const session = state.noteSession;
-  if (!session) return;
+  if (!session || els.downloadNoteSummary.classList.contains('disabled-download')) return;
   try {
     if (!await saveNoteSummary({quiet:true})) return;
     if (state.noteSession?.id !== session.id) return;
-    if (state.noteSession.ai_note_summary?.pdf_ready === true && (state.noteSession.ai_note_summary?.review_enabled !== false || !els.noteReviewEnabled.checked)) {
-      await downloadNotePdf(state.noteSession.downloads.ai_summary, {title:state.noteSession.title, onStatus:message => toast(message, 5000)});
-      return;
-    }
-    const response = await fetch(`/api/recordings/${encodeURIComponent(session.id)}/review-pdf`, {method:'POST'});
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.detail || 'PDF 审查启动失败');
-    toast(els.noteReviewEnabled.checked?'正在后台导出并逐页审核，可在任务中心查看':'正在后台导出 PDF，审核已关闭；保存后即可下载');
-  } catch (error) { toast(error.message); }
-});
-
-document.addEventListener('click', async event => {
-  const link = event.target.closest?.('a[data-review-pdf]');
-  if (!link) return;
-  event.preventDefault();
-  if (link.classList.contains('disabled-download')) return;
-  try {
-    if (link.dataset.pdfReady === 'true') {
-      await downloadNotePdf(link.href, {onStatus:message => toast(message, 5000)});
-      return;
-    }
-    const response = await fetch(`/api/recordings/${encodeURIComponent(link.dataset.reviewPdf)}/review-pdf`,{method:'POST'});
-    const result = await response.json(); if (!response.ok) throw new Error(result.detail || '无法导出 PDF');
-    toast(els.noteReviewEnabled.checked?'已安排 PDF 导出与逐页审核，请在任务中心查看':'已安排 PDF 导出，审核已关闭；保存后即可下载');
+    await downloadNoteMarkdown(state.noteSession.downloads?.ai_summary || els.downloadNoteSummary.href,
+      {title:state.noteSession.title, onStatus:message => toast(message, 5000)});
   } catch (error) { toast(error.message); }
 });
 
@@ -1693,7 +1665,7 @@ $('#previewNoteProposal')?.addEventListener('click', async () => {
     dialog.setAttribute('aria-label', '候选版本');
     const heading=document.createElement('h3');heading.textContent='候选版本';
     const text=document.createElement('div');text.className='markdown-body';text.innerHTML=renderMarkdown(data.note.summary,`/api/recordings/${encodeURIComponent(session.id)}/note-assets/${data.task_id}/`);
-    const adopt=document.createElement('button');adopt.className='ui-button primary';adopt.textContent='采用此版本，原文保留在历史中';adopt.disabled=!(data.note.pdf_ready===true&&data.note.review_enabled!==false);
+    const adopt=document.createElement('button');adopt.className='ui-button primary';adopt.textContent='采用此版本，原文保留在历史中';adopt.disabled=!String(data.note?.summary||'').trim();
     adopt.onclick=async()=>{try{const r=await fetch(url+'/adopt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_id:data.task_id,expected_summary:data.current_summary})});const result=await r.json();if(!r.ok)throw new Error(result.detail);state.noteSession=result.session;renderNoteSummary(result.session);dialog.close();toast('已采用图文版本，原编辑保留在版本历史中');}catch(error){toast(error.message);}};
     const close=document.createElement('button');close.className='ui-button';close.textContent='保留原文并关闭';close.onclick=()=>dialog.close();dialog.append(heading,adopt,close,text);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
   } catch(error){toast(error.message);}
@@ -1854,7 +1826,7 @@ async function refreshPushPreview() {
     }
     const audioValues = data.audio_parts || (data.audio ? [data.audio] : []);
     const audioHint = audioValues.length ? ` · 附带${audioValues.length}个录音文件（${audioValues.map(audio => `${(audio.bytes / 1024 / 1024).toFixed(1)} MB`).join(" + ")}）` : record.material_only_note && !record.has_transcript ? ' · 课件笔记，不附带录音' : data.audio_error ? " · 录音附件不可用，仍可推送文字" : "";
-    const imageHint = data.images?.length ? ` · ${data.images.length} 张图片附件${data.documents?.length ? '＋图文 PDF' : ''}。${data.image_note}。${data.pdf_warning || ''}` : '';
+    const imageHint = data.images?.length ? ` · ${data.images.length} 张图片附件。${data.image_note}。` : '';
     const characters = Number(data.characters || 0).toLocaleString();
     $("#pushPreviewStatus").textContent = `1 篇笔记 · ${characters} 字符${data.unrefined_blocks ? ` · ${data.unrefined_blocks} 个片段尚未精修，已在正文标注` : " · 内容已就绪"}${audioHint}${imageHint}${data.split ? " · 上下半段录音保存到同一篇笔记" : ""}`;
     $("#pushFooterHint").textContent = `推送当前预览的正文和列出的附件${audioValues.length ? '' : '；本次不附带录音'}${data.images?.length ? '；图片分批保存到同一篇笔记' : ''}`;
@@ -1934,7 +1906,7 @@ async function confirmPush() {
     }
     $("#pushDialog").close();
     await loadLibrary();
-    const attachmentHint = `${payload.images_attached ? ` · ${payload.images_attached} 张图片` : ''}${payload.documents_attached ? ' · 图文 PDF' : ''}`;
+    const attachmentHint = payload.images_attached ? ` · ${payload.images_attached} 张图片` : '';
     toast((payload.audio_attached ? `1 篇笔记和 ${payload.parts} 个录音文件已推送到 IdeaShell（录音不会自动转写）` : "正文已推送到 1 篇 IdeaShell 笔记，录音附件未上传") + attachmentHint, 5200);
   } catch (error) { await refreshPushPreview(); $("#pushPreviewStatus").textContent = error.message; }
   finally { button.disabled = false; button.textContent = "推送到同一篇笔记"; $("#pushContentMode").disabled = false; $("#pushDestination").disabled = false; }
@@ -2840,8 +2812,6 @@ els.summaryEnabled.addEventListener("change", () => {
   sendLiveConfigUpdate(els.summaryEnabled.checked ? "课堂实时提纲已开启" : "课堂实时提纲已关闭");
   if (els.summaryEnabled.checked && !els.reviewApiKey.value && !els.reviewKeyHint.textContent) openAdvancedSettings(els.reviewApiKey);
 });
-els.noteReviewEnabled.addEventListener('change',scheduleApiSave);
-els.noteAiLatexEnabled.addEventListener('change',scheduleApiSave);
 els.noteStrictScopeEnabled?.addEventListener('change',scheduleApiSave);
 [els.aiBaseUrl, els.aiModel, els.contextWindow, els.aiApiKey, els.apiParams, $("#sentenceTransport"), $("#sentenceEffort"), $("#sentenceMaxOutput"),
   els.reviewBaseUrl, els.reviewModel, els.reviewContextWindow, els.reviewApiKey, els.reviewApiParams,
@@ -2898,8 +2868,6 @@ els.clearApiConfig.addEventListener("click", async () => {
   els.summaryApiParams.value = JSON.stringify(DEFAULT_API_PARAMS, null, 2);
   els.aiCorrection.checked = false;
   els.summaryEnabled.checked = false;
-  els.noteReviewEnabled.checked = false;
-  els.noteAiLatexEnabled.checked = false;
   if (els.noteStrictScopeEnabled) els.noteStrictScopeEnabled.checked = false;
   els.translation.value = "off";
   els.saveApiConfig.checked = true;
@@ -2990,7 +2958,6 @@ function readProvider(mode, required = true) {
     sentence: [els.aiBaseUrl, els.aiModel, els.aiApiKey, els.aiApiMode, els.contextWindow, els.apiParams, "逐句实时"],
     review: [els.reviewBaseUrl, els.reviewModel, els.reviewApiKey, els.reviewApiMode, els.reviewContextWindow, els.reviewApiParams, "分段整理"],
     summary: [els.summaryBaseUrl, els.summaryModel, els.summaryApiKey, els.summaryApiMode, els.summaryContextWindow, els.summaryApiParams, "课后复习笔记"],
-    note_review: [$("#note_reviewBaseUrl"), $("#note_reviewModel"), $("#note_reviewApiKey"), $("#note_reviewApiMode"), $("#note_reviewContextWindow"), $("#note_reviewApiParams"), "独立审核"],
     global: [$("#globalBaseUrl"), $("#globalModel"), $("#globalApiKey"), $("#globalApiMode"), $("#globalContextWindow"), $("#globalApiParams"), "长文本复核"],
     correction: [$("#correctionBaseUrl"), $("#correctionModel"), $("#correctionApiKey"), $("#correctionApiMode"), $("#correctionContextWindow"), $("#correctionApiParams"), "转写校对"],
   };
@@ -3009,7 +2976,7 @@ function readProvider(mode, required = true) {
     api_key: key?.value.trim() || "", api_mode: format?.value || "auto",
     concurrency: Math.max(1, Math.min(8, Number($(`#${mode}Concurrency`)?.value) || 2)),
     context_window: required ? contextWindowValue(context, label) : Number(context?.value) || DEFAULT_CONTEXT_TOKENS,
-    max_output_tokens: Math.max(128, Math.min(32768, Number(maxOutput?.value) || (mode === "summary" || mode === "note_review" ? 16384 : 8000))),
+    max_output_tokens: Math.max(128, Math.min(32768, Number(maxOutput?.value) || (mode === "summary" ? 16384 : 8000))),
     extra_params: required ? parseJsonSettings(params, `${label}参数`) : {},
     system_prompt: mode === "summary" ? els.summarySystemPrompt.value : mode === "sentence" ? els.systemPrompt.value : ($(`#${mode}Prompt`)?.value ?? ""),
   };
@@ -3019,7 +2986,6 @@ function readAiConfig(requiredModes) {
     ...readProvider("sentence", requiredModes.includes("sentence")),
     review_provider: readProvider("review", requiredModes.includes("review")),
     summary_provider: readProvider("summary", requiredModes.includes("summary")),
-    note_review_provider: readProvider("note_review", false),
     global_provider: readProvider("global", requiredModes.includes("global")),
     correction_provider: readProvider("correction", requiredModes.includes("correction")),
     system_prompt: els.systemPrompt.value.trim(), history_chars: Number(els.historyChars.value) || 0,
@@ -3136,7 +3102,7 @@ function rawProvider(mode) {
 }
 function fillProvider(mode, provider) {
   const concurrency = $(`#${mode}Concurrency`);
-  if (concurrency) concurrency.value = provider.concurrency || (mode === "summary" ? 3 : mode === "note_review" ? 4 : 2);
+  if (concurrency) concurrency.value = provider.concurrency || (mode === "summary" ? 3 : 2);
   const map = mode === "sentence" ? {transport:"sentenceTransport", base_url: "aiBaseUrl", model:"aiModel", cli_model:"aiModel", cli_effort:"sentenceEffort", api_key:"aiApiKey", api_mode:"aiApiMode", context_window:"contextWindow", max_output_tokens:"sentenceMaxOutput", extra_params:"apiParams", system_prompt:"systemPrompt"}
     : {transport:mode+"Transport", base_url: mode+"BaseUrl", model:mode+"Model", cli_model:mode+"Model", cli_effort:mode+"Effort", api_key:mode+"ApiKey", api_mode:mode+"ApiMode", context_window:mode+"ContextWindow", max_output_tokens:mode+"MaxOutput", extra_params:mode+"ApiParams", system_prompt:mode === "summary" ? "summarySystemPrompt" : mode+"Prompt"};
   for (const [key, id] of Object.entries(map)) {
@@ -3150,8 +3116,7 @@ function fillProvider(mode, provider) {
 function restoreFunctionProviders(saved) {
   const precise = saved.function_providers;
   if (precise) {
-    for (const [mode, provider] of Object.entries(precise)) if (["sentence","review","summary","note_review","global","correction"].includes(mode)) fillProvider(mode, provider);
-    if (!precise.note_review && precise.summary) fillProvider("note_review", {...precise.summary});
+    for (const [mode, provider] of Object.entries(precise)) if (["sentence","review","summary","global","correction"].includes(mode)) fillProvider(mode, provider);
     return;
   }
   const sentence = rawProvider("sentence"), review = rawProvider("review"), legacyLong = rawProvider("summary");
@@ -3165,7 +3130,7 @@ function restoreFunctionProviders(saved) {
 }
 document.querySelectorAll("[data-ai-tab]").forEach((button) => button.addEventListener("click", () => selectAiSettings(button.dataset.aiTab)));
 $("#openSummarySettings").addEventListener("click", () => { selectAiSettings("summary"); openAdvancedSettings(els.summaryModel); });
-for (const mode of ["global","correction","review","note_review"]) {
+for (const mode of ["global","correction","review"]) {
   for (const suffix of ["Transport","Effort","BaseUrl","Model","ApiKey","ApiMode","ContextWindow","MaxOutput","ApiParams","Prompt"]) {
     const input = $(`#${mode}${suffix}`);
     input?.addEventListener("input", () => { scheduleApiSave(); renderProviderSummaries(); });
@@ -3229,7 +3194,7 @@ sharedLibraryEvents.onmessage = () => {
   }, 200);
 };
 
-for (const mode of ["sentence", "review", "summary", "note_review", "correction", "global"]) {
+for (const mode of ["sentence", "review", "summary", "correction", "global"]) {
   const base = mode === "sentence" ? els.aiBaseUrl : $(`#${mode}BaseUrl`);
   const key = mode === "sentence" ? els.aiApiKey : $(`#${mode}ApiKey`);
   if (base && key) base.addEventListener("input", () => {

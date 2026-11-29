@@ -59,23 +59,25 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(finalize_corrections(record),{'adopted':0})
             self.assertEqual(files,{p.name:p.read_bytes() for p in (record.directory/'.correction-finalizations').glob('*.json')})
 
-    async def test_review_enabled_notes_use_full_pipeline_without_transcript_review(self):
+    async def test_stale_review_settings_still_use_fast_markdown_pipeline_without_transcript_review(self):
         from qwen_asr_app.batch_ai import build_note_summary
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory);order=[]
             async def write(r,c):
                 self.assertFalse(active_candidates(r))
-                order.append('full')
-                r.metadata['ai_note_summary']={'summary':'已保存的笔记正文','pdf_ready':True}
+                order.append('fast')
+                r.metadata['ai_note_summary']={'summary':'已保存的笔记正文'}
                 r.save_metadata()
                 return r.metadata['ai_note_summary']
-            config={'note_review_enabled':True,'ai':{'summary_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high'}}}
-            with patch('qwen_asr_app.review_notes.generate',side_effect=write), \
+            # Settings saved before the PDF review was removed must not pick another pipeline.
+            config={'note_review_enabled':True,'note_pipeline':'full','note_ai_latex_enabled':True,
+                    'ai':{'summary_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high'}}}
+            with patch('qwen_asr_app.fast_note.generate_fast',side_effect=write), \
                     patch('qwen_asr_app.batch_ai._section_page_links',new=AsyncMock()), \
                     patch.object(verify,'request_ai_json',new=AsyncMock()) as transcript_review:
                 result=await build_note_summary(record,config)
-            self.assertEqual(order,['full'])
-            self.assertEqual(result['pdf_ready'],True)
+            self.assertEqual(order,['fast'])
+            self.assertEqual(result,{'summary':'已保存的笔记正文'})
             transcript_review.assert_not_awaited()
 
     async def test_independent_decisions_keep_segments_and_acoustic_source_and_resolve_uncertainty(self):

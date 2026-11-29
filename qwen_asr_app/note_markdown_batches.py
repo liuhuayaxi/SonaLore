@@ -15,9 +15,50 @@ def _sha(value):
     return hashlib.sha256(json.dumps(value,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 
+def _figure_batches(knowledge,images,plans):
+    """Choose one stable teaching-block owner per already approved figure.
+
+    Source IDs explicitly cited in the figure's accepted reason take priority.
+    Otherwise match its teaching terms against the canonical knowledge text.
+    This chooses placement only; it never approves another image or changes
+    the original asset path, bytes, provenance or learning-depth requirements.
+    """
+    if len({str(item['id']) for item in knowledge})!=len(knowledge):
+        raise ValueError('图文写作知识清单含重复ID')
+    eligible=[(index,item) for index,item in enumerate(knowledge)
+        if item.get('scope_level') not in {'familiarity','unconfirmed'}]
+    def terms(value):
+        text=str(value).lower()
+        words=set(re.findall(r'[a-z][a-z0-9]{1,}',text))
+        chinese=set()
+        for run in re.findall(r'[\u3400-\u9fff]+',text):
+            chinese.update(run[index:index+2] for index in range(len(run)-1))
+        return words,chinese
+    batch_for={str(item['id']):index for index,items in enumerate(plans) for item in items}
+    destinations={index:[] for index in range(len(plans))}
+    ownership={}
+    for image in images:
+        if not eligible:raise ValueError('教学图没有符合学习深度的知识块可供放置')
+        reason=' '.join(str(image.get(key,'')) for key in ('concept','reason'))
+        references=set(re.findall(r'\bS[1-9][0-9]*\b',reason));english,chinese=terms(reason)
+        specified=image.get('assigned_knowledge_id') or image.get('knowledge_id')
+        def score(row):
+            index,item=row
+            text=' '.join(str(item.get(key,'')) for key in ('topic','explanation_needed','target_section','source_quote'))
+            words,characters=terms(text)
+            return (int(str(item['id'])==str(specified)),len(references.intersection(item.get('sources',[]))),
+                len(english.intersection(words)),len(chinese.intersection(characters)),-index)
+        index,item=max(eligible,key=score)
+        if specified and str(item['id'])!=str(specified):
+            raise ValueError('原图指定的知识块不存在或不符合学习深度：'+str(specified))
+        owner=str(item['id']);ownership[image['path']]=owner
+        destinations[batch_for[owner]].append(dict(image,assigned_knowledge_id=owner))
+    if len(ownership)!=len(images):raise ValueError('已核对的配图清单含重复路径')
+    return destinations,ownership
+
+
 async def write_batches(instructions, payload, config, folder):
     """Keep all evidence, partition output ownership, attest every saved group."""
-    from .note_latex_author import _figure_batches
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True)
     knowledge=payload['coverage']['knowledge']
     ids=[str(k['id']) for k in knowledge]

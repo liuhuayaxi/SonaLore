@@ -15,7 +15,10 @@ SETTINGS_FIELDS = {'base_url', 'model', 'context_window', 'summary_interval', 's
                    'title_prompt', 'detailed_summary_prompt', 'abstract_prompt',
                    'review_base_url', 'review_model', 'review_api_mode', 'review_context_window',
                    'review_extra_params', 'summary_base_url', 'summary_model', 'summary_api_mode',
-                   'summary_context_window', 'summary_extra_params', 'classroom_chat_context','note_review_enabled','note_ai_latex_enabled','note_strict_scope_enabled'}
+                   'summary_context_window', 'summary_extra_params', 'classroom_chat_context','note_strict_scope_enabled'}
+# The note PDF review model was removed. Older files and cached settings pages
+# may still name it; it is ignored on read/save and dropped from the next save.
+REMOVED_PROVIDER_MODES = {'note_review'}
 
 
 def _saved_providers(settings):
@@ -29,7 +32,7 @@ def _saved_providers(settings):
     providers = settings.get('function_providers', {})
     if not isinstance(providers, dict):
         return providers
-    providers = copy.deepcopy(providers)
+    providers = {mode: copy.deepcopy(value) for mode, value in providers.items() if mode not in REMOVED_PROVIDER_MODES}
     for mode in PROVIDER_MODES:
         if mode in providers:
             continue
@@ -62,10 +65,6 @@ class AIPreferences:
             raise ValueError('AI 配置格式无效')
         if len(json.dumps(settings, ensure_ascii=False)) > 512_000:
             raise ValueError('AI 配置过大，未保存')
-        if 'note_review_enabled' in settings and type(settings['note_review_enabled']) is not bool:
-            raise ValueError('笔记审核开关必须是布尔值')
-        if 'note_ai_latex_enabled' in settings and type(settings['note_ai_latex_enabled']) is not bool:
-            raise ValueError('AI LaTeX 排版开关必须是布尔值')
         if 'note_strict_scope_enabled' in settings and type(settings['note_strict_scope_enabled']) is not bool:
             raise ValueError('严格学习范围公式限制开关必须是布尔值')
         previous = self.read()
@@ -84,6 +83,8 @@ class AIPreferences:
                      if mode in PROVIDER_MODES and isinstance(provider, dict)}
         credentials = {}
         for mode, provider in settings['function_providers'].items():
+            if mode in REMOVED_PROVIDER_MODES:
+                continue
             if mode not in PROVIDER_MODES or not isinstance(provider, dict):
                 raise ValueError('AI 功能配置无效')
             transport = str(provider.get('transport') or 'api').strip().lower()
@@ -189,8 +190,6 @@ class AIPreferences:
             ai['history_chars'] = 2000
         result['ai'] = ai
         result['_ai_settings_source'] = 'local_saved'
-        result['note_review_enabled'] = saved.get('note_review_enabled') is True
-        result['note_ai_latex_enabled'] = saved.get('note_ai_latex_enabled') is True
         result['note_strict_scope_enabled'] = saved.get('note_strict_scope_enabled') is True
         # These are global settings, not per-request overrides. Only task
         # controls (e.g. "generate a summary now") may enable an operation.

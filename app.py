@@ -92,7 +92,6 @@ from qwen_asr_app.review import (
     has_repetitive_tail,
     trim_repetitive_tail,
 )
-from qwen_asr_app.review_notes import review_issue_details
 from qwen_asr_app.settings import (
     DEFAULT_AI_TITLE_PROMPT,
     DEFAULT_AI_SYSTEM_PROMPT,
@@ -386,12 +385,12 @@ def recording_operation(function):
         # A queued summary owns this record before its decorated runner starts.
         require_recording_available(session_id, owner=asyncio.current_task())
         record_operations.add(session_id)
-        is_summary = function.__name__ in {"generate_library_summary", "generate_library_summary_abstract", "upgrade_library_note_pdf"}
-        # Full illustrated notes include source reading, writing, LaTeX and
-        # independent page review. Each request/compile already has its own
-        # bounded timeout; the old single-response budget cut off live work.
+        is_summary = function.__name__ in {"generate_library_summary", "generate_library_summary_abstract"}
+        # Illustrated notes include source reading, writing and figure
+        # rendering. Each request already has its own bounded timeout; the
+        # old single-response budget cut off live work.
         timeout_seconds = (SUMMARY_WORKFLOW_TIMEOUT_SECONDS
-                           if function.__name__ in {"generate_library_summary", "upgrade_library_note_pdf"}
+                           if function.__name__ == "generate_library_summary"
                            else SUMMARY_SMALL_OPERATION_TIMEOUT_SECONDS)
         if is_summary:
             summary_jobs[session_id] = {"task": asyncio.current_task(), "started": time.monotonic(),
@@ -424,7 +423,7 @@ def _remember_ai_keys(config: Any) -> None:
         if isinstance(config, dict):
             from qwen_asr_app.ai import provider_for_mode
             ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
-            values = {mode: str((ai.get(mode + "_provider") or {}).get("api_key") or "") for mode in ("sentence", "review", "summary", "note_review", "correction", "global")}
+            values = {mode: str((ai.get(mode + "_provider") or {}).get("api_key") or "") for mode in ("sentence", "review", "summary", "correction", "global")}
             if any(values.values()):
                 ai_secret_store.update(values, {mode: provider_for_mode(ai, mode).get("base_url") for mode in values})
         return
@@ -575,7 +574,7 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     if not isinstance(config, dict):
         raise HTTPException(status_code=400, detail="AI 配置格式无效")
     mode = str(payload.get("mode") or "sentence")
-    required_mode = mode if mode in {"sentence", "review", "summary", "note_review", "correction", "global"} else "sentence"
+    required_mode = mode if mode in {"sentence", "review", "summary", "correction", "global"} else "sentence"
     try:
         # The test button is intentionally ephemeral: it may validate a cheap
         # AGY model before the user saves it. Task actions still use only the
@@ -634,35 +633,14 @@ async def summary_status(session_id: str) -> dict[str, Any]:
     progress = _summary_phase_progress(record, draft)
     saved_job = record.metadata.get("summary_job") or {}
     summary = _saved_note_summary(record)
-    review_details = _summary_review_details(record)
-    display_error = saved_job.get("error", "")
-    if (summary.get('pdf_ready') is False
-            and review_details.get('status') == 'needs_revision'
-            and review_details.get('message')):
-        display_error = review_details['message']
     return {"running": bool(job) or session_id in background_summary_tasks,
-            "status": saved_job.get("status", ""), "error": display_error,
+            "status": saved_job.get("status", ""), "error": saved_job.get("error", ""),
             "completed_parts": progress['completed_parts'],
             "total_parts": progress['total_parts'], "progress_unit": progress.get('unit', '批'),
             "phase": (job or {}).get("phase") or progress['phase'],
             "material_selection": str(draft.get("material_selection") or ""),
             "elapsed_seconds": round(time.monotonic() - job["started"]) if job else 0,
-            "has_summary": bool(summary.get("summary")),
-            "review_status": review_details.get('status') or summary.get('review_status','unreviewed'),
-            "pdf_ready": summary.get('pdf_ready') is True,
-            "review_issue_count": review_details.get('issue_count', 0),
-            "review_blocking_count": review_details.get('blocking_count', 0),
-            "review_warning_count": review_details.get('warning_count', 0),
-            "review_issues": review_details.get('issues', [])}
-
-
-@app.post('/api/recordings/{session_id}/review-pdf')
-async def start_review_pdf(session_id: str):
-    record=recording_store.find(session_id)
-    if record is None:raise HTTPException(404,'没有找到这次录音')
-    if record.metadata.get('status')!='completed':raise HTTPException(409,'请先保存录音')
-    start_summary_job(record,{'_pdf_only':True})
-    return {'queued':True,'message':'正在导出并逐页独立审查；已有正文保留'}
+            "has_summary": bool(summary.get("summary"))}
 
 
 @app.get('/api/recordings/{session_id}/review-materials')
@@ -704,22 +682,22 @@ async def get_note_proposal(session_id: str):
     if not re.fullmatch(r'[a-f0-9]{24}',ident):raise HTTPException(404,'没有待采用的候选版本')
     path=safe_path(record.directory,f'.review-notes/{ident}/proposed-note.json')
     if not path.is_file():raise HTTPException(404,'候选版本不存在')
+    from qwen_asr_app.note_legacy import without_pdf_fields
     note=json.loads(path.read_text())
+    if isinstance(note,dict):note=without_pdf_fields(note)  # candidates saved before PDF export was removed
     return {'note':note,'task_id':ident,'current_summary':_saved_note_summary(record).get('summary','')}
 
 
 @app.post('/api/recordings/{session_id}/note-proposal/adopt')
 @recording_operation
 async def adopt_note_proposal(session_id: str,payload:dict=Body(...)):
-    from qwen_asr_app.note_pdf import reviewed_pdf
-    from types import SimpleNamespace
     record=recording_store.find(session_id)
     proposal=await get_note_proposal(session_id)
     if payload.get('task_id')!=proposal['task_id'] or payload.get('expected_summary')!=proposal['current_summary']:
         raise HTTPException(409,'正文或候选版本已改变，请重新预览后采用')
     note=proposal['note']
-    try:await asyncio.to_thread(reviewed_pdf,SimpleNamespace(directory=record.directory,metadata={'ai_note_summary':note}))
-    except (ValueError,RuntimeError) as exc:raise HTTPException(409,'候选版本尚未通过当前视觉审查：'+str(exc)) from exc
+    if not isinstance(note,dict) or not str(note.get('summary') or '').strip():
+        raise HTTPException(409,'候选版本正文为空，未采用；原文保持不变')
     record.metadata['ai_note_summary']=note
     record.metadata.pop('ai_note_proposal',None)
     # Adopting a note changes the note only. save_all also regenerates text
@@ -749,16 +727,6 @@ async def save_review_material_choices(session_id: str,payload:dict=Body(...)):
         record.metadata['review_material_selection']={'source':'manual','pending':True,'updated_at':local_now()}
     record.save_metadata()
     return {'saved':True,'message':'已保存本节课件范围，继续生成时会复用输入不变的阶段'}
-
-
-@recording_operation
-async def upgrade_library_note_pdf(session_id: str, payload):
-    from qwen_asr_app.review_notes import upgrade_pdf
-    record=recording_store.find(session_id)
-    if record is None:raise HTTPException(404,'没有找到这次录音')
-    config = {**payload['config'], '_fresh_review': payload.get('_fresh_review') is True}
-    result=await upgrade_pdf(record,config)
-    return {'summary':record.metadata.get('ai_note_summary'),'review':result}
 
 
 @app.get('/api/recordings/{session_id}/note-assets/{task_id}/{asset}')
@@ -842,8 +810,6 @@ def _update_ai_job(record: RecordingRecord, kind: str, **values: Any) -> None:
 
 def _task_error_kind(error: str) -> str:
     value = str(error or "").lower()
-    if "独立审查未通过" in value or "必须修订的问题" in value:
-        return "review_needs_revision"
     # These are the redacted material-channel messages, not raw CLI output.
     # Keep their transport category when a public HTTP boundary wraps them.
     if "未授权工具" in value or "material_tool_violation" in value:
@@ -881,45 +847,6 @@ def _task_error_kind(error: str) -> str:
     return "upstream"
 
 
-def _review_batch_activity(folder, task):
-    path=folder/str(task.get('review_report') or '.missing')
-    if not path.resolve().is_relative_to(folder.resolve()) or not path.is_file():return []
-    report=json.loads(path.read_text())
-    if report.get('pdf_sha256')!=task.get('pdf_sha256'):return []
-    return [{key:value[key] for key in ('pages','attempt','started_at','timeout_seconds','deadline_policy','state') if key in value}
-            for value in report.get('active_batches',{}).values() if isinstance(value,dict)]
-
-
-def _summary_review_details(record):
-    """Read the durable PDF review report for a saved note, if present."""
-    note = _saved_note_summary(record)
-    relative = str(note.get('review_package') or '').strip()
-    if not relative:
-        return {}
-    folder = (record.directory / relative).resolve()
-    if not folder.is_relative_to(record.directory.resolve()):
-        return {}
-    task_path = folder / 'task.json'
-    try:
-        task = json.loads(task_path.read_text())
-    except (OSError, ValueError, TypeError):
-        task = {}
-    report_value = str(task.get('review_report') or '').strip()
-    report_path = (folder / report_value).resolve() if report_value else None
-    if report_path is None or not report_path.is_relative_to(folder) or not report_path.is_file():
-        return {}
-    try:
-        report = json.loads(report_path.read_text())
-    except (OSError, ValueError, TypeError):
-        return {}
-    if note.get('pdf_sha256') and report.get('pdf_sha256') != note.get('pdf_sha256'):
-        return {}
-    details = review_issue_details(report)
-    if details.get('status') == 'needs_revision' and details.get('message'):
-        details['report_path'] = str(report_path.relative_to(record.directory.resolve()))
-    return details
-
-
 def _summary_phase_progress(record, draft):
     """Show the actual current writing phase, never an earlier plan's 6/6."""
     from qwen_asr_app.note_checkpoints import checkpoint_draft
@@ -928,40 +855,9 @@ def _summary_phase_progress(record, draft):
     value = {'phase': str(draft.get('phase') or ''),
              'completed_parts': len(draft.get('parts') or []),
              'total_parts': draft.get('total_parts') or 0}
-    task_id = str(draft.get('review_task') or '')
-    if task_id and not value['phase'].startswith(('识别本节新内容','LaTeX 排版','独立审查')):
+    if str(draft.get('review_task') or '') and not value['phase'].startswith('识别本节新内容'):
         value.update(completed_parts=0,total_parts=0)
-    if not re.fullmatch(r'[a-f0-9]{24}', task_id):
-        return value
-    try:
-        folder = record.directory / '.review-notes' / task_id
-        if value['phase'].startswith('独立审查'):
-            task = json.loads((folder / 'task.json').read_text())
-            total, completed = task.get('review_total_pages'), task.get('reviewed_pages')
-            if (type(total) is int and type(completed) is int and 1 <= total <= 10000
-                    and 0 <= completed <= total and task.get('id') == task_id
-                    and re.fullmatch(r'[a-f0-9]{64}', str(task.get('pdf_sha256') or ''))):
-                return {'phase': f'独立审查 · 已查看 {completed}/{total} 页',
-                        'completed_parts': completed, 'total_parts': total, 'unit': '页',
-                        'review_round':int(task.get('revision') or 0)+1,
-                        'review_batches':_review_batch_activity(folder,task)}
-            return value
-        if not value['phase'].startswith('LaTeX 排版'):
-            return value
-        path = folder / 'latex' / 'batch-progress.json'
-        if not path.resolve().is_relative_to(record.directory.resolve()) or not path.is_file() or path.stat().st_size > 32000:
-            return value
-        progress = json.loads(path.read_text())
-        total, completed = progress['total_batches'], progress['completed_batches']
-        if (type(total) is not int or type(completed) is not int or not 1 <= total <= 10000
-                or not 0 <= completed <= total
-                or progress.get('binding', {}).get('markdown_sha256') != hashlib.sha256((folder / 'note.md').read_bytes()).hexdigest()):
-            return value
-        current = min(total, completed + 1)
-        return {'phase': f'LaTeX 排版 · 已保存 {completed}/{total} 批' if completed == total else f'LaTeX 排版 · 第 {current}/{total} 批',
-                'completed_parts': completed, 'total_parts': total}
-    except (OSError, ValueError, KeyError, TypeError):
-        return value
+    return value
 
 
 AUTO_RETRY_KINDS = {
@@ -1189,12 +1085,8 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
     try:
         saved_preferences = ai_preferences.read()
         saved_providers = (saved_preferences.get("function_providers") or {})
-        note_review_enabled = saved_preferences.get("note_review_enabled") is True
-        note_ai_latex_enabled = saved_preferences.get("note_ai_latex_enabled") is True
     except (OSError, ValueError):
         saved_providers = {}
-        note_review_enabled = False
-        note_ai_latex_enabled = False
 
     def ai_provider_snapshot(kind: str) -> dict[str, Any]:
         mode = {"summary": "summary", "refinement": "correction", "live_summary": "review"}.get(kind, "sentence")
@@ -1205,9 +1097,6 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
             "configured_ai_transport": transport,
             "configured_ai_model": str(provider.get("cli_model") or provider.get("model") or ""),
             "configured_ai_effort": str(provider.get("cli_effort") or ""),
-            # The saved 逐页审核 switch (default off); the task view hides the
-            # 逐页审查 step when it is off.
-            **({"note_review_enabled": note_review_enabled, "note_ai_latex_enabled": note_ai_latex_enabled} if kind == "summary" else {}),
         }
 
     for record in getattr(recording_store,'iter_records',recording_store.list_records)():
@@ -1235,12 +1124,6 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
             if abstract_pending and status in {"failed", "interrupted"}:
                 status = "completed_with_errors"
             summary_error, summary_previous, summary_kind = _summary_error_view(summary, status)
-            review_details = _summary_review_details(record)
-            if (_saved_note_summary(record).get('pdf_ready') is False
-                    and review_details.get('status') == 'needs_revision'
-                    and review_details.get('message')):
-                summary_error = review_details['message']
-                summary_kind = 'review_needs_revision'
             tasks.append({
                 **base,
                 **ai_provider_snapshot("summary"),
@@ -1251,17 +1134,9 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
                 "error": summary_error,
                 "error_kind": summary_kind,
                 "previous_error": summary_previous,
-                "review_status": review_details.get('status', ''),
-                "review_issue_count": review_details.get('issue_count', 0),
-                "review_blocking_count": review_details.get('blocking_count', 0),
-                "review_warning_count": review_details.get('warning_count', 0),
-                "review_issues": review_details.get('issues', []),
-                "review_report": review_details.get('report_path', ''),
                 "completed": summary_progress['completed_parts'],
                 "total": int(summary_progress['total_parts'] or 0),
                 "progress_unit": summary_progress.get('unit', '批'),
-                "review_round":summary_progress.get('review_round'),
-                "review_batches":summary_progress.get('review_batches',[]),
                 "phase": ("音频与转写已归档，等待本课校对；其他课程继续处理"
                           if status == 'queued' and summary.get('waiting_for') == 'correction'
                           else f"排队中 · 第 {summary_queue_position(record.id)} 位，前面的笔记完成后自动开始"
@@ -2009,12 +1884,6 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             # Retry/continue preserve all validated results and candidates.
         record.save_all()
     if kind == "summary":
-        fresh_review = bool(
-            action in {"continue", "retry"}
-            and not material_recovery
-            and not figure_recovery
-            and saved_summary.get("resume_stage") == "pdf"
-        )
         preserve_pending = bool((material_recovery or figure_recovery) and pending_manual)
         coverage = (
             "lesson"
@@ -2029,8 +1898,6 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             "custom_prompt": saved_summary.get('custom_prompt', ''),
             "material_coverage": coverage,
             "_resume_abstract": resume_abstract,
-            "_pdf_only": not effective_regenerate and saved_summary.get('resume_stage') == 'pdf',
-            "_fresh_review": fresh_review,
             "summary_system_prompt": config.get("_note_summary_system_prompt") or DEFAULT_NOTE_SUMMARY_PROMPT,
             "abstract_system_prompt": config.get("_note_abstract_system_prompt") or DEFAULT_NOTE_ABSTRACT_PROMPT,
         }
@@ -2560,7 +2427,7 @@ def _needs_material_recovery(summary_job: Any, *, markers: tuple[str, ...] = _MA
         return False
     if str(summary_job.get("status") or "") not in {"failed", "interrupted", "paused", "cancelled"}:
         return False
-    if str(summary_job.get("resume_stage") or "") in {"pdf", "abstract"}:
+    if str(summary_job.get("resume_stage") or "") == "abstract":
         return False
     phase = str((summary_job.get("checkpoint") or {}).get("phase") or "")
     if phase and phase not in {"排队中", "匹配课件", "核对学习范围", "识别本节新内容", "准备配图"}:
@@ -2675,9 +2542,9 @@ async def generate_library_summary(
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"AI 总结请求失败：{exc}") from exc
     finally:
-        # A later PDF/review failure must not strand a body that was already
+        # A later failure (e.g. naming) must not strand a body that was already
         # saved successfully. The queue waits for this operation to release
-        # the record; SharingNotes still applies its independent review gate.
+        # the record; SharingNotes follows the saved Markdown on its own.
         current=recording_store.find(session_id) or record
         body=str((current.metadata.get('ai_note_summary') or {}).get('summary') or '')
         if not delivery_queued and body.strip() and body!=previous_body:
@@ -2766,7 +2633,7 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
     record.metadata["summary_job"] = {
         "status": "queued", "automatic": automatic, "started_at": local_now(), "error": "",
         "auto_retry_count": 0, "retry_in_seconds": 0, "pause_requested": False,
-        "resume_stage": "pdf" if payload.get('_pdf_only') else "abstract" if resume_abstract else "",
+        "resume_stage": "abstract" if resume_abstract else "",
         "figures_pending": False,
         "figures_pending_reason": "",
         "previous_error": previous_error,
@@ -2793,21 +2660,18 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
             while True:
                 try:
                     save_state("running", error_kind="", retry_in_seconds=0, waiting_for="")
-                    result = await (upgrade_library_note_pdf(session_id, payload) if payload.get('_pdf_only') else generate_library_summary_abstract(session_id, payload) if continue_abstract
+                    result = await (generate_library_summary_abstract(session_id, payload) if continue_abstract
                                     else generate_library_summary(session_id, payload))
                     note_result = result.get('summary') or {}
                     figure_state = {
                         "figures_pending": bool(note_result.get("figures_pending")),
                         "figures_pending_reason": str(note_result.get("figures_pending_reason") or ""),
                     }
-                    if note_result.get('pdf_ready') is False:
-                        save_state('completed_with_errors',note_result.get('review_warning') or '候选笔记已保存，独立审查仍有待处理项',resume_stage='pdf',**figure_state)
-                        return
                     abstract_error = (result.get("summary") or {}).get("abstract_error")
                     if abstract_error:
                         abstract_kind = _task_error_kind(str(abstract_error))
                         if abstract_kind in AUTO_RETRY_KINDS:
-                            # The detailed note/PDF is already saved. A transient
+                            # The detailed note is already saved. A transient
                             # abstract failure must retry only this final step.
                             continue_abstract = True
                             save_state("running", resume_stage="abstract")
@@ -3435,7 +3299,7 @@ async def push_recording_summary_to_ideashell(
             audio_error = str(exc)
         archive, images, documents, bindings = await asyncio.to_thread(prepare_push_assets, record, compose_push(record, mode))
         if (images or documents) and payload.get('assets_digest') != archive['assets_digest']:
-            raise ValueError('图片或 PDF 附件已更新，请重新预览后推送')
+            raise ValueError('图片附件已更新，请重新预览后推送')
         legacy_preview = payload.get("split_parts") or []
         if len(audio_parts) == 2 and legacy_preview:
             midpoint = max(1.0, float(record.duration) / 2.0)
@@ -4030,21 +3894,13 @@ async def download_recording(session_id: str, kind: str) -> FileResponse:
             ".mp3": "audio/mpeg",
         }.get(path.suffix.lower(), "application/octet-stream")
     elif kind == "ai-summary":
-        from qwen_asr_app.note_pdf import reviewed_pdf
-        try:
-            path = await asyncio.to_thread(reviewed_pdf, record)
-        except (ValueError, RuntimeError) as exc:
-            if _saved_note_summary(record).get('summary'):
-                async def prepare_requested_pdf():
-                    await asyncio.sleep(0)  # release this download's record guard first
-                    current=recording_store.find(session_id)
-                    if current is not None:
-                        try:start_summary_job(current,{'_pdf_only':True})
-                        except (HTTPException,ValueError):pass
-                asyncio.create_task(prepare_requested_pdf())
-            raise HTTPException(409, str(exc)+'；已安排后台导出与审查，请在任务中心查看') from exc
-        filename = f"{safe_component(str(record.metadata.get('title') or session_id), session_id)}-课后复习笔记.pdf"
-        media_type = "application/pdf"
+        # The saved Markdown note (same text IdeaShell and SharingNotes get).
+        if not str(_saved_note_summary(record).get("summary") or "").strip():
+            raise HTTPException(status_code=404, detail="还没有课后复习笔记")
+        record.save_summary_markdown()
+        path = record.ai_summary_path
+        filename = f"{safe_component(str(record.metadata.get('title') or session_id), session_id)}-课后复习笔记.md"
+        media_type = "text/markdown; charset=utf-8"
     elif kind == "transcript":
         record.save_transcripts()
         path = record.transcript_path
@@ -4106,9 +3962,8 @@ def redacted_batch_config(config: dict[str, Any]) -> dict[str, Any]:
     saved = json.loads(json.dumps(config))
     ai = saved.get("ai") if isinstance(saved.get("ai"), dict) else {}
     ai.pop("api_key", None)
-    for provider_name in ("review_provider", "summary_provider", "note_review_provider", "global_provider", "correction_provider"):
-        provider = ai.get(provider_name)
-        if isinstance(provider, dict):
+    for provider_name, provider in ai.items():
+        if provider_name.endswith("_provider") and isinstance(provider, dict):
             provider.pop("api_key", None)
     saved["ai"] = ai
     saved.pop("type", None)

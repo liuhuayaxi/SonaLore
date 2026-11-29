@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import app
-from qwen_asr_app import fast_note, review_materials as rm, review_notes as rn, smartclass_service as sc
+from qwen_asr_app import fast_note, review_materials as rm, smartclass_service as sc
 from qwen_asr_app.course_files import CourseFiles
 from qwen_asr_app.storage import RecordingRecord, RecordingStore
 from tests.test_live_recovery import store_for
@@ -52,7 +52,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
             async def fake_generate(ident, payload):
                 current = store.find(ident)
                 seen.append(current.metadata.get('review_material_ids'))
-                return {'summary': {'summary': '# 新笔记', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 新笔记'}}
 
             with patch.object(app, 'recording_store', store), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
@@ -80,7 +80,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                     store.find(ident).metadata.get('review_material_ids'),
                     store.find(ident).metadata['summary_job']['material_coverage'],
                 ))
-                return {'summary': {'summary': '# 新笔记', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 新笔记'}}
 
             with patch.object(app, 'app_settings', settings), \
                  patch.object(app, 'recording_store', store), \
@@ -125,7 +125,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(app, 'recording_store', store), \
                  patch.object(app, '_saved_ai_task_config', return_value={}), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
-                 patch.object(app, 'generate_library_summary', AsyncMock(return_value={'summary': {'summary': '新', 'pdf_ready': True}})):
+                 patch.object(app, 'generate_library_summary', AsyncMock(return_value={'summary': {'summary': '新'}})):
                 res = await app.ai_task_action({'recording_id': rec.id, 'type': 'summary', 'action': 'regenerate'})
                 self.assertTrue(res['accepted'])
                 await asyncio.wait_for(app.background_summary_tasks[rec.id], 2)
@@ -144,7 +144,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
 
             async def fake_generate(ident, payload):
                 seen.append(store.find(ident).metadata.get('review_material_ids'))
-                return {'summary': {'summary': '# 新笔记', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 新笔记'}}
 
             with patch.object(app, 'recording_store', store), \
                  patch.object(app.ai_preferences, 'task_config', return_value={}), \
@@ -186,15 +186,11 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                 (folder / 'materials.json').write_text(json.dumps(pkg), encoding='utf-8')
                 return pkg
 
-            pdf_path = root / 'out.pdf'
-            pdf_path.write_bytes(b'%PDF-out')
             with patch('qwen_asr_app.storage.app_settings', settings), \
                  patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
                  patch.object(fast_note, 'collect', side_effect=fake_collect), \
                  patch.object(fast_note.review_scope, 'prepare', AsyncMock(return_value={'enabled': False})), \
                  patch.object(fast_note, 'request_ai_text', AsyncMock(return_value='## 8259A\n\n中断向量。')), \
-                 patch('qwen_asr_app.note_pdf.export_pdf', return_value=(pdf_path, {'pdf_sha256': 'pdfsha'})), \
-                 patch('qwen_asr_app.review_notes.disabled_review', return_value={'status': 'skipped'}), \
                  patch('qwen_asr_app.chapters.update_automatic_chapters'):
                 await fast_note.generate_fast(rec, {})
 
@@ -227,48 +223,6 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                 pkg = rm.collect(rec, root / 'out', settings=settings)
             self.assertEqual([s['source_id'] for s in pkg['sources']], ['e' * 32])
             self.assertEqual(pkg['sources'][0]['sha256'], hashlib.sha256(b'%PDF-finder').hexdigest())
-
-    async def test_review_notes_stage_cache_is_isolated_across_regenerations(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            settings = self.make_course_settings(root)
-            rec = self.make_record(root, with_note=False)
-            pkg = {
-                'format': rm.FORMAT, 'recording_id': rec.id, 'course_id': 'cid', 'category': '微机原理',
-                'lesson_date': '2026-11-24', 'sources': [], 'excluded': [], 'associations': [],
-                'relevant_pages': [], 'material_selection': {'files': [], 'summary': '无'},
-                'history_count': 0, 'history_scope': '', 'warnings': [], 'learning_scope_candidates': [],
-            }
-            calls = 0
-
-            async def fake_plan(instructions, payload, config, source_ids, package, folder, index):
-                nonlocal calls
-                calls += 1
-                return {'knowledge': [{'id': 'k1', 'topic': '8259A', 'kind': 'first_introduction', 'sources': ['S1']}],
-                        'figures': [], 'omitted_sources': [], 'warnings': [], 'figures_required': False}
-
-            def fake_collect(r, folder, selected=None, **kw):
-                (folder / 'history.json').write_text('[]')
-                (folder / 'accepted-notes.md').write_text('')
-                (folder / 'materials.json').write_text(json.dumps(pkg))
-                return copy.deepcopy(pkg)
-
-            pdf = root / 'note.pdf'
-            pdf.write_bytes(b'%PDF-note')
-            cfg = {'ai': {'summary_provider': {'transport': 'agy_cli', 'cli_model': 'mock', 'context_window': 262144}}}
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[]), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
-                 patch.object(rn, 'collect', side_effect=fake_collect), \
-                 patch.object(rn, 'validated_plan_part', side_effect=fake_plan), \
-                 patch.object(rn, 'request_ai_text', AsyncMock(return_value='## 8259A\n\n正文。')), \
-                 patch.object(rn, 'export_note_pdf', AsyncMock(return_value=((pdf, {'pdf_sha256': 'x', 'pages': 1}), {}))), \
-                 patch('qwen_asr_app.chapters.update_automatic_chapters'), \
-                 patch('qwen_asr_app.ai.summarize_note_abstract', AsyncMock(return_value='摘要')):
-                await rn.generate(rec, {**cfg, '_note_generation_id': 'round-1'})
-                self.assertEqual(calls, 1)
-                await rn.generate(rec, {**cfg, '_note_generation_id': 'round-2'})
-                self.assertEqual(calls, 2)
 
     async def test_import_vga_drops_deleted_saved_asset_id_and_re_extracts(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -312,7 +266,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                         cur.metadata['summary_job']['generation_id'],
                         cur.metadata['summary_job']['checkpoint'],
                     ))
-                    return {'summary': {'summary': '# 8086与8259A', 'pdf_ready': True}}
+                    return {'summary': {'summary': '# 8086与8259A'}}
 
                 with patch.object(app, 'recording_store', store), \
                      patch.object(app, '_saved_ai_task_config', return_value={}), \
@@ -354,7 +308,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                         cur.metadata['summary_job']['generation_id'],
                         cur.metadata['summary_job']['checkpoint'],
                     ))
-                    return {'summary': {'summary': '# 无图笔记', 'pdf_ready': True, 'figures_pending': True}}
+                    return {'summary': {'summary': '# 无图笔记', 'figures_pending': True}}
 
                 with patch.object(app, 'recording_store', store), \
                      patch.object(app, '_saved_ai_task_config', return_value={}), \
@@ -400,7 +354,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                     cur.metadata['summary_job']['generation_id'],
                     cur.metadata['summary_job']['checkpoint'],
                 ))
-                return {'summary': {'summary': '# 8086补选', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 8086补选'}}
 
             with patch.object(app, 'app_settings', settings), \
                  patch.object(app, 'recording_store', store), \
@@ -443,7 +397,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                     cur.metadata['summary_job']['generation_id'],
                     cur.metadata['summary_job']['checkpoint'],
                 ))
-                return {'summary': {'summary': '# 恢复', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 恢复'}}
 
             with patch.object(app, 'recording_store', store), \
                  patch.object(app, '_saved_ai_task_config', return_value={}), \
@@ -454,204 +408,6 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(app.background_summary_tasks[rec.id], 2)
 
             self.assertEqual(seen[0], ([kept_id], 'selected_files', 'live-gen-1', {'review_task': 'keep-task', 'phase': '编写笔记'}))
-
-    async def test_review_notes_strict_figures_flag_does_not_persist_empty_images_cache(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            settings = self.make_course_settings(root)
-            rec = self.make_record(root, with_note=False)
-            pkg = {
-                'format': rm.FORMAT, 'recording_id': rec.id, 'course_id': 'cid', 'category': '微机原理',
-                'lesson_date': '2026-11-19', 'sources': [], 'excluded': [], 'associations': [],
-                'relevant_pages': [], 'material_selection': {'files': [], 'summary': '无'},
-                'history_count': 0, 'history_scope': '', 'warnings': [], 'learning_scope_candidates': [],
-            }
-
-            async def fake_plan(*args, **kwargs):
-                return {'knowledge': [{'id': 'k1', 'topic': '8259A', 'kind': 'first_introduction', 'sources': ['S1']}],
-                        'figures': [], 'omitted_sources': [], 'warnings': [], 'figures_required': True}
-
-            def fake_collect(r, folder, selected=None, **kw):
-                (folder / 'history.json').write_text('[]')
-                (folder / 'accepted-notes.md').write_text('')
-                (folder / 'materials.json').write_text(json.dumps(pkg))
-                return copy.deepcopy(pkg)
-
-            cfg = {'ai': {'summary_provider': {'transport': 'agy_cli', 'cli_model': 'mock', 'context_window': 262144}}}
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[]), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
-                 patch.object(rn, 'collect', side_effect=fake_collect), \
-                 patch.object(rn, 'validated_plan_part', side_effect=fake_plan):
-                with self.assertRaisesRegex(ValueError, '本节需要教学配图'):
-                    await rn.generate(rec, {**cfg, '_note_generation_id': 'fig-miss', '_require_figures_strict': True})
-
-            note_dirs = [p for p in (rec.directory / '.review-notes').iterdir() if p.name != '.stage-cache']
-            self.assertEqual(len(note_dirs), 1)
-            self.assertFalse((note_dirs[0] / 'images.json').exists())
-
-    async def test_review_notes_auto_completes_without_figures_and_marks_pending(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            settings = self.make_course_settings(root)
-            rec = self.make_record(root, with_note=False)
-            pkg = {
-                'format': rm.FORMAT, 'recording_id': rec.id, 'course_id': 'cid', 'category': '微机原理',
-                'lesson_date': '2026-11-27', 'sources': [], 'excluded': [], 'associations': [],
-                'relevant_pages': [], 'material_selection': {'files': [], 'summary': '无'},
-                'history_count': 0, 'history_scope': '', 'warnings': [], 'learning_scope_candidates': [],
-            }
-
-            async def fake_plan(*args, **kwargs):
-                return {'knowledge': [{'id': 'k1', 'topic': '8259A', 'kind': 'first_introduction', 'sources': ['S1']}],
-                        'figures': [], 'omitted_sources': [], 'warnings': [], 'figures_required': True}
-
-            def fake_collect(r, folder, selected=None, **kw):
-                (folder / 'history.json').write_text('[]')
-                (folder / 'accepted-notes.md').write_text('')
-                (folder / 'materials.json').write_text(json.dumps(pkg))
-                return copy.deepcopy(pkg)
-
-            seen_coverage = []
-            async def fake_writer(*, instructions, payload, **kwargs):
-                seen_coverage.append(payload['coverage'])
-                return '## 8259A\n\n纯文字公式整理正文。'
-
-            async def fake_export(markdown, folder, *args, **kwargs):
-                out = folder / 'pdf' / 'fp'
-                out.mkdir(parents=True, exist_ok=True)
-                p = out / 'candidate.pdf'
-                p.write_bytes(b'%PDF-note')
-                return (p, {'pdf_sha256': 'x', 'pages': 1}), {}
-
-            seen_review_ledger = []
-            async def fake_review(pdf_path, export, folder, provider, ledger, evidence, **kwargs):
-                seen_review_ledger.append(ledger)
-                return {'status': 'passed', 'pdf_sha256': 'x', 'issues': [], 'batches': [], 'viewed_pages': [1]}
-
-            cfg = {'note_review_enabled': True, 'ai': {'summary_provider': {'transport': 'agy_cli', 'cli_model': 'mock', 'context_window': 262144}}}
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[]), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
-                 patch.object(rn, 'collect', side_effect=fake_collect), \
-                 patch.object(rn, 'validated_plan_part', side_effect=fake_plan), \
-                 patch.object(rn, 'request_ai_text', side_effect=fake_writer), \
-                 patch.object(rn, 'export_note_pdf', side_effect=fake_export), \
-                 patch.object(rn, 'visual_review', side_effect=fake_review), \
-                 patch('qwen_asr_app.chapters.update_automatic_chapters'), \
-                 patch('qwen_asr_app.ai.summarize_note_abstract', AsyncMock(return_value='摘要')):
-                note = await rn.generate(rec, {**cfg, '_note_generation_id': 'no-fig-auto'})
-
-            self.assertTrue(note['figures_pending'])
-            self.assertIn('暂缺配图', note['figures_pending_reason'])
-            self.assertEqual(note['image_count'], 0)
-            self.assertFalse(seen_coverage[0]['figures_required'])
-            self.assertTrue(seen_coverage[0]['figures_pending'])
-            self.assertTrue(seen_review_ledger[0]['figures_pending'])
-
-            rec.metadata['summary_job'] = {'status': 'completed', 'updated_at': '2026-11-28T00:00:00+08:00'}
-            rec.save_metadata()
-            item = rec.list_item()
-            self.assertTrue(item['ai_note_summary']['figures_pending'])
-            with patch.object(app, 'recording_store', store_for(rec)):
-                task = next(t for t in app._build_compact_ai_tasks(include_history=True) if t['type'] == 'summary')
-            self.assertTrue(task['figures_pending'])
-            self.assertIn('暂缺配图', task['stage'])
-
-    async def test_review_notes_keeps_pinned_source_and_completes_without_figures(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            settings = self.make_course_settings(root)
-            rec = self.make_record(root, with_note=False, review_material_ids=['a' * 32])
-            corpus = [{'id': 'a' * 32, 'sha256': 'sha-a'}, {'id': 'b' * 32, 'sha256': 'sha-b'}]
-            selections_seen = []
-
-            def fake_collect(r, folder, selected=None, **kw):
-                selections_seen.append(selected)
-                pkg = {
-                    'format': rm.FORMAT, 'recording_id': rec.id, 'course_id': 'cid', 'category': '微机原理',
-                    'lesson_date': '2026-11-27', 'sources': [{'source_id': 'a' * 32, 'name': 'vga.pdf', 'sha256': 'sha-a', 'pages': [{'page': 1, 'text': 'x'}]}],
-                    'excluded': [], 'associations': [], 'relevant_pages': [],
-                    'material_selection': {'files': [], 'summary': 'vga.pdf'},
-                    'history_count': 0, 'history_scope': '', 'warnings': [], 'learning_scope_candidates': [],
-                }
-                (folder / 'history.json').write_text('[]')
-                (folder / 'accepted-notes.md').write_text('')
-                (folder / 'materials.json').write_text(json.dumps(pkg))
-                return copy.deepcopy(pkg)
-
-            async def fake_plan(instructions, payload, config, source_ids, package, folder, index):
-                return {'knowledge': [{'id': 'k1', 'topic': '8259A', 'kind': 'first_introduction', 'sources': ['S1']}],
-                        'figures': [], 'omitted_sources': [], 'warnings': [], 'figures_required': True}
-
-            pdf = root / 'note.pdf'
-            pdf.write_bytes(b'%PDF-note')
-            cfg = {'ai': {'summary_provider': {'transport': 'agy_cli', 'cli_model': 'mock', 'context_window': 262144}}}
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.course_files.CourseFiles.list', return_value=corpus), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
-                 patch.object(rn, 'collect', side_effect=fake_collect), \
-                 patch.object(rn, 'validated_plan_part', side_effect=fake_plan), \
-                 patch.object(rn, 'request_ai_text', AsyncMock(return_value='## 8259A\n\n正文内容。')), \
-                 patch.object(rn, 'export_note_pdf', AsyncMock(return_value=((pdf, {'pdf_sha256': 'x', 'pages': 1}), {}))), \
-                 patch('qwen_asr_app.chapters.update_automatic_chapters'), \
-                 patch('qwen_asr_app.ai.summarize_note_abstract', AsyncMock(return_value='摘要')):
-                note = await rn.generate(rec, {**cfg, '_note_generation_id': 'pin-no-cross-chapter'})
-
-            self.assertEqual(selections_seen, [['a' * 32]])
-            self.assertEqual(rec.metadata.get('review_material_ids'), ['a' * 32])
-            self.assertTrue(note['figures_pending'])
-            self.assertEqual(note['image_count'], 0)
-
-    async def test_review_notes_auto_completes_when_all_candidate_figures_rejected(self):
-        with tempfile.TemporaryDirectory() as raw:
-            root = Path(raw)
-            settings = self.make_course_settings(root)
-            rec = self.make_record(root, with_note=False)
-            pkg = {
-                'format': rm.FORMAT, 'recording_id': rec.id, 'course_id': 'cid', 'category': '微机原理',
-                'lesson_date': '2026-11-27', 'sources': [{'source_id': 'a' * 32, 'name': 'vga.pdf', 'sha256': 's', 'pages': [{'page': 1, 'text': 'x'}]}],
-                'excluded': [], 'associations': [], 'relevant_pages': [],
-                'material_selection': {'files': [], 'summary': 'vga.pdf'},
-                'history_count': 0, 'history_scope': '', 'warnings': [], 'learning_scope_candidates': [],
-            }
-
-            async def fake_plan(*args, **kwargs):
-                return {'knowledge': [{'id': 'k1', 'topic': '8259A', 'kind': 'first_introduction', 'sources': ['S1']}],
-                        'figures': [{'source_id': 'a' * 32, 'page': 1, 'bbox': [0, 0, 1, 1], 'concept': 'c', 'reason': 'r'}],
-                        'omitted_sources': [], 'warnings': [], 'figures_required': True}
-
-            def fake_collect(r, folder, selected=None, **kw):
-                (folder / 'history.json').write_text('[]')
-                (folder / 'accepted-notes.md').write_text('')
-                (folder / 'materials.json').write_text(json.dumps(pkg))
-                return copy.deepcopy(pkg)
-
-            bad_img = {'image_id': 'fig-2222222222222222', 'path': 'assets/fig-2222222222222222.png', 'source_id': 'a' * 32, 'page': 1, 'bbox': [0, 0, 1, 1], 'concept': 'c', 'sha256': 'imgsha'}
-            async def fake_reject(*args, **kwargs):
-                return json.dumps({'images': [{'image_id': 'fig-2222222222222222', 'caption': 'cap', 'reading': '纯文字裁断', 'suitable': False, 'reason': '纯文字裁断不适合'}], 'conflicts': []}), {'session_id': 'vis-rej'}
-
-            pdf = root / 'note.pdf'
-            pdf.write_bytes(b'%PDF-note')
-            cfg = {'ai': {'summary_provider': {'transport': 'agy_cli', 'cli_model': 'mock', 'context_window': 262144}}}
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[{'id': 'a' * 32, 'sha256': 's'}]), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
-                 patch.object(rn, 'collect', side_effect=fake_collect), \
-                 patch.object(rn, 'validated_plan_part', side_effect=fake_plan), \
-                 patch.object(rn, 'extract_image', return_value=bad_img), \
-                 patch.object(rn, 'retry_materials', side_effect=fake_reject), \
-                 patch.object(rn, 'request_ai_text', AsyncMock(return_value='## 8259A\n\n无图正文。')), \
-                 patch.object(rn, 'export_note_pdf', AsyncMock(return_value=((pdf, {'pdf_sha256': 'x', 'pages': 1}), {}))), \
-                 patch('qwen_asr_app.chapters.update_automatic_chapters'), \
-                 patch('qwen_asr_app.ai.summarize_note_abstract', AsyncMock(return_value='摘要')):
-                note = await rn.generate(rec, {**cfg, '_note_generation_id': 'rej-auto'})
-
-            self.assertTrue(note['figures_pending'])
-            self.assertIn('看图后无合适教学图', note['figures_pending_reason'])
-            self.assertEqual(note['image_count'], 0)
-            note_dir = next(p for p in (rec.directory / '.review-notes').iterdir() if p.name != '.stage-cache')
-            self.assertTrue((note_dir / 'image-rejections.json').is_file())
 
     async def test_outside_regenerate_material_picker_metadata_and_selection_flow(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -677,7 +433,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                     (cur.metadata.get('review_material_selection') or {}).get('source'),
                     cur.metadata['summary_job']['material_coverage'],
                 ))
-                return {'summary': {'summary': '# 选定课件重生成', 'pdf_ready': True}}
+                return {'summary': {'summary': '# 选定课件重生成'}}
 
             with patch.object(app, 'app_settings', settings), \
                  patch.object(app, 'recording_store', store), \
