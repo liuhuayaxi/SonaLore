@@ -35,7 +35,7 @@
 }
 
 .knowledge-header-actions {
-  display: flex;
+  display: block;
   align-items: center;
   gap: 8px;
 }
@@ -338,7 +338,7 @@ html[data-theme="dark"] .index-status-badge.indexing {
 }
 
 .index-actions {
-  display: flex;
+  display: block;
   align-items: center;
   gap: 8px;
 }

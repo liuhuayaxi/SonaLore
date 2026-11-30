@@ -41,10 +41,8 @@
         <nav class="app-nav" aria-label="主导航">
           <a href="/workspace">课程工作区</a>
           <a href="/" id="workbenchNav" aria-current="page">录音工作台</a>
-          <a href="/library" id="libraryTab">课堂记录</a>
           <a href="/course/" id="courseSyncLink">课程回放</a>
           <a href="/course-files">PDF 资料库</a>
-          <a href="/tasks">任务中心</a>
         </nav>
         <div class="app-header-tools"><button class="theme-toggle" type="button" data-theme-toggle aria-label="切换配色"><span data-theme-icon aria-hidden="true">☀</span><span data-theme-label>白纸</span></button><a class="header-settings" data-open-settings href="/?settings=ai"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--paper)"/><circle cx="15" cy="17" r="3" fill="var(--paper)"/></svg><span>设置</span></a></div>
       </div>
@@ -151,24 +149,12 @@
             </label>
           </div>
 
-          <h2 class="section-label">工具与设置</h2>
+          <h2 class="section-label">设置</h2>
           <button id="openSettingsDialog" class="main-settings-button" type="button">
             <span class="main-settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--green-soft)"/><circle cx="15" cy="17" r="3" fill="var(--green-soft)"/></svg></span>
             <span><b>全部设置</b></span>
             <i aria-hidden="true">›</i>
           </button>
-
-          <a id="courseFilesLink" class="main-settings-button" href="/course-files">
-            <span class="main-settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h6l2 3h8v12H4z"/><path d="M8 12h8M8 16h5"/></svg></span>
-            <span><b>课程资料库</b></span>
-            <i aria-hidden="true">›</i>
-          </a>
-
-          <a class="main-settings-button pdf-ai-button" href="/tasks?new=pdf" target="_blank" rel="noopener">
-            <span class="main-settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6M9 16h4"/></svg></span>
-            <span><b>生成 AI 友好 PDF</b></span>
-            <i aria-hidden="true">›</i>
-          </a>
         </div>
 
         <div class="classroom-workspace">
@@ -179,6 +165,7 @@
               <div class="view-tabs" role="group" aria-label="内容视图">
                 <button id="transcriptTab" aria-controls="transcriptView" aria-pressed="true" class="view-tab active" type="button">当前笔记</button>
                 <button id="summaryTab" aria-controls="summaryView" aria-pressed="false" class="view-tab" type="button">课堂实时提纲</button>
+                <button id="libraryTab" aria-controls="libraryView" aria-pressed="false" class="view-tab" type="button">课堂记录</button>
               </div>
             </div>
             <div class="panel-actions">
@@ -271,10 +258,13 @@
                 <h2>随堂速记</h2>
                 <span id="scribblesStatus" class="scribbles-status-text" role="status">原话即时存，AI自动对齐</span>
               </div>
-              <div class="scribbles-header-tools">
+            <details class="panel-more-actions">
+              <summary class="ghost-button mini-button">更多</summary>
+              <div class="panel-more-actions-menu" role="menu">
                 <button class="ghost-button mini-button" type="button" data-knowledge-settings="intelligence" title="速记增强设置">增强设置</button>
                 <button id="exportScribblesBtn" class="ghost-button mini-button" type="button" title="导出速记 Markdown">导出 Markdown</button>
               </div>
+            </details>
             </div>
 
             <div class="scribbles-composer">
@@ -315,7 +305,12 @@
           <div id="relatedPanel" class="side-rail-panel related-panel hidden" role="tabpanel" aria-labelledby="sideTabRelated">
             <div class="related-header">
               <h2>相关课程资料</h2>
-              <button id="relatedRefreshBtn" class="ghost-button mini-button" type="button">刷新关联</button>
+              <details class="panel-more-actions">
+                <summary class="ghost-button mini-button">更多</summary>
+                <div class="panel-more-actions-menu" role="menu">
+                  <button id="relatedRefreshBtn" class="ghost-button mini-button" type="button">重新关联</button>
+                </div>
+              </details>
             </div>
             <div class="related-filter-bar">
               <select id="relatedSourceSelect" class="related-input-field" aria-label="当前课件"><option value="">自动关联当前讲解</option></select>
@@ -335,7 +330,12 @@
           <div id="chatPanel" class="side-rail-panel chat-panel hidden" role="tabpanel" aria-labelledby="sideTabChat">
             <div class="chat-heading">
               <h2>课堂问答</h2>
-              <button id="chatSettings" class="ghost-button" type="button">设置</button>
+              <details class="panel-more-actions">
+                <summary class="ghost-button mini-button">更多</summary>
+                <div class="panel-more-actions-menu" role="menu">
+                  <button id="chatSettings" class="ghost-button mini-button" type="button">问答设置</button>
+                </div>
+              </details>
             </div>
             <div class="chat-toolbar">
               <label class="chat-model-label"><span>模型</span><select id="chatModelSelect" aria-label="课堂问答模型" disabled><option value="">读取模型中…</option></select></label>

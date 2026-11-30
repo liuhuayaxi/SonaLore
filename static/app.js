@@ -128,7 +128,7 @@ const DEFAULT_LIVE_PARAMS = {
 const state = {
   capturing: false, starting: false, captureStart: null, pausing: false, ending: false, uploading: false, modelReady: false,
   activeSession: null, shownSession: null, ws: null, stream: null, audioContext: null,
-  source: null, processor: null, analyser: null, animation: null, segments: new Map(),
+  source: null, processor: null, analyser: null, animation: null, idleAnimation: null, segments: new Map(),
   reviewCards: new Map(), library: [], categories: ["未分类"], categoryProfiles: {}, activeView: "transcript",
   libraryMonth: null, selectedLibraryDate: null, libraryPage: 0, backendCompatible: true, storageRoot: "",
   noteSession: null, regenerateRecord: null, summaryGenerating: new Set(),
@@ -144,10 +144,6 @@ createLibraryBackup();
 createDriveBackup();
 bindNotificationToggle($('#notifyToggle'), $('#notifyHint'));
 
-
-document.getElementById("courseFilesLink")?.addEventListener("click", (event) => {
-  event.currentTarget.href = `/course-files?category=${encodeURIComponent(els.recordCategory.value === "__new__" ? "未分类" : els.recordCategory.value)}`;
-});
 
 const continuation = createContinuation({
   root: document, openRecord: openLibraryRecord, toast,
@@ -2275,6 +2271,8 @@ async function startCapture() {
     attempt.processor = attempt.audioContext.createScriptProcessor(4096, 1, 1);
     attempt.analyser = attempt.audioContext.createAnalyser();
     attempt.analyser.fftSize = 256;
+    attempt.analyser.smoothingTimeConstant = 0.82;
+    drawMeter.smoothed = null;
     attempt.silent = attempt.audioContext.createGain();
     attempt.silent.gain.value = 0;
     attempt.source.connect(attempt.analyser);
@@ -2299,6 +2297,7 @@ async function startCapture() {
       state.stream = state.audioContext = state.source = state.processor = state.analyser = state.silent = null;
       cancelAnimationFrame(state.animation);
       drawIdleMeter();
+      startIdleMeter();
     }
     if (state.ws === attempt.ws) state.ws = null;
     attempt.ws?.close();
@@ -2348,6 +2347,7 @@ function stopAudioNodes() {
   releaseAudioResources(state);
   state.stream = state.audioContext = state.source = state.processor = state.analyser = state.silent = state.animation = null;
   drawIdleMeter();
+  startIdleMeter();
 }
 
 function pauseCapture() {
@@ -2531,48 +2531,85 @@ function handleMessage(message) {
   }
 }
 
+function resizeMeterCanvas() {
+  const canvas = els.meter;
+  if (!canvas) return { width: 1, height: 1 };
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.max(1, Math.round((rect.width || 680) * dpr));
+  const height = Math.max(1, Math.round((rect.height || 96) * dpr));
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+    drawMeter.gradient = null;
+  }
+  return { width, height };
+}
+
+function stopIdleMeter() {
+  if (state.idleAnimation) cancelAnimationFrame(state.idleAnimation);
+  state.idleAnimation = null;
+}
+
+function startIdleMeter() {
+  stopIdleMeter();
+  const frame = (now) => {
+    state.idleAnimation = requestAnimationFrame(frame);
+    if (document.hidden || state.capturing) return;
+    drawIdleMeter(now);
+  };
+  state.idleAnimation = requestAnimationFrame(frame);
+}
+
 function drawMeter(now = performance.now()) {
   state.animation = null;
+  stopIdleMeter();
   if (!state.capturing || !state.analyser || document.hidden || state.activeView === 'library') return;
   state.animation = requestAnimationFrame(drawMeter);
   if (now - (drawMeter.lastFrame || 0) < 32) return;
   drawMeter.lastFrame = now;
   const canvas = els.meter;
   const context = canvas.getContext("2d");
+  const { width, height } = resizeMeterCanvas();
   const values = drawMeter.values?.length === state.analyser.frequencyBinCount
     ? drawMeter.values : (drawMeter.values = new Uint8Array(state.analyser.frequencyBinCount));
+  const smoothed = drawMeter.smoothed?.length === values.length
+    ? drawMeter.smoothed : (drawMeter.smoothed = new Float32Array(values.length));
   state.analyser.getByteFrequencyData(values);
-  if (!drawMeter.gradient || drawMeter.width !== canvas.width) {
-    drawMeter.width = canvas.width;
-    drawMeter.gradient = context.createLinearGradient(0, 0, canvas.width, 0);
+  for (let i = 0; i < values.length; i += 1) smoothed[i] = smoothed[i] * 0.72 + values[i] * 0.28;
+  if (!drawMeter.gradient || drawMeter.width !== width) {
+    drawMeter.width = width;
+    drawMeter.gradient = context.createLinearGradient(0, 0, width, 0);
     drawMeter.gradient.addColorStop(0, "rgba(185,231,118,.38)");
     drawMeter.gradient.addColorStop(.5, "rgba(185,231,118,.95)");
     drawMeter.gradient.addColorStop(1, "rgba(239,121,95,.75)");
   }
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  context.clearRect(0, 0, width, height);
   context.strokeStyle = drawMeter.gradient;
-  context.lineWidth = 3;
+  context.lineWidth = Math.max(2, Math.round((window.devicePixelRatio || 1) * 1.5));
   context.beginPath();
-  for (let x = 0; x < canvas.width; x += 6) {
-    const index = Math.floor((x / canvas.width) * values.length);
-    const amp = (values[index] / 255) * (canvas.height * .68);
-    context.moveTo(x, canvas.height / 2 - amp / 2);
-    context.lineTo(x, canvas.height / 2 + amp / 2);
+  for (let x = 0; x < width; x += Math.max(4, Math.round(width / 120))) {
+    const index = Math.min(smoothed.length - 1, Math.floor((x / width) * smoothed.length));
+    const amp = Math.max(2, (smoothed[index] / 255) * (height * .68));
+    context.moveTo(x, height / 2 - amp / 2);
+    context.lineTo(x, height / 2 + amp / 2);
   }
   context.stroke();
 }
 
-function drawIdleMeter() {
+function drawIdleMeter(now = performance.now()) {
   const canvas = els.meter;
   const context = canvas.getContext("2d");
-  context.clearRect(0, 0, canvas.width, canvas.height);
+  const { width, height } = resizeMeterCanvas();
+  context.clearRect(0, 0, width, height);
   context.strokeStyle = "rgba(185,231,118,.34)";
-  context.lineWidth = 2;
+  context.lineWidth = Math.max(1, Math.round((window.devicePixelRatio || 1)));
   context.beginPath();
-  for (let x = 0; x < canvas.width; x += 7) {
-    const amp = 3 + Math.sin(x * .055) * 2 + Math.sin(x * .017) * 4;
-    context.moveTo(x, canvas.height / 2 - amp);
-    context.lineTo(x, canvas.height / 2 + amp);
+  const breath = 1 + (Math.sin(now * .0015) + 1) * .35;
+  for (let x = 0; x < width; x += Math.max(5, Math.round(width / 100))) {
+    const amp = (2.2 + Math.sin(x * .055) * .9 + Math.sin(x * .017) * 1.8) * breath;
+    context.moveTo(x, height / 2 - amp);
+    context.lineTo(x, height / 2 + amp);
   }
   context.stroke();
 }
@@ -2903,6 +2940,7 @@ async function init() {
   }
   chapterControls.restoreLibrary(els.libraryCategory, state);
   drawIdleMeter();
+  startIdleMeter();
   if (location.pathname === "/library") switchView("library");
   await Promise.all([loadConfig(), loadSession(), loadLibrary(), loadIdeashellStatus(), loadAiTasks()]);
   recordingDiscard?.resume();

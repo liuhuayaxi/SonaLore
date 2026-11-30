@@ -255,6 +255,7 @@ html.settings-embedded #settingsDialog.settings-dialog {
 @keyframes drawer-slide { from { opacity: 0; translate: 24px 0; } }
 @keyframes toc-slide { from { opacity: 0; translate: -8px 0; } }
 @keyframes toast-pop { from { opacity: 0; translate: 0 10px; scale: .97; } }
+@keyframes empty-orbit { from { transform: rotate(-23deg) rotate(0turn); } to { transform: rotate(-23deg) rotate(1turn); } }
 
 @media (prefers-reduced-motion: no-preference) {
   :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .record-button,
@@ -262,14 +263,13 @@ html.settings-embedded #settingsDialog.settings-dialog {
     .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button, .task-tabs button, .course-nav button,
     .workspace-record, .pv-controls button, .pv-system) {
     transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
-      border-color var(--motion-fast) ease, box-shadow var(--motion-normal) var(--ease-out),
-      scale .32s var(--ease-spring);
+      border-color var(--motion-fast) ease, box-shadow var(--motion-normal) var(--ease-out);
   }
   :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .record-button,
     .main-settings-button, .app-nav a, .theme-toggle, .header-settings, .view-tab, .side-rail-tab,
     .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button, .task-tabs button, .course-nav button,
     .pv-controls button, .pv-system):active:not(:disabled, [aria-disabled="true"]) {
-    scale: .965;
+    translate: 0 1px;
     transition-duration: .08s;
   }
   :is(.workspace-heading, .page-heading, .control-heading) {
@@ -296,9 +296,9 @@ html.settings-embedded #settingsDialog.settings-dialog {
   }
   .note-toc:not(.hidden) { animation: toc-slide var(--motion-normal) var(--ease-out); }
   .task-toast:not([hidden]) { animation: toast-pop var(--motion-enter) var(--ease-spring); }
+  .empty-orbit::after { animation: empty-orbit 9s linear infinite; transform-origin: 50% 50%; }
   .toast { transition: opacity var(--motion-fast) ease, transform .32s var(--ease-spring); }
   .toggle::after { transition: transform var(--motion-normal) var(--ease-spring); }
-  .segment { animation: surface-rise var(--motion-normal) var(--ease-out); }
   .workspace-record-arrow { transition: translate var(--motion-normal) var(--ease-out), color var(--motion-fast) ease; }
   .workspace-record:is(:hover, :focus-visible) .workspace-record-arrow { translate: 3px 0; color: var(--green); }
   .theme-toggle [data-theme-icon] { transition: rotate .32s var(--ease-spring); }
@@ -342,4 +342,5 @@ html.settings-embedded #settingsDialog.settings-dialog {
 @media (prefers-reduced-motion: reduce) {
   :is(.app-header, .pv-bar, .note-dialog-header, .course-sidebar, .note-toc)::before { display: none; }
   :is(.settings-bridge-loading, .pv-status, #taskList > .task-empty)::before { animation: none !important; }
+  .empty-orbit::after { animation: none !important; }
 }

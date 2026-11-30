@@ -46,10 +46,9 @@
 .task-progress::-webkit-progress-value { background: var(--green); border-radius: 4px; }
 .task-progress::-moz-progress-bar { background: var(--green); border-radius: 4px; }
 .task-progress-indeterminate { height: 7px; border-radius: 4px; overflow: hidden; background: var(--green-soft); }
-.task-progress-indeterminate::after { content: ""; display: block; width: 35%; height: 100%; border-radius: inherit; background: var(--green); animation: task-activity 1.8s ease-in-out infinite; }
+.task-progress-indeterminate::after { content: ""; display: block; width: 100%; height: 100%; border-radius: inherit; background: var(--green); opacity: .25; }
 .task-ai-activity { margin: 8px 0 0; color: var(--muted); font-size: var(--text-xs); line-height: 1.7; font-variant-numeric: tabular-nums; }
-@keyframes task-activity { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
-@media (prefers-reduced-motion: reduce) { .task-progress-indeterminate::after { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .task-progress-indeterminate::after { opacity: .25; } }
 .task-resource.error { color: var(--danger); }
 .task-estimate { margin: 8px 0 0; color: var(--muted); font-size: var(--text-xs); line-height: 1.7; font-variant-numeric: tabular-nums; }
 .task-queue-scope { margin: 12px 0 -7px; color: var(--muted); font-size: var(--text-xs); }
@@ -204,7 +203,6 @@
 .group-details .task-card:first-of-type { border-top: 0; }
 .task-group-card[data-tone="quiet"] .focus-stage { font-size: 18px; }
 .task-group-card[data-tone="quiet"] .group-focus { padding-top: 16px; }
-.task-progress-indeterminate::after { animation: none; width: 100%; opacity: .25; }
 .task-empty { background: var(--card); border-style: solid; }
 @media(max-width: 900px) {
   .tasks-layout { width: calc(100% - 40px); }
