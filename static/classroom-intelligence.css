@@ -149,6 +149,27 @@ html[data-theme="dark"] .side-rail-tab:hover {
   gap: 6px;
 }
 
+/* Secondary panel actions stay available without competing with the heading. */
+.panel-more-actions { position: relative; flex: 0 0 auto; }
+.panel-more-actions > summary { list-style: none; cursor: pointer; }
+.panel-more-actions > summary::-webkit-details-marker { display: none; }
+.panel-more-actions[open] > summary { color: var(--green-dark); background: var(--green-soft); }
+.panel-more-actions-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 12;
+  display: grid;
+  gap: 4px;
+  min-width: 132px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.panel-more-actions-menu .ghost-button { width: 100%; justify-content: flex-start; text-align: left; }
+
 /* Composer */
 .scribbles-composer {
   padding: 12px 14px;

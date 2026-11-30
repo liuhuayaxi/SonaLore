@@ -1029,7 +1029,13 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
   }
 
   // Visibility changes
-  scribblesPoll = createVisiblePoll({run: () => loadScribbles(true),
+  scribblesPoll = createVisiblePoll({run: async () => {
+    await loadScribbles(true);
+    // Related material used to update only when the tab was opened or when
+    // the user pressed Refresh. Keep it current while the panel is visible,
+    // without adding another always-visible control.
+    if (activeTab === "related" && currentSessionId) await fetchRelatedMaterials();
+  },
     enabled: () => currentSessionId && (classroomPanelVisible(panels.scribbles) || classroomPanelVisible(panels.related)),
     delay: () => currentSession?.status === 'active' || notes.some(note => note.status === 'pending' ||
       ['queued', 'running', 'pending', 'waiting_retry', 'stopping'].includes(note.job?.status)) ? 3500 : 60000,
