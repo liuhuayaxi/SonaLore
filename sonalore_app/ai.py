@@ -26,6 +26,7 @@ from .context_budget import (
     estimate_tokens,
     fit_previous_context,
     normalize_context_window,
+    truncate_tail_to_tokens,
 )
 from .settings import (
     AI_SPEECH_CLEANUP_RULES,
@@ -541,6 +542,67 @@ def uses_long_context_gemini(config: dict[str, Any], mode: str) -> bool:
     )
 
 
+def uses_api_gemini_correction(config: dict[str, Any], mode: str = "correction") -> bool:
+    if mode != "correction":
+        return False
+    provider = provider_for_mode(config.get("ai") or {}, mode)
+    return (
+        provider_transport(provider) == "api"
+        and bool(str(provider.get("base_url") or "").strip())
+        and str(provider.get("model") or "").strip().lower().startswith("gemini-")
+    )
+
+
+def correction_reference_limit(config: dict[str, Any], mode: str) -> int | None:
+    if not uses_api_gemini_correction(config, mode):
+        return None
+    try:
+        history_chars = int((config.get("ai") or {}).get("history_chars", 2_000))
+    except (TypeError, ValueError):
+        history_chars = 2_000
+    return max(0, min(history_chars, 1_024))
+
+
+def _correction_reference_context(config: dict[str, Any], mode: str) -> str:
+    previous = str(config.get("_transcript_context") or "")
+    limit = correction_reference_limit(config, mode)
+    return previous if limit is None else truncate_tail_to_tokens(previous, limit)
+
+
+def correction_evidence_for(config: dict[str, Any], mode: str) -> list[dict[str, Any]]:
+    evidence = config.get("_knowledge_evidence") or []
+    if not uses_api_gemini_correction(config, mode):
+        return evidence
+    excerpts = []
+    budget = 1_024
+    for item in evidence:
+        text = truncate_tail_to_tokens(item.get("text", ""), 256)
+        budget -= estimate_tokens(text) + 32
+        if budget < 0:
+            break
+        excerpts.append({**item, "text": text})
+    return excerpts
+
+
+def _with_course_evidence(instructions: str, config: dict[str, Any], mode: str) -> tuple[str, dict[str, Any]]:
+    evidence = correction_evidence_for(config, mode)
+    if uses_api_gemini_correction(config, mode):
+        config = {**config, "_knowledge_evidence": evidence}
+        evidence = [{"citation_id": item.get("citation_id"), "text": item["text"]} for item in evidence]
+    if evidence:
+        from .transcription_assist.service import evidence_instructions
+        instructions += evidence_instructions(config)
+        instructions += "\n<course_evidence>\n" + json.dumps(evidence, ensure_ascii=False) + "\n</course_evidence>"
+    return instructions, config
+
+
+def correction_split_error() -> AIRequestError:
+    return AIRequestError(
+        "转写精修未取得完整结果，已保留原文和已校正段落。为避免重复消耗额度，本批已停止自动拆分。",
+        kind="correction_split_limit", retriable=False,
+    )
+
+
 def agy_rewrite_source_budget(config: dict[str, Any], mode: str) -> int:
     # Whole-transcript correction emits nearly as much text as it consumes.
     # AGY has no --max-output-tokens flag; don't borrow the API-only 8k output
@@ -562,7 +624,7 @@ def concurrency_for(config: dict[str, Any], mode: str) -> int:
         raise ValueError("API 并发数必须是 1–8 的整数") from exc
     if not 1 <= count <= 8:
         raise ValueError("API 并发数必须是 1–8 的整数")
-    return count
+    return min(count, 2) if uses_api_gemini_correction(config, mode) else count
 
 
 def output_limit_for(config: dict[str, Any], mode: str, requested: int) -> int:
@@ -651,7 +713,7 @@ async def _post_ai_request(
                 raise AIRequestError(
                     f"{explanation}（provider={provider_kind}, base_url={safe_url}, model={model}, "
                     f"attempts={attempts}）",
-                    kind=kind,
+                    kind=kind, retriable=attempts > 1,
                 ) from None
             await asyncio.sleep((.75, 2.0, 5.0, 8.0)[min(attempt, 3)])
             continue
@@ -714,9 +776,13 @@ async def _request_ai_text_unlimited(
     provider_kind = _provider_kind(mode)
     safe_url = _safe_base_url(base_url)
     extra = _extra_params(provider)
+    single_attempt = uses_api_gemini_correction(config, mode)
     output_limit = _wire_output_limit(output_limit_for(config, mode, max_output_tokens), context_window, base_url, extra)
     user_input = json.dumps(payload, ensure_ascii=False)
-    estimated_total = estimate_tokens(instructions) + estimate_tokens(user_input) + output_limit + 320
+    estimated_input = estimate_tokens(instructions) + estimate_tokens(user_input) + 320
+    if single_attempt and config.get("_correction_affinity") and estimated_input > 12_000:
+        raise AIRequestError("本批转写精修超出单次输入预算，原文保留", kind="input_too_long")
+    estimated_total = estimated_input + output_limit
     if estimated_total > context_window:
         logger.error(
             "AI request blocked by context window provider=%s base_url=%s model=%s api_mode=%s "
@@ -754,6 +820,8 @@ async def _request_ai_text_unlimited(
         chat_extra.setdefault("enable_thinking", False)
     chat_extra.pop("text", None)
     chat_extra.pop("store", None)
+    if single_attempt and config.get("_correction_json_response"):
+        chat_extra.setdefault("response_format", {"type": "json_object"})
     chat_body: dict[str, Any] = {
         "model": model,
         "messages": [
@@ -770,6 +838,10 @@ async def _request_ai_text_unlimited(
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
+    affinity = config.get("_correction_affinity")
+    if single_attempt and isinstance(affinity, str) and re.fullmatch(r"[a-f0-9]{64}", affinity):
+        headers["X-Session-ID"] = "sonalore-correction-" + affinity
+        headers["User-Agent"] = "SonaLore/1 (transcript-correction)"
     api_mode = str(provider.get("api_mode") or "auto").lower()
     if api_mode not in {"auto", "responses", "chat_completions"}:
         raise ValueError("接口格式必须是 auto、responses 或 chat_completions")
@@ -788,12 +860,16 @@ async def _request_ai_text_unlimited(
             response = await _post_ai_request(
                 client, url=request_url, body=chat_body if chat else response_body, headers=headers,
                 provider_kind=provider_kind, base_url=base_url, model=model, api_name=api_name,
+                attempts=1 if single_attempt else 4,
             )
             if not chat and api_mode == "auto" and response.status_code in {404, 405}:
                 continue
             if response.is_error:
-                raise _upstream_error(response=response, provider_kind=provider_kind,
-                                      base_url=base_url, model=model, api_name=api_name)
+                error = _upstream_error(response=response, provider_kind=provider_kind,
+                                        base_url=base_url, model=model, api_name=api_name)
+                if single_attempt:
+                    error.retriable = False
+                raise error
             try:
                 response_payload = response.json()
             except ValueError:
@@ -825,12 +901,14 @@ async def request_ai_json(
 ) -> dict[str, Any]:
     """Call Responses/Chat and parse one short structured response.
 
-    A syntactically damaged model answer is regenerated once. Transport and
-    completion errors are not replayed here because the HTTP layer already has
-    bounded retries and callers may need to shrink their source block instead.
+    Correction on Gemini API shares the caller's bounded split budget. Other
+    providers regenerate a syntactically damaged answer once.
     """
-    last_error: ValueError | None = None
-    for attempt in range(2):
+    one_attempt = uses_api_gemini_correction(config, mode)
+    if one_attempt:
+        config = {**config, "_correction_json_response": True}
+    attempts = 1 if one_attempt else 2
+    for attempt in range(attempts):
         strict_instructions = instructions
         if attempt:
             strict_instructions += (
@@ -846,13 +924,12 @@ async def request_ai_json(
         )
         try:
             return parse_json_object(output_text)
-        except (json.JSONDecodeError, ValueError) as exc:
-            last_error = exc
-            logger.warning("AI returned malformed structured output mode=%s attempt=%s/2 error=%s", mode, attempt + 1, exc)
+        except ValueError:
+            logger.warning("AI returned malformed structured output mode=%s attempt=%s/%s", mode, attempt + 1, attempts)
     raise AIRequestError(
-        f"AI 连续两次返回了损坏的 JSON：{last_error}",
+        "AI 返回了无法解析的 JSON",
         kind="invalid_json",
-    ) from last_error
+    ) from None
 
 
 async def polish_and_translate(
@@ -929,16 +1006,13 @@ async def polish_and_translate(
         if not provider_prompt:
             provider_prompt = DEFAULT_GLOBAL_PROMPT if mode == "global" else DEFAULT_REFINEMENT_PROMPT
         instructions += f"\n当前功能独立提示词：{provider_prompt}"
-    if config.get('_knowledge_evidence'):
-        from .transcription_assist.service import evidence_instructions
-        instructions += evidence_instructions(config)
-        instructions += '\n<course_evidence>\n' + json.dumps(config['_knowledge_evidence'], ensure_ascii=False) + '\n</course_evidence>'
+    instructions, config = _with_course_evidence(instructions, config, mode)
     instructions += f"\nReturn only one valid JSON object shaped exactly like {schema}."
 
     desired_output = min(8_000, max(400, int(estimate_tokens(raw_text) * 1.35) + 128))
     previous_context, output_limit = fit_previous_context(
         raw_text,
-        str(config.get("_transcript_context") or ""),
+        _correction_reference_context(config, mode),
         instructions,
         context_window_for(config, mode),
         desired_output,
@@ -1046,15 +1120,12 @@ async def polish_timestamped_segments(
     )
     if glossary:
         instructions += f"\n{glossary}"
-    if config.get('_knowledge_evidence'):
-        from .transcription_assist.service import evidence_instructions
-        instructions += evidence_instructions(config)
-        instructions += '\n<course_evidence>\n' + json.dumps(config['_knowledge_evidence'], ensure_ascii=False) + '\n</course_evidence>'
+    instructions, config = _with_course_evidence(instructions, config, mode)
     raw_text = json.dumps(source, ensure_ascii=False)
     desired_output = max(600, int(estimate_tokens(raw_text) * (2.5 if translation_target else 1.25)) + 256)
     previous_context, output_limit = fit_previous_context(
         raw_text,
-        str(config.get("_transcript_context") or ""),
+        _correction_reference_context(config, mode),
         instructions,
         context_window_for(config, mode),
         desired_output,
@@ -1157,6 +1228,7 @@ async def polish_timestamped_segments_resilient(
     *,
     mode: str = "correction",
     on_checkpoint=None,
+    _allow_api_split: bool = True,
 ) -> list[dict[str, Any]]:
     """Refine a block, bisecting only when its structured result is unsafe.
 
@@ -1173,6 +1245,16 @@ async def polish_timestamped_segments_resilient(
         recoverable = is_recoverable_structured_error(exc)
         if not recoverable:
             raise
+        if uses_api_gemini_correction(config, mode):
+            if len(segments) < 2 or not _allow_api_split:
+                raise correction_split_error() from exc
+            midpoint = len(segments) // 2
+            results = []
+            for part in (segments[:midpoint], segments[midpoint:]):
+                results.extend(await polish_timestamped_segments_resilient(
+                    part, detected_language, config, mode=mode, on_checkpoint=on_checkpoint, _allow_api_split=False,
+                ))
+            return results
         if len(segments) > 1:
             midpoint = len(segments) // 2
             left_result, right_result = await asyncio.gather(

@@ -52,6 +52,7 @@ from sonalore_app.ai import (
     provider_for_mode,
     provider_transport,
     uses_long_context_gemini,
+    uses_api_gemini_correction,
     api_rewrite_source_budget,
     agy_rewrite_source_budget,
     is_recoverable_structured_error,
@@ -1438,7 +1439,7 @@ REFINEMENT_MAX_REQUEST_SECONDS = 420
 
 
 async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str, Any]) -> None:
-    from sonalore_app.refinement import restore_checkpoints, commit_blocks, saved_progress, context_for
+    from sonalore_app.refinement import restore_checkpoints, commit_blocks, saved_progress, context_for, correction_affinity
     if not config.get('_force_refinement'):restore_checkpoints(record)
     targets = _unrefined_segments(record)
     suppressed = [
@@ -1461,6 +1462,9 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
         return
     context_window = context_window_for(config, "correction")
     long_context = uses_long_context_gemini(config, "correction")
+    bounded_api = uses_api_gemini_correction(config)
+    if bounded_api:
+        config = {**config, '_correction_affinity': correction_affinity(record)}
     correction_transport = provider_transport(provider_for_mode(config.get("ai", {}), "correction"))
     if long_context and correction_transport == "agy_cli":
         token_budget = agy_rewrite_source_budget(config, "correction")
@@ -1486,13 +1490,16 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
             total_batches=len(groups),completed_batches=completed)
     semaphore = asyncio.Semaphore(concurrency_for(config, "correction"))
     completed = 0
+    stop_refinement = asyncio.Event()
     update_progress()
     async def process_group(index, group):
         nonlocal completed
         async with semaphore:
+            if stop_refinement.is_set():
+                return
             group_config = json.loads(json.dumps(config))
             group_config['_preserve_segment_boundaries']=True
-            group_config['_transcript_context']=context_for(record,group,context_window)
+            group_config['_transcript_context'] = context_for(record, group, context_window, config=config)
             correction_provider = provider_for_mode(group_config.get('ai') or {}, 'correction')
             if provider_transport(correction_provider) == 'agy_cli':
                 saved_provider = (group_config.get('ai') or {}).get('correction_provider')
@@ -1518,6 +1525,9 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
                 mapped = await polish_timestamped_segments_resilient(
                     group,str(group[0].get('language') or ''),group_config,mode='correction',on_checkpoint=checkpoint)
             except (AIRequestError, ValueError) as exc:
+                if bounded_api:
+                    stop_refinement.set()
+                    raise
                 if not is_recoverable_structured_error(exc):
                     raise
                 # A malformed/empty response for one leaf must not fail the
@@ -1561,10 +1571,15 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
             update_progress()
     workers = [asyncio.create_task(process_group(index, group)) for index, group in enumerate(groups)]
     try:
-        # A sibling failure does not discard other independent requests.
-        results=await asyncio.gather(*workers,return_exceptions=True)
-        failures=[result for result in results if isinstance(result,BaseException)]
-        if failures:raise failures[0]
+        if bounded_api:
+            # Stop submitting queued work when the gateway signals a failure;
+            # completed refinements already have their own checkpoints.
+            await asyncio.gather(*workers)
+        else:
+            results = await asyncio.gather(*workers, return_exceptions=True)
+            failures = [result for result in results if isinstance(result, BaseException)]
+            if failures:
+                raise failures[0]
     finally:
         for worker in workers:
             if not worker.done():worker.cancel()
@@ -1855,7 +1870,7 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         # before the complete lecture note is returned.
         config["_summary_force_chunk_tokens"] = 6000
     if action == "regenerate":
-        if kind == "refinement":
+        if kind == "refinement" and not uses_api_gemini_correction(config):
             ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
             provider = ai.get("correction_provider")
             if not isinstance(provider, dict):

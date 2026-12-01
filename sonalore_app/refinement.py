@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 
+from .ai import correction_reference_limit
 from .context_budget import estimate_tokens, truncate_tail_to_tokens
 from .durable import atomic_json
 from .note_content import transcript_blocks
@@ -137,9 +138,18 @@ def restore_checkpoints(record):
         if blocks:install_blocks(record,blocks,destination=saved.get('destination','reviews'))
 
 
-def context_for(record, group, window):
-    """Aim for 40% total input with relevant context, never pad with unrelated text."""
-    target=max(0,int(window*.4)-estimate_tokens(json.dumps(group,ensure_ascii=False))-8000)
+def correction_affinity(record):
+    return hashlib.sha256(str(record.id).encode()).hexdigest()
+
+
+def context_for(record, group, window, *, config=None):
+    """Keep nearby transcript within the provider's correction reference budget."""
+    limit = correction_reference_limit(config or {}, 'correction')
+    target = max(0, int(window * .4) - estimate_tokens(json.dumps(group, ensure_ascii=False)) - 8000)
+    if limit is not None:
+        target = min(target, limit)
+        if not target:
+            return ''
     ids={int(s['id']) for s in group}
     blocks=transcript_blocks(record)
     left=[];right=[]
@@ -150,12 +160,18 @@ def context_for(record, group, window):
         (left if block['start']<start else right).append(text)
     before='\n'.join(left);after='\n'.join(right)
     # Keep nearby context on each side, then use spare capacity for the other.
-    before=truncate_tail_to_tokens(before,max(0,target-estimate_tokens(after))) if estimate_tokens(after)<target//2 else truncate_tail_to_tokens(before,target//2)
+    before_budget = max(0, target - estimate_tokens(after)) if estimate_tokens(after) < target // 2 else target // 2
+    before = truncate_tail_to_tokens(before, before_budget)
     remaining=max(0,target-estimate_tokens(before))
     kept=[];used=0
     for row in right:
         cost=estimate_tokens(row)
-        if used+cost>remaining:break
-        kept.append(row);used+=cost
+        if used + cost > remaining:
+            if limit is not None and remaining > used:
+                # Retain the beginning of the closest following block.
+                kept.append(row[:remaining - used])
+            break
+        kept.append(row)
+        used += cost
     return ('课程：'+str(record.metadata.get('category',''))+'\n课次：'+str(record.metadata.get('title',''))+
             '\n以下仅供术语与语意衔接，不属于本批输出，不得重复改写或补入本批。\n前文：\n'+before+'\n后文：\n'+'\n'.join(kept))

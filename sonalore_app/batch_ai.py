@@ -15,6 +15,7 @@ from .ai import (
     concurrency_for,
     output_limit_for,
     uses_agy_gemini,
+    uses_api_gemini_correction,
     agy_rewrite_source_budget,
     is_recoverable_structured_error,
     polish_and_translate,
@@ -52,6 +53,9 @@ async def correct_batch_segment(
     """Correct one ASR block immediately and persist it before the next block."""
     ai_config = json.loads(json.dumps(config))
     ai_config["_batch_segment_mode"] = True
+    from .refinement import correction_affinity
+    if uses_api_gemini_correction(config):
+        ai_config['_correction_affinity'] = correction_affinity(record)
     from .transcription_assist.service import evidence_config
     ai_config = await evidence_config(record, ai_config, str(segment.get('raw') or ''))
     previous = [
@@ -94,8 +98,11 @@ async def correct_batch_segments(
     ai_config["_batch_segment_mode"] = True
     from .transcription_assist.service import evidence_config
     ai_config = await evidence_config(record, ai_config, '\n'.join(str(s.get('raw') or '') for s in segments))
-    from .refinement import context_for,commit_blocks
-    ai_config["_transcript_context"] = context_for(record,segments,context_window_for(config,'correction'))
+    from .refinement import context_for, commit_blocks, correction_affinity
+    bounded_api = uses_api_gemini_correction(config)
+    if bounded_api:
+        ai_config['_correction_affinity'] = correction_affinity(record)
+    ai_config["_transcript_context"] = context_for(record, segments, context_window_for(config, 'correction'), config=config)
     corrected = {}
     candidate_by_id = {}
     provenance_by_id = {}
@@ -130,7 +137,7 @@ async def correct_batch_segments(
                     # resilient helper may already have checkpointed some
                     # halves before reaching the bad leaf, so retry only the
                     # still-uninstalled segments individually.
-                    if not is_recoverable_structured_error(exc):
+                    if bounded_api or not is_recoverable_structured_error(exc):
                         raise
                     pending_segments = [s for s in remaining if int(s['id']) not in installed]
                     if pending_segments:

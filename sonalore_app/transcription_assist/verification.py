@@ -13,7 +13,11 @@ from pathlib import Path
 import uuid
 import weakref
 
-from ..ai import AIRequestError, concurrency_for, context_window_for, output_limit_for, provider_for_mode, provider_transport, request_ai_json, last_api_request_id
+from ..ai import (
+    AIRequestError, concurrency_for, context_window_for, correction_evidence_for, correction_split_error,
+    is_recoverable_structured_error, last_api_request_id, output_limit_for, provider_for_mode,
+    provider_transport, request_ai_json, uses_api_gemini_correction,
+)
 from ..context_budget import estimate_tokens
 from ..durable import atomic_json
 from ..refinement import source_hash
@@ -239,6 +243,10 @@ async def _verify_corrections(record, config, on_progress=None):
     from .service import evidence_config
     provider = provider_for_mode(config.get('ai',{}),'correction')
     is_cli = provider_transport(provider)=='agy_cli'
+    bounded_api = uses_api_gemini_correction(config)
+    if bounded_api:
+        from ..refinement import correction_affinity
+        config = {**config, '_correction_affinity': correction_affinity(record)}
     capacity = min(32768,context_window_for(config,'correction')//2) if is_cli else output_limit_for(config, 'correction', 32768)
     if capacity < 856:
         raise AIRequestError('校对输出上限过小，无法完整保存独立复核；请提高到至少 856 tokens',kind='configuration')
@@ -249,11 +257,13 @@ async def _verify_corrections(record, config, on_progress=None):
     maximum = len(remaining) if is_cli else min(54, max(1, (capacity-256)//600))
     slots = asyncio.Semaphore(concurrency_for(config, 'correction'))
 
-    async def children(group, evidence):
+    async def children(group, evidence, allow_split):
+        if bounded_api and not allow_split:
+            raise correction_split_error()
         middle = len(group)//2
         if not is_cli:
-            await process(group[:middle], evidence)
-            await process(group[middle:], evidence)
+            await process(group[:middle], evidence, allow_split=False)
+            await process(group[middle:], evidence, allow_split=False)
             return
         workers = [asyncio.create_task(process(part, evidence)) for part in (group[:middle], group[middle:])]
         try:
@@ -267,7 +277,7 @@ async def _verify_corrections(record, config, on_progress=None):
                     worker.cancel()
             await asyncio.gather(*workers, return_exceptions=True)
 
-    async def process(group, evidence):
+    async def process(group, evidence, allow_split=True):
         nonlocal checked, uncertain, maximum
         payload = _payload(record,group,evidence)
         reserve = min(capacity, 256+600*len(group))
@@ -275,7 +285,7 @@ async def _verify_corrections(record, config, on_progress=None):
         if cost > context_window_for(config,'correction'):
             if len(group)==1:
                 raise AIRequestError('单条复核的来源超出上下文窗口，原文保留；请增大校对窗口',kind='context_length')
-            await children(group, evidence)
+            await children(group, evidence, allow_split)
             return
         bindings = {c['candidate_id']:_binding(record,c) for c in group}
         from ..agy_cli import last_session_id
@@ -291,11 +301,14 @@ async def _verify_corrections(record, config, on_progress=None):
                 atomic_json(folder/('failed-'+uuid.uuid4().hex+'.json'), {
                     'policy':POLICY,'payload':payload,'source_bindings':bindings,
                     'provider_session_id':last_session_id.get() or last_api_request_id.get(),'error_kind':exc.kind,'created_at':local_now()})
-                if exc.kind not in {'output_truncated','input_too_long','context_length'} or len(group)==1:
+                split_kind = exc.kind in {'output_truncated', 'input_too_long', 'context_length'}
+                if bounded_api:
+                    split_kind = split_kind or is_recoverable_structured_error(exc)
+                if not split_kind or len(group) == 1:
                     raise
                 if not is_cli:
                     maximum=min(maximum,len(group)//2)
-                await children(group, evidence)
+                await children(group, evidence, allow_split)
                 return
             try:
                 decisions = _validate(response,payload)
@@ -303,6 +316,11 @@ async def _verify_corrections(record, config, on_progress=None):
             except AIRequestError:
                 atomic_json(folder/('rejected-'+uuid.uuid4().hex+'.json'),
                             {'policy':POLICY,'payload_sha256':_hash(payload),'response':response,'created_at':local_now()})
+                if bounded_api:
+                    if len(group) < 2:
+                        raise correction_split_error()
+                    await children(group, evidence, allow_split)
+                    return
                 if attempt:raise
         receipt = _save_batch(record,group,payload,response,instructions,provider,last_session_id.get() or last_api_request_id.get(),bindings)
         for candidate,decision in zip(group,decisions):
@@ -313,6 +331,9 @@ async def _verify_corrections(record, config, on_progress=None):
     while remaining:
         group=remaining[:maximum]
         enhanced = await evidence_config(record, config, '\n'.join(c['before'] for c in group), limit=8)
-        await process(group, _evidence(enhanced))
+        evidence = _evidence(enhanced)
+        if bounded_api:
+            evidence = correction_evidence_for({**config, '_knowledge_evidence': evidence}, 'correction')
+        await process(group, evidence)
         remaining=remaining[len(group):]
     return {'checked':checked,'uncertain':uncertain}

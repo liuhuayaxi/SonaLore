@@ -93,6 +93,113 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await pipeline.task
 
+    async def test_refinement_uses_nearby_context_and_preserves_the_entire_source(self):
+        import app
+        from sonalore_app.context_budget import estimate_tokens
+        from tests.test_reader_pipeline import record_at
+
+        with tempfile.TemporaryDirectory() as raw:
+            record = record_at(Path(raw), ai_note_summary={})
+            record.segments = [
+                {'id': i, 'start': i * 30, 'end': i * 30 + 25, 'raw': f'第{i}段。' + '术语与课堂陈述。' * 36}
+                for i in range(1, 86)
+            ]
+            config = {'ai': {'correction_provider': {**PROVIDER, 'concurrency': 6}}}
+            seen = []
+            affinity = set()
+            active = peak = 0
+
+            async def respond(request):
+                nonlocal active, peak
+                body = json.loads(request.content)
+                self.assertEqual(body['response_format'], {'type': 'json_object'})
+                self.assertEqual(request.headers['user-agent'], 'SonaLore/1 (transcript-correction)')
+                affinity.add(request.headers['x-session-id'])
+                source = json.loads(body['messages'][1]['content'])
+                self.assertLessEqual(estimate_tokens(source['previous_transcript_context']), 1024)
+                self.assertLessEqual(sum(estimate_tokens(row['content']) for row in body['messages']), 8000)
+                seen.extend(item['id'] for item in source['segments'])
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(.001)
+                active -= 1
+                return completion(json.dumps({'blocks': [
+                    {'segment_ids': [part['id']], 'corrected': part['text']} for part in source['segments']
+                ]}))
+
+            with patch.object(ai, 'shared_ai_client', mocked_client(respond)):
+                await app._run_refinement_job_unlocked(record, config)
+            self.assertEqual(sorted(seen), list(range(1, 86)))
+            self.assertEqual(len(affinity), 1)
+            self.assertEqual(peak, 2)
+
+    async def test_truncated_correction_splits_once_and_keeps_the_good_half(self):
+        config = {'ai': {'correction_provider': PROVIDER}}
+        segments = [{'id': i, 'raw': f'原始转写{i}'} for i in range(1, 5)]
+        calls, saved = [], []
+
+        async def respond(request):
+            body = json.loads(request.content)
+            ids = [s['id'] for s in json.loads(body['messages'][1]['content'])['segments']]
+            calls.append(ids)
+            if ids == [1, 2]:
+                return completion(json.dumps({'blocks': [
+                    {'segment_ids': [i], 'corrected': f'转写{i}'} for i in ids
+                ]}))
+            return httpx.Response(200, json={
+                'choices': [{'finish_reason': 'length', 'message': {'content': ''}}],
+            })
+
+        with patch.object(ai, 'shared_ai_client', mocked_client(respond)):
+            with self.assertRaises(ai.AIRequestError) as failed:
+                await ai.polish_timestamped_segments_resilient(segments, 'Chinese', config,
+                                                                on_checkpoint=saved.extend)
+        self.assertEqual(calls, [[1, 2, 3, 4], [1, 2], [3, 4]])
+        self.assertEqual(failed.exception.kind, 'correction_split_limit')
+        self.assertFalse(failed.exception.retriable)
+        self.assertEqual([row['segment_ids'] for row in saved], [[1], [2]])
+
+    async def test_rate_limits_stop_the_task_and_do_not_submit_the_queued_batches(self):
+        import app
+        from tests.test_reader_pipeline import record_at
+
+        with tempfile.TemporaryDirectory() as raw:
+            record = record_at(Path(raw), ai_note_summary={})
+            record.segments = [
+                {'id': i, 'start': i * 30, 'end': i * 30 + 25, 'raw': '录音原文。' * 140}
+                for i in range(1, 30)
+            ]
+            config = {'ai': {'correction_provider': {**PROVIDER, 'concurrency': 6}}}
+            calls = []
+
+            async def respond(request):
+                calls.append(request.url.path)
+                await asyncio.sleep(.001)
+                return httpx.Response(429, json={'error': {'code': 'rate_limit'}})
+
+            with patch.object(ai, 'shared_ai_client', mocked_client(respond)):
+                with self.assertRaises(ai.AIRequestError) as failed:
+                    await app._run_refinement_job_unlocked(record, config)
+            self.assertEqual(failed.exception.kind, 'rate_limit')
+            self.assertFalse(app._may_auto_retry(failed.exception))
+            self.assertEqual(len(calls), 2)
+            self.assertTrue(all(not s.get('corrected') for s in record.segments))
+
+    async def test_invalid_json_is_not_replayed_for_gemini_correction(self):
+        config = {'ai': {'correction_provider': PROVIDER}}
+        calls = []
+
+        async def respond(request):
+            calls.append(request.url.path)
+            return completion('unparseable')
+
+        with patch.object(ai, 'shared_ai_client', mocked_client(respond)):
+            with self.assertRaises(ai.AIRequestError) as failed:
+                await ai.request_ai_json(instructions='reply', payload={}, config=config,
+                                         mode='correction', max_output_tokens=160)
+        self.assertEqual(failed.exception.kind, 'invalid_json')
+        self.assertEqual(calls, ['/v1/chat/completions'])
+
     async def test_configured_summary_uses_illustrated_pipeline(self):
         record = Mock()
         config = {'ai': {'summary_provider': PROVIDER}}
