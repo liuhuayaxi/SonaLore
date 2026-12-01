@@ -203,6 +203,113 @@ def resolve_lesson_selection(record, config, items):
     return sanitized
 
 
+def _load_course_pages(files, category, item, path, digest, cache_path=None):
+    """Load per-page navigation text, preferring an up-to-date AI-friendly OCR layer."""
+    suffix = path.suffix.lower()
+    if cache_path is not None and cache_path.exists():
+        pages = json.loads(cache_path.read_text())
+    else:
+        pages = native_page_cache(path, digest)
+        if cache_path is not None:
+            atomic_json(cache_path, pages)
+    if suffix == '.pdf':
+        # Reclassify old caches as well; keep their original text and
+        # reuse the already converted, source-bound navigation layer.
+        for page in pages:
+            if not page.get('text_authority'):
+                page['image_primary'] = len(substantive_page_text(page.get('text', ''))) < 40
+    conversion = item.get('conversion') or {}
+    ai_friendly = False
+    if suffix == '.pdf' and conversion.get('status') == 'completed' and conversion.get('source_sha256') == digest:
+        try:
+            _, derived = files.file(category, item['id'], 'pdf')
+            derived_digest = digest_file(derived)
+            from .native_pdf import pdf_operation
+            with PDF_LOCK:
+                for converted_page in pdf_operation('text', path=str(derived)):
+                    text = converted_page['text']
+                    marker = re.search(r'\[\[AI_TRANSCRIPT_PAGE:(\d+)\]\]', text)
+                    if marker and 1 <= int(marker[1]) <= len(pages):
+                        original_page = pages[int(marker[1]) - 1]
+                        original_page['text'] = text
+                        original_page['text_authority'] = 'existing_ocr_navigation_only; original image is primary'
+                        original_page['text_lineage'] = {'derived_sha256': derived_digest, 'original_page': int(marker[1])}
+                        ai_friendly = True
+        except (OSError, ValueError):
+            pass
+    return pages, ai_friendly
+
+
+def has_matching_courseware(record, category, settings=None):
+    """Return True when active non-VGA courseware in this course matches the lesson."""
+    if not record or not category:
+        return False
+    files = CourseFiles(settings or app_settings)
+    try:
+        items = files.list(category)
+    except (OSError, ValueError):
+        return False
+    non_vga = [
+        item for item in items
+        if item.get('id')
+        and item.get('status') not in {'deleted', 'superseded', 'excluded'}
+        and not item.get('superseded_by')
+        and '(VGA课件)' not in str(item.get('name') or '')
+    ]
+    if not non_vga:
+        return False
+    metadata = getattr(record, 'metadata', {}) or {}
+    selection_meta = metadata.get('review_material_selection')
+    pinned = metadata.get('review_material_ids')
+    if (isinstance(selection_meta, dict) and selection_meta.get('source') == 'manual'
+            and isinstance(pinned, list) and any(pid in {i['id'] for i in non_vga} for pid in pinned)):
+        return True
+
+    originals, seen = [], set()
+    for item in non_vga:
+        try:
+            _, path = files.file(category, item['id'], 'original')
+            if path.suffix.lower() not in {'.pdf', '.pptx', '.txt', '.md'}:
+                continue
+            digest = digest_file(path)
+            if item.get('sha256') and digest != item['sha256']:
+                continue
+            if digest in seen:
+                continue
+            seen.add(digest)
+            pages, _ = _load_course_pages(files, category, item, path, digest)
+            originals.append({
+                'source_id': item['id'], 'name': item.get('name', ''), 'sha256': digest,
+                'path': item.get('relative_path', ''), 'pages': pages, 'kind': item.get('kind'),
+            })
+        except (OSError, ValueError, zipfile.BadZipFile):
+            continue
+    if not originals:
+        return False
+
+    from . import material_scope
+    lesson_title = material_scope.lesson_title_for(record)
+    blocks = transcript_blocks(record) if hasattr(record, 'segments') else []
+    try:
+        coverage = material_scope.coverage_scores(blocks, originals, tokens)
+    except Exception:
+        coverage = None
+    retrieval = _retrieval_by_source(blocks, originals)
+    chosen_ids, decisions = material_scope.choose(originals, retrieval, lesson_title, None, coverage, set())
+    if not chosen_ids:
+        return False
+    chosen_rows = [row for row in decisions if row.get('chosen')]
+    if any(row.get('chapter_match') or row.get('title_score', 0) >= 0.3 for row in chosen_rows):
+        return True
+    if not blocks:
+        return True
+    if any(not row.get('has_text') for row in chosen_rows):
+        return True
+    total_votes = sum(int(row.get('votes') or 0) for row in chosen_rows)
+    best_avg = max((retrieval.get(sid, 0.0) / max(1, len(blocks)) for sid in chosen_ids), default=0.0)
+    return total_votes >= 3 and best_avg >= 0.35
+
+
 def collect(record, folder, selected=None, settings=None, lesson_title=None):
     settings=settings or app_settings
     folder=Path(folder);folder.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -237,37 +344,8 @@ def collect(record, folder, selected=None, settings=None, lesson_title=None):
             # Only files chosen for this lesson are copied into the package
             # (below); text is read from the verified original in place.
             cache=folder/'sources'/(digest+'.native-v2.pages.json')
-            if cache.exists():pages=json.loads(cache.read_text())
-            else:pages=native_page_cache(path,digest);atomic_json(cache,pages)
-            if suffix=='.pdf':
-                # Reclassify old caches as well; keep their original text and
-                # reuse the already converted, source-bound navigation layer.
-                for page in pages:
-                    if not page.get('text_authority'):
-                        page['image_primary']=len(substantive_page_text(page.get('text','')))<40
+            pages, ai_friendly = _load_course_pages(files, category, item, path, digest, cache_path=cache)
             conversion=item.get('conversion') or {}
-            # Reuse a successful existing OCR layer strictly for navigation.
-            # Page markers bind it to the original; scans remain image-primary.
-            # Prefer the up-to-date AI友好型 text (headings, formulas, OCR'd
-            # scans) for every page, not only scans; the original page image
-            # stays primary for figures and page numbers via the page markers.
-            ai_friendly=False
-            if suffix=='.pdf' and conversion.get('status')=='completed' and conversion.get('source_sha256')==digest:
-                try:
-                    _,derived=files.file(category,item['id'],'pdf')
-                    derived_digest=digest_file(derived)
-                    from .native_pdf import pdf_operation
-                    with PDF_LOCK:
-                        for converted_page in pdf_operation('text',path=str(derived)):
-                            text=converted_page['text']
-                            marker=re.search(r'\[\[AI_TRANSCRIPT_PAGE:(\d+)\]\]',text)
-                            if marker and 1<=int(marker[1])<=len(pages):
-                                original_page=pages[int(marker[1])-1]
-                                original_page['text']=text
-                                original_page['text_authority']='existing_ocr_navigation_only; original image is primary'
-                                original_page['text_lineage']={'derived_sha256':derived_digest,'original_page':int(marker[1])}
-                                ai_friendly=True
-                except (OSError,ValueError):pass
             if suffix=='.pdf' and not ai_friendly:
                 state='已过期' if conversion.get('status')=='completed' else '缺少'
                 ai_warnings.append(f'{item["name"]}：AI友好型版本{state}，本次使用原件文字层')

@@ -47,7 +47,7 @@ def chapters(text: str) -> set[int]:
         value = _number(match.group(1))
         if value is not None:
             found.add(value)
-    for match in re.finditer(r"(?i)\bch(?:apter)?\.?\s*0*([0-9]+)", text or ""):
+    for match in re.finditer(r"(?i)(?<![a-z])ch(?:apter)?\.?\s*0*([0-9]+)", text or ""):
         found.add(int(match.group(1)))
     return found
 

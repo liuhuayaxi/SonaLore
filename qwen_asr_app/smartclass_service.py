@@ -870,6 +870,8 @@ async def import_stream(local, group, config, entry):
 
 
 async def import_vga(group, complete, category, entry):
+    from .review_materials import has_matching_courseware
+    from .storage import app_settings
     store = getattr(app.state, 'recording_store', None)
     record = store.find(complete['id']) if store else None
     path = Path(complete['directory']) / '课程来源.json'
@@ -881,11 +883,22 @@ async def import_vga(group, complete, category, entry):
             raise SmartClassError('VGA 提取已暂停，可继续队列重试')
         if record is None:
             raise SmartClassError('无法读取课堂转写')
+        if await asyncio.to_thread(has_matching_courseware, record, category, app_settings):
+            saved = {'status': 'skipped', 'reason': 'courseware_matched'}
+            entry['vga'] = saved
+            complete_import_phase(entry, 'vga', '已优先匹配本地资料库课件，跳过 VGA 提取')
+            if 'warnings' in entry:
+                entry['warnings'] = [warning for warning in entry['warnings'] if warning != fallback_warning]
+            try:
+                private_json(path, {**manifest, 'vga': saved})
+            except OSError:
+                logging.warning('Cannot save SmartClass VGA checkpoint for %s', group['id'])
+            save_imports()
+            return
         asset = saved.get('asset_id')
         if asset and re.fullmatch(r'[a-f0-9]{32}', str(asset)):
             try:
                 from .course_files import CourseFiles
-                from .storage import app_settings
                 CourseFiles(app_settings).file(category, asset, 'original')
             except (ValueError, OSError):
                 asset = None

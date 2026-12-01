@@ -174,6 +174,80 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry['vga']['status'], 'fallback')
             extract.assert_not_awaited()
 
+    async def test_import_group_prefers_matching_courseware_over_vga_and_falls_back_when_missing(self):
+        from qwen_asr_app import material_scope, review_materials as rm
+        from qwen_asr_app.course_files import CourseFiles
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            storage_root = root / 'storage'
+            course_dir = storage_root / '激光原理'
+            course_dir.mkdir(parents=True)
+            rec_dir = course_dir / '上课录音' / 'lesson'
+            rec_dir.mkdir(parents=True)
+            ch3 = course_dir / '激光原理_Ch3_光学谐振腔.pdf'
+            ch3.write_bytes(b'%PDF-ch3')
+            settings = SimpleNamespace(storage_root=storage_root, categories=['激光原理'], library_layout='shared-courses-v1')
+            files = CourseFiles(settings)
+            item = files.list('激光原理')[0]
+            record = SimpleNamespace(
+                id='lesson',
+                metadata={'category': '激光原理'},
+                segments=[
+                    {'id': 1, 'start': 0.0, 'end': 30.0, 'corrected': '本节讨论光学谐振腔稳定性条件与 ABCD 光线传输矩阵'},
+                    {'id': 2, 'start': 30.0, 'end': 60.0, 'corrected': '重点分析 g 参数稳定图与共焦腔等效关系'},
+                    {'id': 3, 'start': 60.0, 'end': 90.0, 'corrected': '例题求解对称双凹腔稳定性与镜面光斑半径'},
+                ],
+                directory=rec_dir,
+                save_metadata=Mock(),
+            )
+            group = {'id': 'A', 'title': '激光原理测试', 'videos': [{'NewID': 'A'}], 'course_name': '激光原理',
+                     'duration': 600, 'start': '2026-09-20 09:50', 'stop': '2026-09-20 11:25', 'periods': []}
+            complete = {'id': 'lesson', 'status': 'completed', 'directory': str(rec_dir)}
+            bodies = []
+
+            def handler(request):
+                if request.url.path == '/api/library':
+                    return httpx.Response(200, json={'records': [], 'category_profiles': {'激光原理': {}}})
+                if request.url.path.endswith('/summary-jobs'):
+                    bodies.append(json.loads(request.content.decode()))
+                    return httpx.Response(200, json={'accepted': True})
+                self.fail(str(request.url))
+
+            fake_pages = [{'page': 1, 'text': '光学谐振腔稳定性条件 ABCD 光线传输矩阵 g 参数稳定图 对称双凹腔光斑半径',
+                           'visual_source': True, 'image_primary': False}]
+            with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
+                 patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
+                 patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
+                 patch('qwen_asr_app.storage.app_settings', settings), \
+                 patch.object(rm, 'native_page_cache', return_value=fake_pages), \
+                 patch.object(material_scope, 'lesson_title_for', return_value=''), \
+                 patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
+                 patch.object(service, 'extract_courseware', AsyncMock(return_value='vga-asset')) as extractor:
+                await service.import_group(group, {'vga_extract': True, 'summary_provider': {'model': 'test'}})
+            sources.assert_not_called()
+            extractor.assert_not_awaited()
+            self.assertNotIn('review_material_ids', record.metadata)
+            self.assertEqual(service.imports['A']['vga']['status'], 'skipped')
+            self.assertEqual(bodies[0].get('preserve_review_materials'), None)
+
+            # Missing chapter (e.g. 第6章 while folder only has 第3章) falls back to VGA.
+            service.imports.clear()
+            bodies.clear()
+            with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
+                 patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
+                 patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
+                 patch('qwen_asr_app.storage.app_settings', settings), \
+                 patch.object(rm, 'native_page_cache', return_value=fake_pages), \
+                 patch.object(material_scope, 'lesson_title_for', return_value='第6章 激光器动力学'), \
+                 patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
+                 patch.object(service, 'extract_courseware', AsyncMock(return_value='vga-asset')) as extractor:
+                await service.import_group(group, {'vga_extract': True, 'summary_provider': {'model': 'test'}})
+            sources.assert_called_once()
+            extractor.assert_awaited_once()
+            self.assertEqual(record.metadata['review_material_ids'], ['vga-asset'])
+            self.assertTrue(bodies[0].get('preserve_review_materials'))
+            self.assertEqual(item['id'], files.list('激光原理')[0]['id'])
+
     def setUp(self):
         self.groups = {ident: {'id': ident, 'title': ident, 'videos': [{'NewID': ident}]}
                        for ident in 'ABCDE'}

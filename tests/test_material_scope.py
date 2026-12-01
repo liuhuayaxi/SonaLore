@@ -25,6 +25,7 @@ class ChapterParsingTests(unittest.TestCase):
         self.assertEqual(ms.chapters("第四章 半导体激光器的性能 1"), {4})
         self.assertEqual(ms.chapters("第十二章"), {12})
         self.assertEqual(ms.chapters("光电子学-第03章-课件.pdf"), {3})
+        self.assertEqual(ms.chapters("激光原理_Ch3_光学谐振腔.pdf"), {3})
         self.assertEqual(ms.chapters("9月5日授课"), set())
 
 
