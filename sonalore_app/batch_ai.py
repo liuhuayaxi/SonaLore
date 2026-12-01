@@ -454,10 +454,11 @@ async def build_note_summary(
 ) -> dict[str, Any]:
     from .refinement import finalize_corrections
     finalize_corrections(record)
-    from .ai import provider_for_mode
+    from .ai import provider_for_mode, provider_transport
     provider = provider_for_mode(config.get('ai', {}), 'summary')
-    if provider.get('transport') == 'agy_cli':
-        # One AGY turn per lesson writes the illustrated Markdown (see fast_note).
+    if provider_transport(provider) == 'agy_cli' or all(
+        str(provider.get(field) or '').strip() for field in ('base_url', 'model')
+    ):
         from .fast_note import generate_fast
         result = await generate_fast(record, config)
         await _section_page_links(record, config)
@@ -538,12 +539,16 @@ async def _build_text_note_summary(
     chunk_config['_yuketang_appendix_only'] = len(chunks)>1
     # Low verbosity is appropriate for the library abstract, not lecture notes.
     provider = chunk_config.setdefault("ai", {}).setdefault("summary_provider", {})
-    extra = provider.get("extra_params")
-    if isinstance(extra, str):
-        extra = json.loads(extra)
-    extra = dict(extra or {})
-    extra["text"] = {**(extra.get("text") if isinstance(extra.get("text"), dict) else {}), "verbosity": "high"}
-    provider["extra_params"] = extra
+    from .ai import provider_for_mode
+    effective_provider = provider_for_mode(chunk_config['ai'], 'summary')
+    if str(effective_provider.get('api_mode') or '').lower() != 'chat_completions':
+        extra = effective_provider.get('extra_params')
+        if isinstance(extra, str):
+            extra = json.loads(extra)
+        extra = dict(extra or {})
+        text = extra.get('text')
+        extra['text'] = {**(text if isinstance(text, dict) else {}), 'verbosity': 'high'}
+        provider['extra_params'] = extra
     fingerprint = hashlib.sha256(json.dumps([chunks, chunk_config], ensure_ascii=False, sort_keys=True).encode()).hexdigest()
     draft = record.metadata.get("ai_note_summary_draft") or {}
     if draft.get("fingerprint") != fingerprint:

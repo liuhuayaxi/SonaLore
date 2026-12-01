@@ -41,7 +41,6 @@ from sonalore_app.batch_ai import (
 from sonalore_app.context_budget import (
     DEFAULT_CONTEXT_WINDOW,
     chunk_text_blocks,
-    context_safe_source_budget,
     estimate_tokens,
 )
 from sonalore_app.ai import (
@@ -50,10 +49,10 @@ from sonalore_app.ai import (
     close_ai_clients,
     context_window_for,
     generate_recording_title,
-    output_limit_for,
     provider_for_mode,
     provider_transport,
-    uses_agy_gemini,
+    uses_long_context_gemini,
+    api_rewrite_source_budget,
     agy_rewrite_source_budget,
     is_recoverable_structured_error,
     polish_and_translate,
@@ -622,7 +621,7 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
         selected_provider = provider_for_mode(config.get("ai", {}), required_mode)
-        test_timeout = 45
+        test_timeout = 60
         if provider_transport(selected_provider) == "agy_cli":
             from sonalore_app.agy_cli import timeout_seconds
             test_timeout = min(180, timeout_seconds(selected_provider))
@@ -1461,16 +1460,12 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
             progress_unit='段',saved_segments=progress['saved_segments'],remaining_segments=0)
         return
     context_window = context_window_for(config, "correction")
-    output_budget = output_limit_for(config, "correction", 32_768)
-    long_context = uses_agy_gemini(config, "correction")
-    token_budget = agy_rewrite_source_budget(config, "correction") if long_context else max(
-        128,
-        min(
-            2_400,
-            max(128, int(max(128, output_budget - 384) * 0.45)),
-            context_safe_source_budget(context_window, fixed_overhead=1_800),
-        ),
-    )
+    long_context = uses_long_context_gemini(config, "correction")
+    correction_transport = provider_transport(provider_for_mode(config.get("ai", {}), "correction"))
+    if long_context and correction_transport == "agy_cli":
+        token_budget = agy_rewrite_source_budget(config, "correction")
+    else:
+        token_budget = api_rewrite_source_budget(config, "correction", 3_500 if long_context else 2_400)
     groups: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     current_tokens = 0
@@ -1860,14 +1855,12 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         # before the complete lecture note is returned.
         config["_summary_force_chunk_tokens"] = 6000
     if action == "regenerate":
-        # Maintenance regeneration respects the saved per-function AGY model
-        # tiers (e.g., high for review, medium for notes, low for refinement)
-        # rather than resetting providers back to a legacy hard-coded model.
         if kind == "refinement":
             ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
-            for provider in ai.values():
-                if isinstance(provider, dict) and str(provider.get("transport") or "").lower() == "agy_cli":
-                    provider["concurrency"] = max(4, int(provider.get("concurrency") or 0))
+            provider = ai.get("correction_provider")
+            if not isinstance(provider, dict):
+                provider = ai
+            provider["concurrency"] = max(4, int(provider.get("concurrency") or 0))
     if action in {"retry", "regenerate"} or material_recovery or figure_recovery:
         if kind == "summary":
             if not resume_abstract:

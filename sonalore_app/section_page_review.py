@@ -87,10 +87,17 @@ def _apply(section, page, why, verdict):
 
 
 async def review(doc, markdown, sources, config, *, mode=None, concurrency=None, force=False, log=None):
-    from .ai import request_ai_json, uses_agy_gemini, context_window_for, concurrency_for, lightweight_mode_for, AIRequestError
+    from .ai import (
+        AIRequestError, _extra_params, _wire_output_limit, concurrency_for, context_window_for,
+        lightweight_mode_for, output_limit_for, provider_for_mode, provider_transport,
+        request_ai_json, uses_long_context_gemini,
+    )
     from .context_budget import estimate_tokens
     mode = mode or lightweight_mode_for(config, fallback='summary')
-    long_context = uses_agy_gemini(config, mode)
+    long_context = uses_long_context_gemini(config, mode)
+    provider = provider_for_mode(config.get('ai') or {}, mode)
+    is_api = provider_transport(provider) == 'api'
+    window = context_window_for(config, mode) if long_context else None
     if concurrency is None:
         concurrency = concurrency_for(config, mode) if long_context else 4
     items = _items(doc, markdown, sources, force)
@@ -106,15 +113,24 @@ async def review(doc, markdown, sources, config, *, mode=None, concurrency=None,
 
     async def batch(group):
         payload = {'items': [{**i['payload'], 'pages': [{'page': p, 'text': x} for p, x in i['window'].items()]} for i in group]}
-        if (long_context and len(group)>1 and estimate_tokens(INSTRUCTIONS)+estimate_tokens(json.dumps(payload,ensure_ascii=False))+32768+16000 > context_window_for(config,mode)):
-            middle=len(group)//2
-            await asyncio.gather(batch(group[:middle]),batch(group[middle:]))
-            return
+        requested = 200 + 120 * len(group)
+        if long_context and len(group) > 1:
+            input_tokens = estimate_tokens(INSTRUCTIONS) + estimate_tokens(json.dumps(payload, ensure_ascii=False))
+            if is_api:
+                limit = output_limit_for(config, mode, requested)
+                wire_limit = _wire_output_limit(limit, window, provider['base_url'], _extra_params(provider))
+                split = requested > limit or input_tokens + wire_limit + 320 > window
+            else:
+                split = input_tokens + 32768 + 16000 > window
+            if split:
+                middle = len(group) // 2
+                await asyncio.gather(batch(group[:middle]), batch(group[middle:]))
+                return
         try:
             async with gate:
-                r = await request_ai_json(instructions=INSTRUCTIONS, payload=payload, config=config, mode=mode, max_output_tokens=200 + 120 * len(group))
+                r = await request_ai_json(instructions=INSTRUCTIONS, payload=payload, config=config, mode=mode, max_output_tokens=requested)
         except Exception as exc:  # leave unreviewed; a rerun retries
-            if long_context and isinstance(exc,AIRequestError) and exc.kind=='output_truncated' and len(group)>1:
+            if long_context and isinstance(exc,AIRequestError) and exc.kind in {'output_truncated', 'input_too_long'} and len(group)>1:
                 middle=len(group)//2
                 await asyncio.gather(batch(group[:middle]),batch(group[middle:]))
                 return

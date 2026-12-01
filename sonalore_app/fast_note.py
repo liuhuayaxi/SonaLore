@@ -151,7 +151,11 @@ async def generate_fast(record, config):
         raise ValueError('录音没有可用转写，也没有选中课件，无法生成笔记')
     package['_has_transcript'] = bool(blocks)
     strict_scope = config.get('note_strict_scope_enabled') is True
-    scope = (await review_scope.prepare(package, folder, provider_for_mode(config.get('ai', {}), lightweight_mode_for(config, 'summary')))) if strict_scope else {'enabled': False, 'version': review_scope.VERSION}
+    scope = {'enabled': False, 'version': review_scope.VERSION}
+    if strict_scope:
+        scope_mode = lightweight_mode_for(config, 'summary')
+        scope_provider = provider_for_mode(config.get('ai', {}), scope_mode)
+        scope = await review_scope.prepare(package, folder, {**scope_provider, '_mode': scope_mode})
     if not strict_scope and (folder / 'learning-scope.json').exists():
         atomic_json(folder / 'learning-scope.json', scope)
     mark('materials')

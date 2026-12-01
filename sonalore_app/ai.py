@@ -9,17 +9,20 @@ import re
 import time
 import weakref
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from difflib import SequenceMatcher
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
+from uuid import uuid4
 
 import httpx
 
 from .ai_secrets import ai_secret_store, endpoint_identity
 from .ai_limits import account_gate, agy_account_gate, agy_account_identity, shared_gate
-from .ai_activity import track_ai_request, report_ai_activity
+from .ai_activity import bind_ai_session, track_ai_request, report_ai_activity
 from .context_budget import (
     DEFAULT_CONTEXT_WINDOW,
+    context_safe_source_budget,
     estimate_tokens,
     fit_previous_context,
     normalize_context_window,
@@ -37,6 +40,7 @@ from .terminology import ai_terminology_context
 
 logger = logging.getLogger(__name__)
 _api_clients: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+last_api_request_id: ContextVar[str] = ContextVar("last_api_request_id", default="")
 TRANSIENT_AI_KINDS = {
     "rate_limit", "provider_busy", "provider_unavailable", "network_dns", "network_connect",
     "network_connect_timeout", "network_read_timeout", "network_transport",
@@ -184,7 +188,7 @@ def extract_output_text(payload: dict[str, Any]) -> str:
     return "".join(pieces)
 
 
-def extract_chat_text(payload: dict[str, Any]) -> str:
+def extract_chat_text(payload: dict[str, Any], *, allow_reasoning_fallback: bool = True) -> str:
     validate_completion(payload)
     choices = payload.get("choices")
     if not isinstance(choices, list) or not choices:
@@ -212,7 +216,9 @@ def extract_chat_text(payload: dict[str, Any]) -> str:
 
     # Some Qwen/SiliconFlow responses put the final answer in reasoning_content
     # while message.content is null or empty, especially when thinking is enabled.
-    return value_text(message.get("content")) or value_text(message.get("reasoning_content"))
+    return value_text(message.get("content")) or (
+        value_text(message.get("reasoning_content")) if allow_reasoning_fallback else ""
+    )
 
 
 def validate_completion(payload: Any) -> None:
@@ -257,14 +263,6 @@ def _safe_base_url(base_url: str) -> str:
         return value.split("?", 1)[0].split("#", 1)[0]
 
 
-def _redact_diagnostic(value: str, api_key: str = "") -> str:
-    text = str(value or "")
-    if api_key:
-        text = text.replace(api_key, "[REDACTED_API_KEY]")
-    # Avoid accidentally echoing a bearer-like token returned by an upstream.
-    return re.sub(r"(?i)(bearer\s+)[^\s\"']+", r"\1[REDACTED]", text)[:500]
-
-
 def _looks_like_context_leak(candidate: str, transcript: str, previous_context: str) -> bool:
     """Detect a model copying read-only history into a short current segment."""
     current = re.sub(r"\s+", " ", str(transcript or "")).strip()
@@ -291,25 +289,11 @@ def _upstream_error(
     base_url: str,
     model: str,
     api_name: str,
-    api_key: str,
 ) -> AIRequestError:
-    excerpt = _redact_diagnostic(response.text, api_key)
     safe_url = _safe_base_url(base_url)
-    try:
-        response_url = str(response.request.url)
-    except RuntimeError:
-        response_url = ""
-    logger.error(
-        "AI upstream error provider=%s base_url=%s model=%s api=%s url=%s status=%s response=%s",
-        provider_kind,
-        safe_url,
-        model,
-        api_name,
-        _safe_base_url(response_url),
-        response.status_code,
-        excerpt,
-    )
-    lower = excerpt.lower()
+    # Inspect the body for error categories, but keep upstream text out of
+    # diagnostics: it may contain credentials or submitted material.
+    lower = response.text.lower()
     quota_markers = (
         "insufficient_quota", "quota exceeded", "account balance", "recharge",
         "余额不足", "额度耗尽", "配额耗尽", "欠费",
@@ -322,15 +306,19 @@ def _upstream_error(
         kind, retriable = "provider_quota", False
     elif response.status_code in {400, 413, 422} and any(marker in lower for marker in length_markers):
         kind, retriable = "input_too_long", True
+    elif response.status_code in {401, 403}:
+        kind, retriable = "provider_auth", False
     elif response.status_code == 429:
         kind, retriable = "rate_limit", True
-    elif response.status_code in {502, 503, 504}:
+    elif response.status_code in {500, 502, 503, 504}:
         kind, retriable = "provider_busy", True
     else:
         kind, retriable = "upstream", False
+    logger.error("AI upstream error provider=%s base_url=%s model=%s api=%s status=%s kind=%s",
+                 provider_kind, safe_url, model, api_name, response.status_code, kind)
     return AIRequestError(
         f"{api_name} 请求失败（provider={provider_kind}, base_url={safe_url}, "
-        f"model={model}, status={response.status_code}）：{excerpt or '上游没有返回错误正文'}",
+        f"model={model}, status={response.status_code}, kind={kind}）",
         kind=kind,
         retriable=retriable,
     )
@@ -540,11 +528,30 @@ def uses_agy_gemini(config: dict[str, Any], mode: str) -> bool:
     return provider_transport(provider) == "agy_cli" and model.startswith("gemini-")
 
 
+def uses_long_context_gemini(config: dict[str, Any], mode: str) -> bool:
+    if uses_agy_gemini(config, mode):
+        return True
+    ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
+    provider = provider_for_mode(ai, mode)
+    return (
+        provider_transport(provider) == "api"
+        and bool(str(provider.get("base_url") or "").strip())
+        and str(provider.get("model") or "").strip().lower().startswith("gemini-")
+        and context_window_for(config, mode) >= 65_536
+    )
+
+
 def agy_rewrite_source_budget(config: dict[str, Any], mode: str) -> int:
     # Whole-transcript correction emits nearly as much text as it consumes.
     # AGY has no --max-output-tokens flag; don't borrow the API-only 8k output
     # setting, and don't treat a long input window as unlimited output either.
     return max(128, min(24_000, (context_window_for(config, mode) - 8_000) // 2))
+
+
+def api_rewrite_source_budget(config: dict[str, Any], mode: str, ceiling: int) -> int:
+    output = output_limit_for(config, mode, 32_768)
+    return max(128, min(ceiling, int((output - 384) * 0.45),
+                        context_safe_source_budget(context_window_for(config, mode), fixed_overhead=1_800)))
 
 
 def concurrency_for(config: dict[str, Any], mode: str) -> int:
@@ -601,6 +608,63 @@ def provider_credentials(config, mode):
     return base, key
 
 
+def _wire_output_limit(output_limit: int, context_window: int, base_url: str, extra: dict[str, Any]) -> int:
+    if "siliconflow" in base_url.lower() or extra.get("enable_thinking") is False:
+        return output_limit
+    reasoning = extra.get("reasoning")
+    effort = extra.get("reasoning_effort")
+    if effort is None and isinstance(reasoning, dict):
+        effort = reasoning.get("effort")
+    if effort is None and extra.get("enable_thinking") is True:
+        effort = "medium"
+    headroom = {"low": 2_048, "medium": 4_096, "high": 6_144, "xhigh": 6_144}
+    return min(output_limit + headroom.get(str(effort).strip().lower(), 0), 32_768, context_window // 2)
+
+
+def _api_read_timeout(mode: str) -> float:
+    return {"summary": 1800, "global": 300}.get(mode, 180)
+
+
+def _api_request_id(response: httpx.Response, api_key: str) -> str:
+    ident = response.headers.get("x-request-id", "").strip()
+    if re.fullmatch(r"[A-Za-z0-9._:-]{1,160}", ident) and not (api_key and api_key in ident):
+        return ident
+    return f"api-{uuid4()}"
+
+
+async def _post_ai_request(
+    client, *, url: str, body: dict[str, Any], headers: dict[str, str],
+    provider_kind: str, base_url: str, model: str, api_name: str, attempts: int = 4,
+) -> httpx.Response:
+    report_ai_activity("processing")
+    safe_url = _safe_base_url(base_url)
+    for attempt in range(attempts):
+        try:
+            response = await client.post(url, json=body, headers=headers)
+        except httpx.RequestError as exc:
+            kind, explanation = transport_error_kind(exc)
+            logger.warning(
+                "AI transport retry provider=%s base_url=%s model=%s api=%s attempt=%s/%s kind=%s",
+                provider_kind, safe_url, model, api_name, attempt + 1, attempts, kind,
+            )
+            if attempt + 1 == attempts:
+                raise AIRequestError(
+                    f"{explanation}（provider={provider_kind}, base_url={safe_url}, model={model}, "
+                    f"attempts={attempts}）",
+                    kind=kind,
+                ) from None
+            await asyncio.sleep((.75, 2.0, 5.0, 8.0)[min(attempt, 3)])
+            continue
+        if response.status_code not in {429, 500, 502, 503, 504} or attempt + 1 == attempts:
+            return response
+        try:
+            delay = float(response.headers.get("retry-after", 2 ** attempt))
+        except ValueError:
+            delay = 2 ** attempt
+        await asyncio.sleep(min(15, max(.5, delay)))
+    raise AssertionError("AI request requires at least one attempt")
+
+
 async def request_ai_text(
     *,
     instructions: str,
@@ -609,6 +673,7 @@ async def request_ai_text(
     mode: str,
     max_output_tokens: int,
 ) -> str:
+    last_api_request_id.set("")
     provider = provider_for_mode(config.get("ai", {}), mode)
     concurrency = concurrency_for(config, mode)
     base_url, credential = provider_credentials(config, mode)
@@ -648,7 +713,8 @@ async def _request_ai_text_unlimited(
     context_window = context_window_for(config, mode)
     provider_kind = _provider_kind(mode)
     safe_url = _safe_base_url(base_url)
-    output_limit = output_limit_for(config, mode, max_output_tokens)
+    extra = _extra_params(provider)
+    output_limit = _wire_output_limit(output_limit_for(config, mode, max_output_tokens), context_window, base_url, extra)
     user_input = json.dumps(payload, ensure_ascii=False)
     estimated_total = estimate_tokens(instructions) + estimate_tokens(user_input) + output_limit + 320
     if estimated_total > context_window:
@@ -668,7 +734,6 @@ async def _request_ai_text_unlimited(
             "程序没有发送该请求"
         )
 
-    extra = _extra_params(provider)
     reserved = {"model", "input", "instructions", "max_output_tokens", "max_tokens", "max_completion_tokens", "messages", "stream"}
     safe_extra = {key: value for key, value in extra.items() if key not in reserved}
     response_body: dict[str, Any] = {
@@ -709,202 +774,45 @@ async def _request_ai_text_unlimited(
     if api_mode not in {"auto", "responses", "chat_completions"}:
         raise ValueError("接口格式必须是 auto、responses 或 chat_completions")
 
-    read_timeout = 600 if mode == "summary" else 180 if mode == "global" else 90
-    async with shared_ai_client(read_timeout) as client:
-        async def post_request(
-            request_url: str, body: dict[str, Any], api_name: str
-        ) -> httpx.Response:
-            report_ai_activity("processing")
-            last_error: httpx.HTTPError | None = None
-            for attempt in range(4):
-                try:
-                    response = await client.post(request_url, json=body, headers=headers)
-                    if response.status_code not in {429, 502, 503, 504} or attempt == 3:
-                        return response
-                    try:
-                        delay = float(response.headers.get("retry-after", 2 ** attempt))
-                    except ValueError:
-                        delay = 2 ** attempt
-                    await asyncio.sleep(min(15, max(.5, delay)))
-                except httpx.HTTPError as exc:
-                    last_error = exc
-                    kind, explanation = transport_error_kind(exc)
-                    logger.warning(
-                        "AI transport retry provider=%s base_url=%s model=%s api=%s url=%s "
-                        "attempt=%s/4 kind=%s error=%s",
-                        provider_kind, safe_url, model, api_name, _safe_base_url(request_url),
-                        attempt + 1, kind, _redact_diagnostic(str(exc), api_key),
-                    )
-                    if attempt < 3:
-                        await asyncio.sleep((.75, 2.0, 5.0)[attempt])
-                        continue
-                    raise AIRequestError(
-                        f"{explanation}，已自动重试 4 次（provider={provider_kind}, "
-                        f"base_url={safe_url}, model={model}）。请在 AI 任务中心稍后继续；"
-                        f"底层错误：{_redact_diagnostic(str(exc), api_key)}",
-                        kind=kind,
-                    ) from exc
-            assert last_error is not None
-            raise last_error
-
-        prefer_chat = api_mode == "chat_completions" or (
-            api_mode == "auto"
-            and (
-                "siliconflow" in base_url.lower()
-                or base_url.rstrip("/").endswith("/chat/completions")
+    prefer_chat = api_mode == "chat_completions" or (
+        api_mode == "auto" and (siliconflow or base_url.rstrip("/").endswith("/chat/completions"))
+    )
+    formats = ["chat"] if prefer_chat else ["responses", "chat"] if api_mode == "auto" else ["responses"]
+    async with shared_ai_client(_api_read_timeout(mode)) as client:
+        for wire_format in formats:
+            chat = wire_format == "chat"
+            request_url = chat_completions_url(base_url) if chat else responses_url(base_url)
+            api_name = "Chat Completions API" if chat else "Responses API"
+            logger.info("AI request provider=%s base_url=%s model=%s api=%s",
+                        provider_kind, safe_url, model, api_name)
+            response = await _post_ai_request(
+                client, url=request_url, body=chat_body if chat else response_body, headers=headers,
+                provider_kind=provider_kind, base_url=base_url, model=model, api_name=api_name,
             )
-        )
-        if prefer_chat:
-            request_url = chat_completions_url(base_url)
-            logger.info(
-                "AI request provider=%s base_url=%s model=%s api=Chat Completions url=%s",
-                provider_kind,
-                safe_url,
-                model,
-                _safe_base_url(request_url),
-            )
-            api_name = "Chat Completions API"
-            response = await post_request(request_url, chat_body, api_name)
+            if not chat and api_mode == "auto" and response.status_code in {404, 405}:
+                continue
             if response.is_error:
-                raise _upstream_error(
-                    response=response,
-                    provider_kind=provider_kind,
-                    base_url=base_url,
-                    model=model,
-                    api_name=api_name,
-                    api_key=api_key,
-                )
+                raise _upstream_error(response=response, provider_kind=provider_kind,
+                                      base_url=base_url, model=model, api_name=api_name)
             try:
                 response_payload = response.json()
-            except ValueError as exc:
-                excerpt = _redact_diagnostic(response.text, api_key)
-                logger.error(
-                    "AI invalid JSON provider=%s base_url=%s model=%s api=%s status=%s response=%s",
-                    provider_kind,
-                    safe_url,
-                    model,
-                    api_name,
-                    response.status_code,
-                    excerpt,
-                )
+            except ValueError:
                 raise RuntimeError(
-                    f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, "
-                    f"status={response.status_code}）：{excerpt}"
-                ) from exc
-            output_text = extract_chat_text(response_payload)
-        else:
-            request_url = responses_url(base_url)
-            logger.info(
-                "AI request provider=%s base_url=%s model=%s api=Responses url=%s",
-                provider_kind,
-                safe_url,
-                model,
-                _safe_base_url(request_url),
-            )
-            api_name = "Responses API"
-            response = await post_request(request_url, response_body, api_name)
-            if response.is_error:
-                if api_mode == "auto" and response.status_code in {404, 405}:
-                    logger.warning(
-                        "Responses endpoint unavailable; retrying Chat Completions provider=%s "
-                        "base_url=%s model=%s status=%s",
-                        provider_kind,
-                        safe_url,
-                        model,
-                        response.status_code,
-                    )
-                else:
-                    raise _upstream_error(
-                        response=response,
-                        provider_kind=provider_kind,
-                        base_url=base_url,
-                        model=model,
-                        api_name=api_name,
-                        api_key=api_key,
-                    )
-            fallback_to_chat = api_mode == "auto" and response.is_error and response.status_code in {404, 405}
-            if not fallback_to_chat:
-                try:
-                    response_payload = response.json()
-                except ValueError as exc:
-                    excerpt = _redact_diagnostic(response.text, api_key)
-                    logger.error(
-                        "AI invalid JSON provider=%s base_url=%s model=%s api=%s status=%s response=%s",
-                        provider_kind,
-                        safe_url,
-                        model,
-                        api_name,
-                        response.status_code,
-                        excerpt,
-                    )
-                    raise RuntimeError(
-                        f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, "
-                        f"status={response.status_code}）：{excerpt}"
-                    ) from exc
-                output_text = extract_output_text(response_payload)
-            if fallback_to_chat:
-                request_url = chat_completions_url(base_url)
-                logger.info(
-                    "AI request provider=%s base_url=%s model=%s api=Chat Completions url=%s "
-                    "fallback_from=Responses",
-                    provider_kind,
-                    safe_url,
-                    model,
-                    _safe_base_url(request_url),
+                    f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, status={response.status_code}）"
+                ) from None
+            output_text = (
+                extract_chat_text(response_payload, allow_reasoning_fallback=not model.lower().startswith("gemini-"))
+                if chat else extract_output_text(response_payload)
+            ).strip()
+            if not output_text or (api_key and api_key in output_text):
+                raise RuntimeError(
+                    f"{api_name} 没有返回文字（provider={provider_kind}, base_url={safe_url}, "
+                    f"model={model}, status={response.status_code}）"
                 )
-                api_name = "Chat Completions API"
-                response = await post_request(request_url, chat_body, api_name)
-                if response.is_error:
-                    raise _upstream_error(
-                        response=response,
-                        provider_kind=provider_kind,
-                        base_url=base_url,
-                        model=model,
-                        api_name=api_name,
-                        api_key=api_key,
-                    )
-                try:
-                    output_text = extract_chat_text(response.json())
-                except ValueError as exc:
-                    excerpt = _redact_diagnostic(response.text, api_key)
-                    logger.error(
-                        "AI invalid JSON provider=%s base_url=%s model=%s api=%s status=%s response=%s",
-                        provider_kind,
-                        safe_url,
-                        model,
-                        api_name,
-                        response.status_code,
-                        excerpt,
-                    )
-                    raise RuntimeError(
-                        f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, "
-                        f"status={response.status_code}）：{excerpt}"
-                    ) from exc
-        if response.is_error:
-            raise _upstream_error(
-                response=response,
-                provider_kind=provider_kind,
-                base_url=base_url,
-                model=model,
-                api_name=api_name,
-                api_key=api_key,
-            )
-        if not output_text.strip():
-            logger.error(
-                "AI empty output provider=%s base_url=%s model=%s api=%s status=%s response=%s",
-                provider_kind,
-                safe_url,
-                model,
-                api_name,
-                response.status_code,
-                _redact_diagnostic(response.text, api_key),
-            )
-            raise RuntimeError(
-                f"{api_name} 没有返回文字（provider={provider_kind}, base_url={safe_url}, "
-                f"model={model}, status={response.status_code}）；上游响应前 500 字："
-                f"{_redact_diagnostic(response.text, api_key) or '空'}"
-            )
-        return output_text.strip()
+            ident = _api_request_id(response, api_key)
+            last_api_request_id.set(ident)
+            bind_ai_session(ident)
+            return output_text
 
 
 async def request_ai_json(

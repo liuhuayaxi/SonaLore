@@ -243,6 +243,27 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(attempts),39)
             self.assertEqual(len(active_candidates(record)),20)
 
+    async def test_api_verification_saves_the_current_request_receipt(self):
+        from sonalore_app.ai import last_api_request_id
+        from sonalore_app.agy_cli import last_session_id
+
+        with tempfile.TemporaryDirectory() as directory:
+            record = self.record(directory)
+            last_session_id.set('previous-cli-receipt')
+            last_api_request_id.set('previous-api-receipt')
+
+            async def upstream(**request):
+                self.assertFalse(last_session_id.get())
+                self.assertFalse(last_api_request_id.get())
+                last_api_request_id.set('api-review')
+                return self.reply(request['payload'])
+
+            with patch.object(verify, 'request_ai_json', side_effect=upstream):
+                self.assertEqual((await verify.verify_corrections(record, CONFIG))['checked'], 3)
+            files = list(record.directory.rglob('request-*.json'))
+            self.assertTrue(files)
+            self.assertTrue(all(json.loads(path.read_text())['provider_session_id'] == 'api-review' for path in files))
+
     async def test_cli_full_lesson_uses_one_request_and_preserves_every_decision(self):
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory)

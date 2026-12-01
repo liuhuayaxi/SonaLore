@@ -19,7 +19,7 @@ import { autoPushLabel, createEditAutoPushToggle, ideashellConnected } from "./j
 import { createMineruSettings } from "./js/mineru-settings.js?v=20261031-browser-fixes-1";
 import { createInferenceSettings } from "./js/inference-settings.js?v=20261015-illustrated-windows";
 import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=sonalore-rename-1";
-import { createClassroomChat } from "./js/classroom-chat.js?v=sonalore-rename-1";
+import { createClassroomChat } from "./js/classroom-chat.js?v=20261201-cpa";
 import { createSettingsNavigation } from "./js/settings-navigation.js?v=sonalore-rename-1";
 import { createLibraryBackup } from "./js/library-backup.js?v=sonalore-rename-1";
 import { notifier, bindNotificationToggle } from "./js/notifications.js?v=sonalore-rename-1";
@@ -3039,7 +3039,7 @@ async function testProvider(button) {
     const ai = mode === "sentence" ? provider : { [`${mode}_provider`]: provider };
     const response = await fetch("/api/ai/test", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode, config: { ai } }), signal: AbortSignal.timeout(provider.transport === "agy_cli" ? 190000 : 50000),
+      body: JSON.stringify({ mode, config: { ai } }), signal: AbortSignal.timeout(provider.transport === "agy_cli" ? 190000 : 65000),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.detail || "连接测试失败");

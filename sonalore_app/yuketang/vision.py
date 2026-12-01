@@ -85,12 +85,16 @@ def pending(store: BankStore, cid: Any, *, model: str = '') -> list[tuple[dict[s
 
 
 def vision_provider(config: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    from ..ai import provider_for_mode
+    from ..ai import provider_for_mode, provider_transport
     if config is None:
         from ..ai_preferences import AIPreferences
         config = AIPreferences().task_config({}, required_modes=('summary',))
     provider = provider_for_mode(config.get('ai', {}), 'summary')
-    return provider if provider.get('transport') == 'agy_cli' else None
+    if provider_transport(provider) == 'agy_cli':
+        return provider
+    if all(str(provider.get(field) or '').strip() for field in ('base_url', 'model')):
+        return {**provider, '_mode': 'summary'}
+    return None
 
 
 def _valid_reading(value: Any) -> bool:
@@ -113,7 +117,7 @@ async def transcribe_classroom(store: BankStore, cid: Any, *, limit: int | None 
             summary['skipped_reason'] = f'AI 配置不可用：{safe_error(exc)}'
             return summary
     if provider is None and request is None:
-        summary['skipped_reason'] = '当前笔记总结提供商没有图片读取通道（需要 AGY CLI）；原题图片已保留'
+        summary['skipped_reason'] = '当前笔记总结提供商未配置图片读取通道；原题图片已保留'
         return summary
     model = str((provider or {}).get('cli_model') or (provider or {}).get('model') or 'test')
     work = pending(store, cid, model=model)

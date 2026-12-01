@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import re
 import subprocess
@@ -10,9 +11,11 @@ import time
 import uuid
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Body, HTTPException
 
-from .ai import AIRequestError, request_ai_text
+from .ai import AIRequestError, provider_credentials, provider_transport, request_ai_text, shared_ai_client
+from .ai_secrets import ai_secret_store, endpoint_identity
 from .ai_preferences import PROVIDER_FIELDS
 from .context_budget import estimate_tokens, normalize_context_window
 from .durable import atomic_json
@@ -101,8 +104,9 @@ def validate_provider(raw: Any) -> dict:
         effort(provider)
         timeout_seconds(provider)
     else:
-        from .ai_secrets import endpoint_identity
         endpoint_identity(provider.get('base_url'))
+        for field in ('cli_model', 'cli_effort', 'cli_path', 'cli_timeout_seconds', 'cli_proxy_url'):
+            provider.pop(field, None)
     provider['context_window'] = normalize_context_window(provider.get('context_window'))
     output = int(provider.get('max_output_tokens') or 4096)
     if not 128 <= output <= 32768:
@@ -308,6 +312,32 @@ def list_agy_models(provider):
     return models
 
 
+async def list_api_models(provider, *, credential=None):
+    base = endpoint_identity(provider.get('base_url'))
+    if credential is None:
+        _, credential = provider_credentials({'ai': {'chat_provider': provider}}, 'chat')
+    headers = {'Authorization': f'Bearer {credential}'} if credential else {}
+    try:
+        async with shared_ai_client(12) as client:
+            response = await client.get(f'{base}/models', headers=headers)
+        if response.is_error:
+            raise AIRequestError(f'无法读取 API 模型列表（HTTP {response.status_code}）')
+        data = response.json()
+    except httpx.RequestError:
+        raise AIRequestError('读取 API 模型列表时网络连接失败') from None
+    except ValueError:
+        raise AIRequestError('API 模型列表响应格式无效') from None
+    if not isinstance(data, dict) or not isinstance(data.get('data'), list):
+        raise AIRequestError('API 模型列表响应格式无效')
+    ids = dict.fromkeys(
+        row['id'] for row in data['data']
+        if isinstance(row, dict) and isinstance(row.get('id'), str)
+        and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}', row['id'])
+        and not (credential and credential in row['id'])
+    )
+    return [{'id': ident, 'name': ident} for ident in ids]
+
+
 def classroom_chat_router(store, preferences, secrets, live_sessions, running=None, knowledge=None):
     router = APIRouter()
     running = running if running is not None else set()
@@ -353,12 +383,22 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
     async def models(refresh: bool = False):
         try:
             provider = chat_settings(preferences)['provider']
+            transport = provider_transport(provider)
+            credential = None
+            if transport == 'api':
+                base = endpoint_identity(provider.get('base_url'))
+                credential = secrets.get('chat', base)
+                if not credential and secrets is ai_secret_store:
+                    _, credential = provider_credentials({'ai': {'chat_provider': provider}}, 'chat')
+                identity = (transport, base, hashlib.sha256(credential.encode()).hexdigest())
+            else:
+                identity = (transport, str(provider.get('cli_path') or 'agy'))
             async with model_lock:
-                path = str(provider.get('cli_path') or 'agy')
-                if refresh or model_cache.get('path') != path or time.monotonic() - model_cache.get('at', 0) > 300:
-                    model_cache.update(models=await asyncio.to_thread(list_agy_models, provider),
-                                       path=path, at=time.monotonic())
-                return {'models': model_cache['models'], 'source': 'agy_cli'}
+                if refresh or model_cache.get('identity') != identity or time.monotonic() - model_cache.get('at', 0) > 300:
+                    models = (await list_api_models(provider, credential=credential) if transport == 'api'
+                              else await asyncio.to_thread(list_agy_models, provider))
+                    model_cache.update(models=models, identity=identity, at=time.monotonic())
+                return {'models': model_cache['models'], 'source': transport}
         except (OSError, subprocess.TimeoutExpired, ValueError, RuntimeError) as exc:
             raise HTTPException(503, str(exc) if not isinstance(exc, subprocess.TimeoutExpired) else '读取 AGY 模型列表超时') from exc
 

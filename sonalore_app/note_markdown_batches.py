@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import re
 
-from .ai import request_ai_text, AIRequestError
+from .ai import request_ai_text, AIRequestError, last_api_request_id
 from .agy_cli import last_session_id
 from .durable import atomic_bytes, atomic_json
 
@@ -112,6 +112,8 @@ async def write_batches(instructions, payload, config, folder):
             '不要因为分批而写成摘要。只返回完整 Markdown。')
         existing=sorted(path.glob('proposal-*.md'),key=lambda p:int(p.stem.rsplit('-',1)[1]))
         for attempt in range(len(existing),3):
+            last_session_id.set('')
+            last_api_request_id.set('')
             try:
                 response=await request_ai_text(instructions=instructions+extra,payload=local,config=config,
                                                mode='summary',max_output_tokens=32768)
@@ -120,7 +122,7 @@ async def write_batches(instructions, payload, config, folder):
                 middle=len(group)//2
                 atomic_json(split_path,{'groups':[group[:middle],group[middle:]],'error':str(exc)})
                 return await group_body(group,path)
-            session=last_session_id.get()
+            session=last_session_id.get() or last_api_request_id.get()
             atomic_bytes(path/f'proposal-{attempt}.md',response.encode())
             atomic_json(path/f'proposal-{attempt}.receipt.json',{'writer_session_id':session,
                          'body_sha256':hashlib.sha256(response.encode()).hexdigest()})

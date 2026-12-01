@@ -5,7 +5,10 @@ import time
 from typing import Any
 
 from .batch_ai import correct_batch_segment, correct_batch_segments
-from .ai import concurrency_for, context_window_for, uses_agy_gemini, agy_rewrite_source_budget, retry_transient_ai
+from .ai import (
+    agy_rewrite_source_budget, api_rewrite_source_budget, concurrency_for, context_window_for,
+    provider_for_mode, provider_transport, retry_transient_ai, uses_long_context_gemini,
+)
 from .context_budget import estimate_tokens
 
 CORRECTION_BATCH_SECONDS = 1800
@@ -24,9 +27,13 @@ class SegmentCorrectionPipeline:
             from .refinement import restore_checkpoints
             restore_checkpoints(record)
         self.concurrency = concurrency_for(config, "correction")
-        self.grouped = bool(config.get("ai_correction")) and str(config.get("translation", "off")) == "off" and uses_agy_gemini(config, "correction")
+        self.grouped = bool(config.get("ai_correction")) and str(config.get("translation", "off")) == "off" and uses_long_context_gemini(config, "correction")
         self.batch_seconds = CORRECTION_BATCH_SECONDS
-        self.batch_tokens = agy_rewrite_source_budget(config,'correction')
+        provider = provider_for_mode(config.get("ai", {}), "correction")
+        self.batch_tokens = (
+            agy_rewrite_source_budget(config, "correction") if provider_transport(provider) == "agy_cli"
+            else api_rewrite_source_budget(config, "correction", 3_500)
+        )
         self.buffer: list[dict[str, Any]] = []
         self.buffer_tokens = 0
         self.submit_lock = asyncio.Lock()

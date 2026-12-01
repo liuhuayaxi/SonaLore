@@ -12,6 +12,7 @@ from pathlib import Path
 import re
 
 from .agy_materials import request_materials, parse_json
+from .ai import provider_transport
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 from .review_materials import digest_file, extract_image, safe_path, text_only_source
@@ -50,7 +51,7 @@ def validate_cache(cache, source):
     if cache.get('version') != VERSION or cache.get('source_sha256') != source['sha256']:
         raise ValueError('学习要求缓存与课件原件版本不一致')
     receipt = cache.get('receipt', {})
-    if receipt.get('verification_method') not in {'codex_visual_read', 'agy_original_page_images'}:
+    if receipt.get('verification_method') not in {'codex_visual_read', 'agy_original_page_images', 'api_original_page_images'}:
         raise ValueError('学习要求没有原始页面视觉核对证据')
     pages = cache.get('read_pages', [])
     if not pages or any(type(p) is not int or not 1 <= p <= len(source['pages']) for p in pages):
@@ -79,8 +80,7 @@ async def _source_objectives(source, candidates, folder, provider, render_lock, 
         return validate_cache(json.loads(cache_path.read_text()), source)
     if not candidates:
         return None
-    # PDF work stays serial, source by source. Once rendered, independent AGY
-    # conversations may overlap; they share the normal account/function gates.
+    # Serialize PDF rendering. Requests may overlap under the normal AI limits.
     async with render_lock:
         images = []
         for candidate in candidates:
@@ -95,6 +95,10 @@ async def _source_objectives(source, candidates, folder, provider, render_lock, 
         + json.dumps({'source_name': source['name'], 'pages': numbers}, ensure_ascii=False))
     response, receipt = await request_materials(prompt, folder, provider, read_paths=paths,
         require_images=paths, label='learning-objectives', schema=SCHEMA)
+    is_api = provider_transport(provider) == 'api'
+    if is_api and any(receipt.get('viewed_file_sha256', {}).get(str(path)) != image['sha256']
+                      for path, image in zip(paths, images)):
+        raise ValueError('学习要求回执的图像与课件渲染版本不一致')
     value = parse_json(response)
     if sorted(value.get('read_pages', [])) != sorted(numbers):
         raise ValueError('学习要求识别未核对全部原始页图')
@@ -104,7 +108,7 @@ async def _source_objectives(source, candidates, folder, provider, render_lock, 
             raise ValueError('学习要求引用了未实际查看的页面')
         items.append({**item, 'id': f'{source["sha256"][:12]}-p{item["page"]}-{number}'})
     cached = {'version': VERSION, 'source_sha256': source['sha256'], 'items': items, 'read_pages': numbers,
-        'receipt': {'verification_method': 'agy_original_page_images',
+        'receipt': {'verification_method': 'api_original_page_images' if is_api else 'agy_original_page_images',
                     'page_images': [{'page': i['page'], 'sha256': i['sha256']} for i in images], 'batches': [receipt]}}
     validate_cache(cached, source)
     atomic_json(cache_path, cached)

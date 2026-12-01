@@ -13,7 +13,7 @@ from pathlib import Path
 import uuid
 import weakref
 
-from ..ai import AIRequestError, concurrency_for, context_window_for, output_limit_for, provider_for_mode, provider_transport, request_ai_json
+from ..ai import AIRequestError, concurrency_for, context_window_for, output_limit_for, provider_for_mode, provider_transport, request_ai_json, last_api_request_id
 from ..context_budget import estimate_tokens
 from ..durable import atomic_json
 from ..refinement import source_hash
@@ -279,8 +279,9 @@ async def _verify_corrections(record, config, on_progress=None):
             return
         bindings = {c['candidate_id']:_binding(record,c) for c in group}
         from ..agy_cli import last_session_id
-        last_session_id.set('')
         for attempt in range(2):
+            last_session_id.set('')
+            last_api_request_id.set('')
             instructions = INSTRUCTIONS + ('\n上次结论缺少有效的逐项映射或依据，请严格按协议重新复核。' if attempt else '')
             try:
                 async with slots:
@@ -289,7 +290,7 @@ async def _verify_corrections(record, config, on_progress=None):
             except AIRequestError as exc:
                 atomic_json(folder/('failed-'+uuid.uuid4().hex+'.json'), {
                     'policy':POLICY,'payload':payload,'source_bindings':bindings,
-                    'provider_session_id':last_session_id.get(),'error_kind':exc.kind,'created_at':local_now()})
+                    'provider_session_id':last_session_id.get() or last_api_request_id.get(),'error_kind':exc.kind,'created_at':local_now()})
                 if exc.kind not in {'output_truncated','input_too_long','context_length'} or len(group)==1:
                     raise
                 if not is_cli:
@@ -303,7 +304,7 @@ async def _verify_corrections(record, config, on_progress=None):
                 atomic_json(folder/('rejected-'+uuid.uuid4().hex+'.json'),
                             {'policy':POLICY,'payload_sha256':_hash(payload),'response':response,'created_at':local_now()})
                 if attempt:raise
-        receipt = _save_batch(record,group,payload,response,instructions,provider,last_session_id.get(),bindings)
+        receipt = _save_batch(record,group,payload,response,instructions,provider,last_session_id.get() or last_api_request_id.get(),bindings)
         for candidate,decision in zip(group,decisions):
             _apply(record,candidate,decision,receipt,bindings[candidate['candidate_id']])
             checked += 1; uncertain += decision['decision']=='uncertain'

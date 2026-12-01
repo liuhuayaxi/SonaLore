@@ -278,9 +278,9 @@ export function createClassroomChat({ openSettings, toast }) {
   function renderModels() {
     if (!settings) return;
     const current = settings.provider.model;
-    const entries = settings.provider.transport === "agy_cli" ? [...models] : [];
+    const entries = [...models];
     if (!entries.some(item => item.id === current)) entries.unshift({id: current,
-      name: settings.provider.transport === "agy_cli" && models.length ? `${current}（当前配置，AGY 暂未列出）` : current,
+      name: models.length ? `${current}（当前配置，未列出）` : current,
       unavailable: settings.provider.transport === "agy_cli" && models.length > 0});
     e.ModelSelect.replaceChildren(...entries.map(item => { const option = new Option(item.name, item.id); option.disabled = Boolean(item.unavailable); return option; }));
     e.ModelSelect.value = current;
@@ -288,12 +288,14 @@ export function createClassroomChat({ openSettings, toast }) {
   }
   async function loadModels(refresh = false) {
     if (modelsLoading) return modelsLoading;
+    const source = settings?.provider;
     modelsLoading = (async () => {
       e.RefreshModels.disabled = true;
       try {
         const result = await api(`/api/ai/classroom-chat/models${refresh ? "?refresh=true" : ""}`);
+        if (source?.transport !== settings?.provider.transport || source?.base_url !== settings?.provider.base_url) return;
         models = result.models; modelsUpdatedAt = Date.now(); renderModels();
-        if (refresh && !settingsDirty) e.SettingsStatus.textContent = `已读取 ${models.length} 个 AGY 模型`;
+        if (refresh && !settingsDirty) e.SettingsStatus.textContent = `已读取 ${models.length} 个模型`;
       } catch (exc) { e.SettingsStatus.textContent = `${exc.message}；仍可手动填写模型名称。`; }
       finally { e.RefreshModels.disabled = false; modelsLoading = null; }
     })();
@@ -312,7 +314,14 @@ export function createClassroomChat({ openSettings, toast }) {
     const editVersion = settingsEditVersion, hadDraft = settingsDirty;
     settingsSaving = true; controls();
     try {
+      const previous = settings.provider;
       settings = await api("/api/ai/classroom-chat/settings", jsonOptions("PUT", body));
+      if (previous.transport !== settings.provider.transport || previous.base_url !== settings.provider.base_url || body.provider?.api_key) {
+        models = []; modelsUpdatedAt = 0;
+        const previousLoad = modelsLoading;
+        if (previousLoad) void previousLoad.then(() => loadModels(true));
+        else void loadModels(true);
+      }
       settingsDirty = settingsEditVersion !== editVersion || (!refill && hadDraft);
       if (refill && !settingsDirty) fillSettings(); else renderModels();
       e.SettingsStatus.textContent = settingsDirty ? "模型已保存；设置页还有未保存的修改" : "已保存到本机，从下一次提问生效";
@@ -366,7 +375,7 @@ export function createClassroomChat({ openSettings, toast }) {
     delay: () => loadedId !== sessionId || sessionActive || submitting.has(sessionId) || docFor(sessionId).running ? 4000 : 60000,
     events: ['sonalore:viewchange']});
   const refreshModelCatalog = () => {
-    if (!document.hidden && settings?.provider.transport === "agy_cli" && Date.now() - modelsUpdatedAt >= 300000 &&
+    if (!document.hidden && settings && Date.now() - modelsUpdatedAt >= 300000 &&
         (classroomPanelVisible($('#chatPanel')) || $('#settingsDialog')?.open)) void loadModels();
   };
   setInterval(refreshModelCatalog, 60000);

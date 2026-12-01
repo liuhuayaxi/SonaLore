@@ -50,6 +50,38 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(self.client.aclose)
         self.path = f'/api/recordings/{self.record.id}/chat'
 
+    async def test_api_model_route_uses_saved_endpoint_and_refreshes_catalog(self):
+        from contextlib import asynccontextmanager
+
+        provider = {
+            'transport': 'api', 'model': 'gemini-4-hydrogen-xhigh',
+            'base_url': 'https://gateway.invalid/v1/chat/completions',
+        }
+        self.preferences.save({'function_providers': {'chat': provider}}, self.secrets)
+        calls = []
+
+        async def respond(request):
+            calls.append(request.url.path)
+            return httpx.Response(200, json={'data': [{'id': provider['model']}, {'id': 'other'}, {'id': 'other'}]})
+
+        @asynccontextmanager
+        async def upstream(timeout):
+            async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+                yield client
+
+        route = '/api/ai/classroom-chat/models'
+        with patch('sonalore_app.classroom_chat.shared_ai_client', upstream):
+            first = await self.client.get(route)
+            cached = await self.client.get(route)
+            refreshed = await self.client.get(route + '?refresh=true')
+        self.assertEqual(calls, ['/v1/models', '/v1/models'])
+        self.assertEqual(first.json(), cached.json())
+        self.assertEqual(first.json(), refreshed.json())
+        self.assertEqual(first.json(), {
+            'source': 'api',
+            'models': [{'id': model, 'name': model} for model in (provider['model'], 'other')],
+        })
+
     async def ask(self, question='为什么要这样变形？', ident='request-test-001', conversation_id=''):
         return await self.client.post(self.path, json={'question': question, 'request_id': ident,
                                                        'conversation_id': conversation_id})
