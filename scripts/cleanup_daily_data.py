@@ -1,4 +1,4 @@
-"""Offline, reversible removal of completed QwenASR task data."""
+"""Offline, reversible removal of completed SonaLore task data."""
 import argparse
 import hashlib
 import json
@@ -10,8 +10,9 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.media_retention import disposable_name
+from sonalore_app.durable import atomic_json
+from sonalore_app.library_layout import INDEX, metadata_names
+from sonalore_app.media_retention import disposable_name
 
 PRIVATE_HISTORY = ('backups', 'compat-backups', 'library-migrations', 'repair-backups',
                    'mineru-upgrade-backups', 'remote-operations', 'tasks', 'uploads',
@@ -67,16 +68,17 @@ def plan(settings_path, private, project, downloads):
             for name in ('chunks', 'supplements', 'prefix_cache'):
                 stream.pop(name, None)
         changes[meta_path] = state
-    for index in root.glob('*/.qwenasr-files/index.json'):
-        items = json.loads(index.read_text())
-        for item in items.values():
-            item.pop('conversion_history', None)
-            conversion = item.get('conversion', {})
-            if conversion.get('status') == 'completed':
-                conversion['task_hidden'] = True
-                for name in ('operation', 'operation_id', 'remote_operation', 'legacy_output_backup'):
-                    conversion.pop(name, None)
-        changes[index] = items
+    for index_name in sorted(metadata_names(INDEX)):
+        for index in root.glob(f'*/{index_name}/index.json'):
+            items = json.loads(index.read_text())
+            for item in items.values():
+                item.pop('conversion_history', None)
+                conversion = item.get('conversion', {})
+                if conversion.get('status') == 'completed':
+                    conversion['task_hidden'] = True
+                    for name in ('operation', 'operation_id', 'remote_operation', 'legacy_output_backup'):
+                        conversion.pop(name, None)
+            changes[index] = items
     for name in PRIVATE_HISTORY:
         path = private / name
         if path.exists():
@@ -90,9 +92,10 @@ def plan(settings_path, private, project, downloads):
         path = project / name
         if path.exists():
             moves.append(path)
-    for path in downloads.glob('QwenASR完整备份-*'):
-        if path.suffix in {'.zip', '.json'}:
-            moves.append(path)
+    for pattern in ('SonaLore完整备份-*', 'QwenASR完整备份-*'):
+        for path in downloads.glob(pattern):
+            if path.suffix in {'.zip', '.json'}:
+                moves.append(path)
     # Canonical data are compared byte for byte after cleanup. Metadata above
     # are audited separately, because only their task fields are rewritten.
     for path in files_under(root):
@@ -164,12 +167,12 @@ def main():
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
     project = Path(__file__).resolve().parents[1]
-    private = Path(os.getenv('QWEN_ASR_PRIVATE_DIR') or project / 'local-data').expanduser()
+    private = Path(os.getenv('SONALORE_PRIVATE_DIR') or project / 'local-data').expanduser()
     if args.apply:
         with socket.socket() as connection:
             connection.settimeout(1)
-            if connection.connect_ex(('127.0.0.1', int(os.getenv('QWEN_ASR_PORT', '8765')))) == 0:
-                raise ValueError('请先安全停止 QwenASR，再清理任务数据')
+            if connection.connect_ex(('127.0.0.1', int(os.getenv('SONALORE_PORT', '8765')))) == 0:
+                raise ValueError('请先安全停止 SonaLore，再清理任务数据')
     root, moves, changes, protected, recordings = plan(project / 'app-settings.json', private, project, Path.home() / 'Downloads')
     size = sum(path.lstat().st_size for source in moves for path in files_under(source))
     print(json.dumps({'library': str(root), 'recordings_preserved': recordings,
@@ -177,8 +180,8 @@ def main():
                       'retained_files': len(protected)}, ensure_ascii=False), flush=True)
     if args.apply:
         stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-        trash = Path.home() / '.Trash' / ('QwenASR日常清理-' + stamp)
-        report = Path.home() / 'Downloads' / ('QwenASR日常清理-' + stamp) / '清理清单.json'
+        trash = Path.home() / '.Trash' / ('SonaLore日常清理-' + stamp)
+        report = Path.home() / 'Downloads' / ('SonaLore日常清理-' + stamp) / '清理清单.json'
         journal = apply(moves, changes, protected, trash, report)
         print(json.dumps({'complete': journal['complete'], 'removed_files': journal['removed_files'],
                           'removed_bytes': journal['removed_bytes'], 'report': str(report), 'trash': str(trash)}, ensure_ascii=False), flush=True)

@@ -10,12 +10,12 @@ import unittest
 import wave
 from unittest.mock import patch
 
-from qwen_asr_app.course_codec import _codec_worker, run_codec
-from qwen_asr_app.smartclass import SmartClassError
+from sonalore_app.course_codec import _codec_worker, run_codec
+from sonalore_app.smartclass import SmartClassError
 
 
 def local_codec_worker(connection, request):
-    from qwen_asr_app import course_download
+    from sonalore_app import course_download
     @contextlib.contextmanager
     def local_media(url, stop):
         with open(request['sources'][0]['test_path'], 'rb') as stream:
@@ -51,7 +51,7 @@ class ReplayCodecTests(unittest.TestCase):
 
     def test_real_codec_checkpoint_and_resume_are_sample_exact(self):
         chunks, resumed, progress = [], [], []
-        with patch('qwen_asr_app.course_codec._codec_worker', local_codec_worker):
+        with patch('sonalore_app.course_codec._codec_worker', local_codec_worker):
             result = run_codec('stream', self.sources, on_chunk=lambda raw, cursor: chunks.append((raw, cursor)),
                                progress=lambda *values: progress.append(values))
             run_codec('stream', self.sources, on_chunk=lambda raw, cursor: resumed.append(raw), resume=chunks[0][1])
@@ -63,7 +63,7 @@ class ReplayCodecTests(unittest.TestCase):
     def test_callback_failure_reaps_worker_without_acknowledging_chunk(self):
         def fail(raw, cursor):
             raise ValueError('checkpoint write failed')
-        with patch('qwen_asr_app.course_codec._codec_worker', local_codec_worker):
+        with patch('sonalore_app.course_codec._codec_worker', local_codec_worker):
             with self.assertRaisesRegex(ValueError, 'checkpoint'):
                 run_codec('stream', self.sources, on_chunk=fail)
 
@@ -73,7 +73,7 @@ class ReplayCodecTests(unittest.TestCase):
         timer.start()
         started = time.monotonic()
         try:
-            with patch('qwen_asr_app.course_codec._codec_worker', stalled_worker):
+            with patch('sonalore_app.course_codec._codec_worker', stalled_worker):
                 with self.assertRaises(SmartClassError):
                     run_codec('stream', self.sources, stop=stop)
         finally:
@@ -81,13 +81,13 @@ class ReplayCodecTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 4)
 
     def test_worker_crash_does_not_hang(self):
-        with patch('qwen_asr_app.course_codec._codec_worker', crashed_worker):
+        with patch('sonalore_app.course_codec._codec_worker', crashed_worker):
             with self.assertRaises(SmartClassError):
                 run_codec('stream', self.sources)
 
     def test_pre_stopped_task_never_spawns(self):
         stop = threading.Event();stop.set()
-        with patch('qwen_asr_app.course_codec.mp.get_context') as context:
+        with patch('sonalore_app.course_codec.mp.get_context') as context:
             with self.assertRaises(SmartClassError):
                 run_codec('stream', self.sources, stop=stop)
             context.assert_not_called()

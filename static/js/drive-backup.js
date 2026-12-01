@@ -20,7 +20,7 @@ export function createDriveBackup() {
   async function api(action, payload) {
     const response = await fetch('/api/library/drive' + (action ? '/' + action : ''), {
       method: action ? 'POST' : 'GET', cache:'no-store', signal:AbortSignal.timeout(action === 'preview' ? 120000 : 30000),
-      headers: {'Content-Type':'application/json', 'X-QwenASR-Client':'drive-backup'},
+      headers: {'Content-Type':'application/json', 'X-SonaLore-Client':'drive-backup'},
       ...(payload ? {body:JSON.stringify(payload)} : {}),
     });
     const data = await response.json();
@@ -132,7 +132,7 @@ export function createDriveBackup() {
   const polling = createVisiblePoll({run: () => run('refresh'),
     enabled: () => Boolean(root.getClientRects().length),
     delay: () => current?.busy || current?.authorizing ? 1500 : refreshFailed ? 5000 : 60000,
-    events: ['qwenasr:viewchange']});
+    events: ['sonalore:viewchange']});
   polling.wake();
   return {refresh:() => run('refresh')};
 }

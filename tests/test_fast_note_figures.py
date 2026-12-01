@@ -1,8 +1,8 @@
 import unittest
 
-from qwen_asr_app.fast_note import _pages, generation_identity
+from sonalore_app.fast_note import _pages, generation_identity
 from types import SimpleNamespace
-from qwen_asr_app.yuketang.retrieval import resolve_markers
+from sonalore_app.yuketang.retrieval import resolve_markers
 
 
 class FastNoteFigureInputs(unittest.TestCase):

@@ -1,6 +1,7 @@
 const $ = id => document.getElementById(id);
-const channel = 'qwenasr-userscript-v1';
+const channels = ['sonalore-userscript-v1', 'qwenasr-userscript-v1'];
 const query = new URLSearchParams(location.search);
+let channel = null;
 let target = null, bridgeReady = false, running = false, finished = false;
 const timeText = seconds => {
   const total = Math.floor(Number(seconds) || 0);
@@ -20,15 +21,17 @@ function launch() {
   window.postMessage({channel, type:'open', target, sameTab:true}, location.origin);
 }
 window.addEventListener('message', event => {
-  if (event.source !== window || event.origin !== location.origin || event.data?.channel !== channel) return;
+  if (event.source !== window || event.origin !== location.origin || !channels.includes(event.data?.channel)) return;
   const message = event.data;
+  if (channel && message.channel !== channel) return;
   if (message.type === 'ready') {
     // A legacy userscript would open a second tab and leave this one behind.
     if (!message.sameTab) {
-      status('请将油猴跳转脚本更新到 1.2.0，更新后即可直接打开回放。', 'error');
+      status('请将油猴跳转脚本更新到 1.3.0，更新后即可直接打开回放。', 'error');
       $('bridgeInstall').hidden = false;
       return;
     }
+    channel = message.channel;
     bridgeReady = true;
     if (message.resuming) running = true;
     else launch();
@@ -88,7 +91,7 @@ async function initialize() {
       launch();
     }
     for (let attempt = 0; attempt < 5 && !bridgeReady; attempt += 1) {
-      window.postMessage({channel, type:'probe'}, location.origin);
+      for (const supported of channels) window.postMessage({channel:supported, type:'probe'}, location.origin);
       await new Promise(resolve => setTimeout(resolve, 300));
     }
     if (!bridgeReady) {

@@ -11,8 +11,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app
-from qwen_asr_app.library_backup import BackupSource, build_backup
-from qwen_asr_app.remote_operations import discard_completed_payloads
+from sonalore_app.library_backup import BackupSource, build_backup
+from sonalore_app.remote_operations import discard_completed_payloads
 from scripts.cleanup_daily_data import plan, apply
 
 
@@ -29,7 +29,7 @@ class TemporaryAudioTests(unittest.IsolatedAsyncioTestCase):
                 generated.append(destinations[0].parent)
                 destinations[0].write_bytes(b'one')
                 destinations[1].write_bytes(b'two')
-            with patch('qwen_asr_app.ideashell_attachments.MAX_AUDIO_BYTES', 4), \
+            with patch('sonalore_app.ideashell_attachments.MAX_AUDIO_BYTES', 4), \
                  patch.object(app, 'split_audio_to_aac_lossless', side_effect=split):
                 first = await app.ideashell_recording_audio_parts(record)
                 second = await app.ideashell_recording_audio_parts(record)
@@ -52,7 +52,7 @@ class TemporaryAudioTests(unittest.IsolatedAsyncioTestCase):
                 generated.append(destinations[0].parent)
                 entered.set(); release.wait(5)
                 for path in destinations: path.write_bytes(b'part')
-            with patch('qwen_asr_app.ideashell_attachments.MAX_AUDIO_BYTES', 4), \
+            with patch('sonalore_app.ideashell_attachments.MAX_AUDIO_BYTES', 4), \
                  patch.object(app, 'split_audio_to_aac_lossless', side_effect=split):
                 task = asyncio.create_task(app.ideashell_recording_audio_parts(record))
                 await asyncio.to_thread(entered.wait, 5)
@@ -73,7 +73,7 @@ class TemporaryAudioTests(unittest.IsolatedAsyncioTestCase):
                 directories.append(destinations[0].parent)
                 destinations[0].write_bytes(b'incomplete')
                 raise ValueError('failed')
-            with patch('qwen_asr_app.ideashell_attachments.MAX_AUDIO_BYTES',4), \
+            with patch('sonalore_app.ideashell_attachments.MAX_AUDIO_BYTES',4), \
                  patch.object(app,'split_audio_to_aac_lossless',side_effect=fail), \
                  patch.object(app,'split_audio_to_aac',side_effect=fail):
                 with self.assertRaisesRegex(ValueError,'拆分后'):
@@ -92,7 +92,7 @@ class DailyRetentionTests(unittest.TestCase):
             with zipfile.ZipFile(output) as archive:
                 self.assertIn('资料库/物理光学/上课录音/lesson/recording.aac',archive.namelist())
                 self.assertEqual(sum(not item.is_dir() for item in archive.infolist()),3)
-                self.assertEqual(json.loads(archive.read('备份清单.json'))['format'],'qwenasr-daily-backup')
+                self.assertEqual(json.loads(archive.read('备份清单.json'))['format'],'sonalore-daily-backup')
 
     def test_discard_only_operation_payloads_preserves_receipts_and_other_folders(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -100,7 +100,7 @@ class DailyRetentionTests(unittest.TestCase):
             for name in ['receipt.json','operation.json','source.pdf','downloaded-result.zip']:
                 (folder/name).write_bytes(b'payload')
             unrelated=root/'current';unrelated.mkdir();(unrelated/'notes.pdf').write_bytes(b'keep')
-            with patch('qwen_asr_app.remote_operations.PRIVATE_ROOT',root):
+            with patch('sonalore_app.remote_operations.PRIVATE_ROOT',root):
                 discard_completed_payloads(folder/'receipt.json')
                 discard_completed_payloads(unrelated/'receipt.json')
                 discard_completed_payloads(root/'remote-operations/receipt.json')

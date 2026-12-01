@@ -105,7 +105,7 @@ form.onsubmit = async event => {
   payload.set('question_id', editing.id); payload.set('revision', editing.revision);
   button.disabled = true;
   try {
-    const response = await fetch('/api/homework', {method:'POST', headers:{'X-QwenASR-Client':'course-files'}, body:payload});
+    const response = await fetch('/api/homework', {method:'POST', headers:{'X-SonaLore-Client':'course-files'}, body:payload});
     if (!response.ok) throw new Error((await response.json()).detail || '保存失败');
     openKey = JSON.stringify([fields.course.value, fields.chapter.value.trim()]);
     $('editor').close();

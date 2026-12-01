@@ -4,8 +4,8 @@ import asyncio
 import unittest
 from unittest import mock
 
-from qwen_asr_app import section_page_review as rv
-from qwen_asr_app import section_pages as sp
+from sonalore_app import section_page_review as rv
+from sonalore_app import section_pages as sp
 
 
 def section(index, heading, page, status='auto'):
@@ -30,7 +30,7 @@ class ReviewTests(unittest.TestCase):
             await asyncio.sleep(.001)
             active-=1
             return {'ok':True,'why':'原件主题起始页'}
-        with mock.patch('qwen_asr_app.ai.request_ai_json',fake):
+        with mock.patch('sonalore_app.ai.request_ai_json',fake):
             stats=asyncio.run(rv.review(doc,md,sources,config))
         self.assertEqual(batches,[25]);self.assertEqual(peak,3)
         self.assertEqual(stats['verified'],25)
@@ -45,7 +45,7 @@ class ReviewTests(unittest.TestCase):
         async def fake(*, instructions, payload, **kw):
             if 'items' in payload: return {'items': answers}
             return {'ok': confirm, 'why': 'x'}
-        with mock.patch('qwen_asr_app.ai.request_ai_json', fake):
+        with mock.patch('sonalore_app.ai.request_ai_json', fake):
             stats = asyncio.run(rv.review(doc, md, sources, {}))
         return doc, stats
 
@@ -83,7 +83,7 @@ class ReviewTests(unittest.TestCase):
             'correction_provider': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low', 'context_window': 1048576, 'concurrency': 6},
         }}
         mock = AsyncMock(return_value={'items': [{'id': 'h1', 'page': 3, 'sure': True}]})
-        with patch('qwen_asr_app.ai.request_ai_json', mock):
+        with patch('sonalore_app.ai.request_ai_json', mock):
             stats = asyncio.run(rv.review(doc, '# t\n## A\nalpha\n', sources, config))
         self.assertEqual(stats['verified'], 1)
         self.assertEqual(mock.await_args.kwargs['mode'], 'correction')

@@ -1,6 +1,6 @@
-/* Shared paper, sepia and dark appearance for every QwenASR page. */
+/* Shared paper, sepia and dark appearance for every SonaLore page. */
 (() => {
-  const storageKey = "qwenasr-theme";
+  const storageKey = "sonalore-theme";
   const themes = {
     light: { label: "白纸", icon: "☀", next: "sepia", color: "#f7f8f5" },
     sepia: { label: "暖纸", icon: "◐", next: "dark", color: "#f1ede2" },
@@ -8,6 +8,19 @@
   };
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+
+  // This script runs before the page reads preferences, drafts or recovery state.
+  try {
+    const storage = window.localStorage;
+    for (let i = storage.length - 1; i >= 0; i -= 1) {
+      const oldKey = storage.key(i);
+      const newKey = oldKey === "qwenasr-theme" ? storageKey
+        : oldKey?.startsWith("qwen-asr-") ? oldKey.replace("qwen-asr-", "sonalore-") : null;
+      if (!newKey) continue;
+      if (storage.getItem(newKey) === null) storage.setItem(newKey, storage.getItem(oldKey));
+      storage.removeItem(oldKey);
+    }
+  } catch { /* storage may be unavailable */ }
 
   function readTheme() {
     try {

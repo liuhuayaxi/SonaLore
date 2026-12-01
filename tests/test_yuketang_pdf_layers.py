@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from qwen_asr_app.native_pdf import pdf_operation
+from sonalore_app.native_pdf import pdf_operation
 
 
 class YuketangPdfLayerTests(unittest.TestCase):

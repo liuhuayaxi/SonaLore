@@ -38,7 +38,7 @@ function continuePendingReplay(status) {
 }
 async function post(path, body) {
   const r = await fetch(path, {
-    method: 'POST', headers: {'Content-Type':'application/json','X-QwenASR-Client':'smartclass'},
+    method: 'POST', headers: {'Content-Type':'application/json','X-SonaLore-Client':'smartclass'},
     body: JSON.stringify(body || {}), signal: globalThis.AbortSignal?.timeout?.(15000)
   });
   const value = await r.json();
@@ -279,7 +279,7 @@ async function refresh() {
       $('accountLabel').textContent = s.identity?.name && s.authenticated ? '账号已连接 · ' + s.identity.name : '统一身份认证';
       window.courseStatus = s;
       window.dispatchEvent(new Event('smartclass-status'));
-      import('/static/js/notifications.js?v=20261129-notify').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
+      import('/static/js/notifications.js?v=sonalore-rename-1').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
       renderCourseState(s);
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;
@@ -364,7 +364,7 @@ for (const id of ['summaryBase','summaryModel','correctionBase','correctionModel
 $('saveOptions').onclick = () => saveOptions().catch(error => notice(error.message));
 window.addEventListener('pagehide', () => {
   if (!optionsDirty || !optionsLoaded) return;
-  fetch('/api/options', {method:'POST', headers:{'Content-Type':'application/json','X-QwenASR-Client':'smartclass'},
+  fetch('/api/options', {method:'POST', headers:{'Content-Type':'application/json','X-SonaLore-Client':'smartclass'},
     body:JSON.stringify(selectedOptions()), keepalive:true}).catch(() => {});
 });
 $('import').onclick = async () => {

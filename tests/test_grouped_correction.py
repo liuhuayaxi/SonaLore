@@ -6,12 +6,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app.ai import AIRequestError, polish_timestamped_segments
-from qwen_asr_app.batch_ai import correct_batch_segments, segment_ai_complete
-from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
-from qwen_asr_app.context_budget import estimate_tokens
-from qwen_asr_app.storage import RecordingRecord
-from qwen_asr_app.course_stream import CourseStreamJob
+from sonalore_app.ai import AIRequestError, polish_timestamped_segments
+from sonalore_app.batch_ai import correct_batch_segments, segment_ai_complete
+from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
+from sonalore_app.context_budget import estimate_tokens
+from sonalore_app.storage import RecordingRecord
+from sonalore_app.course_stream import CourseStreamJob
 from types import SimpleNamespace
 
 import numpy as np
@@ -40,7 +40,7 @@ async def correct(segments, language, config, **kwargs):
 
 class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_course_stream_uses_grouped_correction_and_archives_the_last_batch(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
             record = record_at(Path(raw))
             record.metadata['course_stream'] = {'chunks': [], 'completed_chunks': 0, 'expected_seconds': 360}
             model = SimpleNamespace(active_jobs=0, cancel_unload=lambda: None, schedule_unload=lambda: None,
@@ -65,7 +65,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_twelve_minutes_share_one_request_with_exact_segment_timestamps(self):
         with tempfile.TemporaryDirectory() as raw:
             record = record_at(Path(raw))
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
                 pipeline = SegmentCorrectionPipeline(record, high_config())
                 try:
                     for index in range(1, 13):
@@ -95,7 +95,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             await release.wait()
             return await correct(parts, language, config)
 
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=slow):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=slow):
             record = record_at(Path(raw))
             pipeline = SegmentCorrectionPipeline(record, high_config())
             pipeline.batch_seconds=300
@@ -115,7 +115,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 await pipeline.close()
 
     async def test_short_class_and_final_tail_are_flushed_at_finish(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
             record = record_at(Path(raw))
             pipeline = SegmentCorrectionPipeline(record, high_config())
             try:
@@ -129,7 +129,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 await pipeline.close()
 
     async def test_dense_text_is_split_before_exceeding_the_source_budget(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
             pipeline = SegmentCorrectionPipeline(record_at(Path(raw)), high_config())
             try:
                 for index in range(1, 6):
@@ -142,7 +142,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 await pipeline.close()
 
     async def test_interrupted_buffer_is_durable_and_resumes_without_losing_text(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct) as request:
             record = record_at(Path(raw))
             pipeline = SegmentCorrectionPipeline(record, high_config())
             for index in range(1, 4):
@@ -168,7 +168,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             for part in parts:
                 record.upsert_segment(part)
             bad = [{'segment_ids': [1], 'corrected': '半份结果'}]
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', new=AsyncMock(return_value=bad)):
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', new=AsyncMock(return_value=bad)):
                 result = await correct_batch_segments(record, parts, high_config())
             self.assertTrue(all(part.get('ai_error') for part in result))
             self.assertTrue(all(not part.get('corrected') for part in result))
@@ -188,7 +188,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                     raise AIRequestError('empty response', kind='invalid_json')
                 return [{'segment_ids': [items[0]['id']], 'corrected': '精修' + items[0]['raw']}]
 
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=flaky):
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=flaky):
                 result = await correct_batch_segments(record, parts, high_config())
 
             by_id = {part['id']: part for part in result}
@@ -199,7 +199,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(by_id[3].get('ai_error'))
 
     async def test_successful_half_survives_cancel_and_resubmit_skips_it(self):
-        from qwen_asr_app import ai
+        from sonalore_app import ai
         waiting=asyncio.Event()
         async def split(parts,*args,**kwargs):
             if len(parts)>1:raise AIRequestError('bad mapping',kind='invalid_segment_mapping')
@@ -215,7 +215,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(asyncio.CancelledError):await task
             loaded=RecordingRecord.load(record.directory)
             self.assertEqual(loaded.segments[0]['corrected'],'第一段已保存')
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient',side_effect=correct) as request:
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient',side_effect=correct) as request:
                 pipeline=SegmentCorrectionPipeline(loaded,high_config())
                 try:
                     for part in loaded.segments:await pipeline.submit(part)
@@ -224,7 +224,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([s['id'] for s in request.await_args.args[0]],[2])
 
     async def test_successful_batch_clears_old_network_errors(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=correct):
             record = record_at(Path(raw))
             part = {**segment(1), 'ai_error': '旧网络错误'}
             record.upsert_segment(part)
@@ -235,7 +235,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_rejects_merged_results_when_each_timestamp_needs_its_own_text(self):
         config = high_config()
         merged = {'blocks': [{'segment_ids': [1, 2], 'corrected': '整批文本'}]}
-        with patch('qwen_asr_app.ai.request_ai_json', new=AsyncMock(return_value=merged)):
+        with patch('sonalore_app.ai.request_ai_json', new=AsyncMock(return_value=merged)):
             with self.assertRaises(AIRequestError) as caught:
                 await polish_timestamped_segments([segment(1), segment(2)], 'Chinese', config, mode='correction')
         self.assertEqual(caught.exception.kind, 'invalid_segment_mapping')
@@ -247,18 +247,18 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
         s3 = {**segment(3, '采样频率需大于两倍最高频率。'), 'id': 3}
         # Model deletes filler segment 2 (omits it) -> batch still succeeds cleanly.
         omitted = {'blocks': [{'segment_ids': [1], 'corrected': '今天讲解香农采样定理。'}, {'segment_ids': [3], 'corrected': '采样频率需大于两倍最高频率。'}]}
-        with patch('qwen_asr_app.ai.request_ai_json', new=AsyncMock(return_value=omitted)):
+        with patch('sonalore_app.ai.request_ai_json', new=AsyncMock(return_value=omitted)):
             result = await polish_timestamped_segments([s1, s2, s3], 'Chinese', config, mode='correction')
         self.assertEqual([b['segment_ids'] for b in result], [[1], [2], [3]])
         self.assertEqual(result[1]['corrected'], '嗯嗯。')
         # Model returns empty string for filler segment 2 -> restored cleanly.
         blank_filler = {'blocks': [{'segment_ids': [1], 'corrected': '今天讲解香农采样定理。'}, {'segment_ids': [2], 'corrected': ''}, {'segment_ids': [3], 'corrected': '采样频率需大于两倍最高频率。'}]}
-        with patch('qwen_asr_app.ai.request_ai_json', new=AsyncMock(return_value=blank_filler)):
+        with patch('sonalore_app.ai.request_ai_json', new=AsyncMock(return_value=blank_filler)):
             result2 = await polish_timestamped_segments([s1, s2, s3], 'Chinese', config, mode='correction')
         self.assertEqual(result2[1]['corrected'], '嗯嗯。')
         # Substantive segment returned empty or omitted must still raise.
         blank_real = {'blocks': [{'segment_ids': [1], 'corrected': ''}, {'segment_ids': [2], 'corrected': '嗯嗯。'}, {'segment_ids': [3], 'corrected': '采样频率需大于两倍最高频率。'}]}
-        with patch('qwen_asr_app.ai.request_ai_json', new=AsyncMock(return_value=blank_real)):
+        with patch('sonalore_app.ai.request_ai_json', new=AsyncMock(return_value=blank_real)):
             with self.assertRaises(AIRequestError) as caught:
                 await polish_timestamped_segments([s1, s2, s3], 'Chinese', config, mode='correction')
         self.assertEqual(caught.exception.kind, 'invalid_segment_mapping')
@@ -282,7 +282,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 active -= 1
 
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=fake_resilient):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=fake_resilient):
             record = record_at(Path(raw))
             segs = [{**segment(i, f'第{i}句'), 'id': i} for i in range(1, 5)]
             for s in segs:

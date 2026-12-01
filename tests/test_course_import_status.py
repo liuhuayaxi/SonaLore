@@ -7,8 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from qwen_asr_app.course_import_status import lesson_import_statuses, recording_inventory
-from qwen_asr_app.smartclass import course_key, lesson_groups
+from sonalore_app.course_import_status import lesson_import_statuses, recording_inventory
+from sonalore_app.smartclass import course_key, lesson_groups
 from tests import test_smartclass
 
 COURSE = test_smartclass.GroupTests.course
@@ -96,7 +96,7 @@ class ImportStatusTests(unittest.TestCase):
 
 class StatusRoutesTests(unittest.IsolatedAsyncioTestCase):
     async def test_lessons_and_polling_use_local_inventory_without_fetching_school_again(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         course = COURSE
         key = course_key(course)
         videos = [video('a', '2026-09-03 13:45:00', '2026-09-03 14:30:00', 6)]

@@ -10,13 +10,13 @@ from pathlib import Path
 from unittest.mock import patch
 from types import SimpleNamespace
 
-from qwen_asr_app.categories import change_category
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.knowledge.service import KnowledgeService
-from qwen_asr_app.knowledge.store import KnowledgeStore
-from qwen_asr_app.library_layout import INDEX, RECORDINGS
-from qwen_asr_app.shared_files import SharedCourseFiles
-from qwen_asr_app.storage import RecordingRecord, RecordingStore, app_settings
+from sonalore_app.categories import change_category
+from sonalore_app.durable import atomic_json
+from sonalore_app.knowledge.service import KnowledgeService
+from sonalore_app.knowledge.store import KnowledgeStore
+from sonalore_app.library_layout import INDEX, RECORDINGS
+from sonalore_app.shared_files import SharedCourseFiles
+from sonalore_app.storage import RecordingRecord, RecordingStore, app_settings
 
 
 class Embedder:
@@ -143,7 +143,7 @@ class KnowledgeMembershipTests(unittest.TestCase):
                 (root / '未分类/target.txt').write_text('target original')
                 atomic_json(root / '旧课程' / INDEX / 'index.json', {'source-asset': {'relative_path': 'source.txt'}})
                 atomic_json(root / '未分类' / INDEX / 'index.json', {'target-asset': {'relative_path': 'target.txt'}})
-                with patch('qwen_asr_app.storage.TRASH_ROOT', root / 'trash'):
+                with patch('sonalore_app.storage.TRASH_ROOT', root / 'trash'):
                     result = change_category(app_settings, recordings, '旧课程')
                 self.assertTrue(result['deleted'])
                 self.assertFalse((root / '旧课程').exists())
@@ -185,10 +185,10 @@ class KnowledgeMembershipTests(unittest.TestCase):
                         if path == root / '未分类' / INDEX / 'index.json':
                             raise OSError('index commit failed after replace')
 
-                    failing = patch('qwen_asr_app.shared_library.atomic_json', side_effect=write) if failure == 'index' else \
+                    failing = patch('sonalore_app.shared_library.atomic_json', side_effect=write) if failure == 'index' else \
                         patch.object(app_settings, 'save', side_effect=[OSError('settings failed'), None]) if failure == 'settings' else \
-                        patch('qwen_asr_app.shared_library.shutil.move', side_effect=move)
-                    with failing, patch('qwen_asr_app.storage.TRASH_ROOT', root / 'trash'), self.assertRaises(OSError):
+                        patch('sonalore_app.shared_library.shutil.move', side_effect=move)
+                    with failing, patch('sonalore_app.storage.TRASH_ROOT', root / 'trash'), self.assertRaises(OSError):
                         change_category(app_settings, recordings, '旧课程')
                     self.assertEqual((root / '旧课程/source.txt').read_text(), 'source original')
                     self.assertTrue(record.directory.is_dir())
@@ -226,7 +226,7 @@ class KnowledgeMembershipTests(unittest.TestCase):
                     self.assertTrue(before)
                     if changed_original:
                         original.write_text('原件已更新，转换 PDF 还未更新。', encoding='utf-8')
-                    with patch('qwen_asr_app.storage.TRASH_ROOT', root / 'trash'):
+                    with patch('sonalore_app.storage.TRASH_ROOT', root / 'trash'):
                         change_category(app_settings, recordings, '旧课程')
                     source = service.store.get_source('cf_' + item['id'] + '_pdf')
                     self.assertEqual(source['course_id'], target_id)

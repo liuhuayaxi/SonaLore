@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const sourceFile = process.env.QWEN_ASR_AUDIT_SOURCE || path.join(__dirname, '../static/js/note-autosave.js');
+const sourceFile = process.env.SONALORE_AUDIT_SOURCE || path.join(__dirname, '../static/js/note-autosave.js');
 const source = fs.readFileSync(sourceFile, 'utf8');
 
 function harness({storageFails = false} = {}) {
@@ -106,7 +106,7 @@ test('CAS conflict preserves draft and requires explicit replacement intent', as
   assert.equal(await first, false);
   assert.equal(h.phase(), 'error');
   assert.equal(h.autosave.get('note').text, 'my draft');
-  assert.equal(JSON.parse(h.saved.get('qwen-asr-note-draft-v1:note')).text, 'my draft');
+  assert.equal(JSON.parse(h.saved.get('sonalore-note-draft-v1:note')).text, 'my draft');
   const confirmed = h.autosave.flush('note', {replaceConflict: true});
   assert.deepEqual(h.calls[1].body, {summary: 'my draft', expected_summary: 'other edit'});
   h.reply(1, ok('my draft'));
@@ -127,7 +127,7 @@ test('failed local draft storage is not represented as safely persisted', async 
 
 test('a persisted draft is restored without replacing it with old server text', () => {
   const h = harness();
-  h.saved.set('qwen-asr-note-draft-v1:note', JSON.stringify({text: 'recovered', base: 'original'}));
+  h.saved.set('sonalore-note-draft-v1:note', JSON.stringify({text: 'recovered', base: 'original'}));
   const doc = h.autosave.open('note', 'original');
   assert.equal(doc.text, 'recovered');
   assert.equal(h.autosave.isDirty('note'), true);

@@ -8,14 +8,14 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import app
-from qwen_asr_app.note_library import NoteLibrary
+from sonalore_app.note_library import NoteLibrary
 
 
 class UnifiedReviewCatalogTests(unittest.TestCase):
     def make_library(self, root):
         settings = SimpleNamespace(storage_root=root, categories=['未分类', '旧课程'])
         recordings = SimpleNamespace(list_records=lambda: [])
-        with patch('qwen_asr_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
+        with patch('sonalore_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
             library = NoteLibrary(settings, recordings)
         for category, title in [('旧课程', '复习笔记'), ('未分类', '其他笔记')]:
             temporary = root / (title + '.pdf')

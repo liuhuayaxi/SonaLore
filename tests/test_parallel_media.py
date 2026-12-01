@@ -10,9 +10,9 @@ from unittest.mock import patch
 import httpx
 import numpy as np
 
-from qwen_asr_app.course_download import _stream_audio_inline as stream_audio
-from qwen_asr_app.parallel_media import BLOCK_BYTES, PROBE_BYTES, parallel_media
-from qwen_asr_app.smartclass import SmartClassError
+from sonalore_app.course_download import _stream_audio_inline as stream_audio
+from sonalore_app.parallel_media import BLOCK_BYTES, PROBE_BYTES, parallel_media
+from sonalore_app.smartclass import SmartClassError
 
 URL = 'https://njuptvod7.smartclass.cn:8010/test.mp4'
 
@@ -20,7 +20,7 @@ URL = 'https://njuptvod7.smartclass.cn:8010/test.mp4'
 class RangeTests(unittest.TestCase):
     def client_patch(self, handler):
         real = httpx.Client
-        return patch('qwen_asr_app.parallel_media.httpx.Client',
+        return patch('sonalore_app.parallel_media.httpx.Client',
                      side_effect=lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
 
     def test_four_connections_prioritized_seek_and_exact_bytes(self):

@@ -4,7 +4,7 @@ import copy
 import json
 import unittest
 
-from qwen_asr_app.settings import (
+from sonalore_app.settings import (
     DEFAULT_ASR_PARAMS,
     DEFAULT_LIVE_PARAMS,
     normalize_asr_params,

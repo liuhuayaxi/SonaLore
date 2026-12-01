@@ -18,13 +18,13 @@ from unittest.mock import AsyncMock, Mock, patch
 import httpx
 import numpy as np
 from fastapi import FastAPI
-from qwen_asr_app import inference_providers as providers
-from qwen_asr_app import remote_operations as operations
-from qwen_asr_app.pdf_jobs import PDFJobs
-from qwen_asr_app.upload_jobs import UploadJobs
-from qwen_asr_app.model_runtime import ModelManager
-from qwen_asr_app.task_center import task_center_router
-from qwen_asr_app.mineru_settings import normalize_mineru_settings
+from sonalore_app import inference_providers as providers
+from sonalore_app import remote_operations as operations
+from sonalore_app.pdf_jobs import PDFJobs
+from sonalore_app.upload_jobs import UploadJobs
+from sonalore_app.model_runtime import ModelManager
+from sonalore_app.task_center import task_center_router
+from sonalore_app.mineru_settings import normalize_mineru_settings
 
 
 class LocalIndependence(unittest.IsolatedAsyncioTestCase):
@@ -124,7 +124,7 @@ class LocalIndependence(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('never-persist', (folder/'request.json').read_text())
 
     def test_office_remote_only_has_no_local_dependency_preflight(self):
-        from qwen_asr_app import course_file_conversion as conversion
+        from sonalore_app import course_file_conversion as conversion
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw); source = root/'native.docx'; source.write_bytes(b'synthetic-native')
             def parse(source, output, *args):
@@ -158,8 +158,8 @@ class TaskBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 output.write_bytes(b'%PDF-completed')
                 return output
             with patch.object(jobs,'save'), patch.object(operations,'PRIVATE_ROOT',root/'private'), \
-                 patch('qwen_asr_app.pdf_jobs.find_mineru_binary',return_value=Path('/synthetic')), \
-                 patch('qwen_asr_app.pdf_jobs.conversion_worker', side_effect=worker):
+                 patch('sonalore_app.pdf_jobs.find_mineru_binary',return_value=Path('/synthetic')), \
+                 patch('sonalore_app.pdf_jobs.conversion_worker', side_effect=worker):
                 remote=jobs.start([str(pdf)],{**providers.DEFAULTS,'mineru_provider':'remote_only'})
                 await asyncio.wait_for(remote_started.wait(),1)
                 another=root/'local.pdf'; another.write_bytes(b'%PDF-local')
@@ -207,7 +207,7 @@ class TaskBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue((Path(before['_remote_operation_dir'])/'receipt.cancel.json').exists())
 
     async def test_remote_partial_never_calls_local_or_remote_model(self):
-        from qwen_asr_app.live_session import TranscriptionSession
+        from sonalore_app.live_session import TranscriptionSession
         session=TranscriptionSession.__new__(TranscriptionSession)
         session.config={'inference_settings':{'asr_provider':'remote_only'}}
         session.model_manager=Mock();session.partial_running=True
@@ -224,7 +224,7 @@ class HttpAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(providers,'inference_settings',cfg), patch.object(providers,'remote_client',side_effect=AssertionError('network')):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app),base_url='http://test') as client:
                     self.assertEqual((await client.get('/api/health')).status_code,200)
-                    from qwen_asr_app.course_file_conversion import capabilities
+                    from sonalore_app.course_file_conversion import capabilities
                     self.assertIn('mineru',capabilities())
 
     async def test_settings_api_keeps_local_mode_independent_of_remote_url(self):
@@ -251,9 +251,9 @@ class HttpAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             operations.atomic_json(receipt_path,{'state':'submitting','key':'old-fixed-key'})
             courses=SimpleNamespace(store=SimpleNamespace(settings=SimpleNamespace(categories=[])),tasks={})
             api=FastAPI();api.include_router(task_center_router(lambda **kwargs:[],None,courses,jobs))
-            headers={'X-QwenASR-Client':'task-center'}
-            with patch('qwen_asr_app.task_center.discover_courses'),patch('qwen_asr_app.task_center.course_tasks',return_value=[]), \
-                 patch('qwen_asr_app.pdf_jobs.find_mineru_binary',return_value=Path('/synthetic')),patch.object(jobs,'save'),patch.object(jobs,'schedule'):
+            headers={'X-SonaLore-Client':'task-center'}
+            with patch('sonalore_app.task_center.discover_courses'),patch('sonalore_app.task_center.course_tasks',return_value=[]), \
+                 patch('sonalore_app.pdf_jobs.find_mineru_binary',return_value=Path('/synthetic')),patch.object(jobs,'save'),patch.object(jobs,'schedule'):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api),base_url='http://test') as client:
                     feed=(await client.get('/api/tasks')).json()['tasks']
                     self.assertIn('new_local',feed[0]['actions'])

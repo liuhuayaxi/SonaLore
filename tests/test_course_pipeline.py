@@ -13,8 +13,8 @@ import httpx
 
 from fastapi import HTTPException
 
-from qwen_asr_app import smartclass_service as service
-from qwen_asr_app.smartclass import SmartClassError
+from sonalore_app import smartclass_service as service
+from sonalore_app.smartclass import SmartClassError
 
 reconcile_imports = service.reconcile_imports
 
@@ -79,9 +79,9 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(manager.jobs['lesson'].record.metadata['review_material_ids'], ['asset'])
 
     async def test_vga_decodes_each_segment_and_uses_the_existing_transcript(self):
-        from qwen_asr_app import smartclass_vga
+        from sonalore_app import smartclass_vga
         from tests.test_vga_slides import synthetic_video
-        from qwen_asr_app.course_files import CourseFiles
+        from sonalore_app.course_files import CourseFiles
         from contextlib import contextmanager
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -105,7 +105,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 def emphasis(result, video, **kwargs):
                     self.assertEqual(json.loads(kwargs['transcript'].read_text())['segments'], record.segments)
                     return result
-                with patch('qwen_asr_app.vga_emphasis.apply_emphasis', AsyncMock(side_effect=emphasis)), \
+                with patch('sonalore_app.vga_emphasis.apply_emphasis', AsyncMock(side_effect=emphasis)), \
                      patch.object(CourseFiles, 'import_file', return_value=({'id': 'asset'}, False)) as imported:
                     asset = await smartclass_vga.extract_courseware(sources, record, '课程', threading.Event())
                     self.assertEqual(asset, 'asset')
@@ -175,8 +175,8 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             extract.assert_not_awaited()
 
     async def test_import_group_prefers_matching_courseware_over_vga_and_falls_back_when_missing(self):
-        from qwen_asr_app import material_scope, review_materials as rm
-        from qwen_asr_app.course_files import CourseFiles
+        from sonalore_app import material_scope, review_materials as rm
+        from sonalore_app.course_files import CourseFiles
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             storage_root = root / 'storage'
@@ -218,7 +218,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
                  patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
                  patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
-                 patch('qwen_asr_app.storage.app_settings', settings), \
+                 patch('sonalore_app.storage.app_settings', settings), \
                  patch.object(rm, 'native_page_cache', return_value=fake_pages), \
                  patch.object(material_scope, 'lesson_title_for', return_value=''), \
                  patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
@@ -236,7 +236,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
                  patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
                  patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
-                 patch('qwen_asr_app.storage.app_settings', settings), \
+                 patch('sonalore_app.storage.app_settings', settings), \
                  patch.object(rm, 'native_page_cache', return_value=fake_pages), \
                  patch.object(material_scope, 'lesson_title_for', return_value='第6章 激光器动力学'), \
                  patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \

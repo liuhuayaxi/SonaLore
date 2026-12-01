@@ -1,6 +1,6 @@
 const fs=require('node:fs'),path=require('node:path');
 exports.mount=async function(p,{root,options,source,moduleURL,runtime}){
- const native=fs.readFileSync(process.env.QWEN_ASR_INDEX_FIXTURE||path.join(root,'static/index.html'),'utf8');
+ const native=fs.readFileSync(process.env.SONALORE_INDEX_FIXTURE||path.join(root,'static/index.html'),'utf8');
  const selectors={inference:['#inferenceSettingsGroup','#uploadUseMac'],mineru:['#mineruSettingsGroup'],backup:['section[aria-label="\u65e5\u5e38\u5907\u4efd"]','[data-settings-tab="library"]'],discard:['#discardRecordingButton','#discardRecordingDialog'],continuation:['.continuation-panel']}[options.component];
  await p.setContent('<!doctype html><html><head><meta charset="utf-8"></head><body><main id="testHost"></main><output id="testToast" role="status"></output></body></html>');
  await p.evaluate(({native,selectors,component})=>{

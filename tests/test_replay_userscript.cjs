@@ -72,7 +72,7 @@ function environment(url, tab = {}, loggedIn = false, credentials = true) {
 const target = {url:'https://njupt.smartclass.cn/PlayPages/Video.aspx?NewID='+'a'.repeat(32)+'&SegementID=101',seconds:2542};
 async function request(env, wanted=target) {
   await env.api.attachLocal();
-  env.window.postMessage({channel:'qwenasr-userscript-v1',type:'open',target:wanted,sameTab:true});
+  env.window.postMessage({channel:'sonalore-userscript-v1',type:'open',target:wanted,sameTab:true});
   for (let i=0;i<20 && !env.navigations.length;i++) await Promise.resolve();
   assert.equal(env.navigations.length,1);
   return env.navigations[0];
@@ -92,7 +92,7 @@ async function main() {
   assert.equal(portal.navigations[0],localURL);
   const login=environment(localURL,tab,false);await login.api.attachLocal();
   assert.ok(login.navigations[0].includes('ticket=ST-once'));
-  assert.equal(tab.qwenasrReplayDirect.ticket,undefined);
+  assert.equal(tab.sonaloreReplayDirect.ticket,undefined);
   assert.equal(calls.filter(call=>call[0]==='login').length,1);
   portal = environment('https://njupt.smartclass.cn/Default.aspx',tab,true);
   await portal.api.attachPortal();
@@ -102,7 +102,7 @@ async function main() {
   await portal.api.attachPortal();
   assert.equal(portal.state.time,2542);
   assert.equal(calls.filter(call=>call[0]==='seek').length,2);
-  assert.equal(tab.qwenasrReplayDirect,undefined);
+  assert.equal(tab.sonaloreReplayDirect,undefined);
 
   calls.length=0;
   const second = environment('http://localhost:8765/course/replay');
@@ -110,7 +110,7 @@ async function main() {
   await portal.api.attachPortal();
   portal=environment(target.url,second.tab,true);await portal.api.attachPortal();
   assert.equal(calls.filter(call=>call[0]==='login').length,0);
-  assert.equal(portal.state.time,0);assert.equal(second.tab.qwenasrReplayDirect,undefined);
+  assert.equal(portal.state.time,0);assert.equal(second.tab.sonaloreReplayDirect,undefined);
 
   calls.length=0;
   const denied=environment(localURL,{},false,false);
@@ -118,7 +118,7 @@ async function main() {
   const deniedLogin=environment(portal.navigations[0],denied.tab,false,false);await deniedLogin.api.attachLocal();
   const deniedResult=deniedLogin.messages.filter(message=>message.type==='result').at(-1);
   assert.equal(deniedResult.ok,false);assert.equal(deniedResult.needs_credentials,true);
-  assert.equal(deniedLogin.navigations.length,0);assert.equal(denied.tab.qwenasrReplayDirect,undefined);
+  assert.equal(deniedLogin.navigations.length,0);assert.equal(denied.tab.sonaloreReplayDirect,undefined);
 
   for (const [address, body, missingIdentity] of [
     ['https://njupt.smartclass.cn/401.aspx','',false],
@@ -132,7 +132,7 @@ async function main() {
     if(missingIdentity) delete portal.window.userInfo;
     await portal.api.attachPortal();
     assert.match(calls.find(call=>call[0]==='error')[1],/权限|已删除|不存在/);
-    assert.equal(portal.navigations.length,0);assert.equal(local.tab.qwenasrReplayDirect,undefined);
+    assert.equal(portal.navigations.length,0);assert.equal(local.tab.sonaloreReplayDirect,undefined);
   }
 
   calls.length=0;
@@ -159,7 +159,7 @@ async function main() {
   await portal.api.attachPortal();
   portal=environment(target.url.replace('101','102'),segment.tab,true);await portal.api.attachPortal();
   assert.equal(portal.state.segment,'102');assert.equal(portal.state.time,20);
-  assert.equal(segment.tab.qwenasrReplayDirect,undefined);
+  assert.equal(segment.tab.sonaloreReplayDirect,undefined);
 
   // Manually opened tabs authenticate, then return to their original page.
   const ordinaryURL='https://njupt.smartclass.cn/UserSpace/CourseList.aspx#page=2';
@@ -172,7 +172,7 @@ async function main() {
   const logged=environment('https://njupt.smartclass.cn/Default.aspx',ordinary.tab,true);
   await logged.api.attachPortal();
   assert.deepEqual(logged.navigations,[ordinaryURL]);
-  assert.equal(ordinary.tab.qwenasrReplayDirect,undefined);
+  assert.equal(ordinary.tab.sonaloreReplayDirect,undefined);
   const before=calls.length;
   await environment(ordinaryURL,{},true).api.attachPortal();
   assert.equal(calls.length,before);
@@ -182,7 +182,7 @@ async function main() {
   const rejected=environment('https://njupt.smartclass.cn/Default.aspx',retryTab.tab,false);
   await rejected.api.attachPortal();
   assert.equal(rejected.navigations.length,0);
-  assert.equal(retryTab.tab.qwenasrReplayDirect,undefined);
+  assert.equal(retryTab.tab.sonaloreReplayDirect,undefined);
   for(const bad of ['https://evil.test/','https://njupt.smartclass.cn/SystemSpace/Redirect.aspx?ticket=x',
       'https://njupt.smartclass.cn/Logout.aspx']) {
     assert.throws(()=>ordinary.api.validateTarget({kind:'portal',url:bad}));
@@ -190,13 +190,13 @@ async function main() {
 
   // Source-page messages cannot create arbitrary jobs, and the old multi-tab request is ignored.
   const blocked=environment(localURL);await blocked.api.attachLocal();
-  blocked.handlers[0]({source:{},origin:'https://evil.test',data:{channel:'qwenasr-userscript-v1',type:'open',target,sameTab:true}});
-  blocked.window.postMessage({channel:'qwenasr-userscript-v1',type:'open',target});
+  blocked.handlers[0]({source:{},origin:'https://evil.test',data:{channel:'sonalore-userscript-v1',type:'open',target,sameTab:true}});
+  blocked.window.postMessage({channel:'sonalore-userscript-v1',type:'open',target});
   assert.equal(blocked.navigations.length,0);
   const expired=environment(localURL);await request(expired);
   now+=180001;
   portal=environment(target.url,expired.tab,true);await portal.api.attachPortal();
-  assert.equal(expired.tab.qwenasrReplayDirect,undefined);
+  assert.equal(expired.tab.sonaloreReplayDirect,undefined);
   assert.match(calls.at(-1)[1],/已过期/);
   // Closing a tab discards its only job store; no persistent values or cross-tab listeners are used.
   assert.doesNotMatch(source,/GM_(?:openInTab|getValue|setValue|addValueChangeListener)/);

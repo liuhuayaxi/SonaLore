@@ -2,7 +2,7 @@
 // an older response must never replace characters typed while it was in flight.
 export function createNoteAutosave({onStatus, onSaved}) {
   const documents = new Map();
-  const key = id => `qwen-asr-note-draft-v1:${id}`;
+  const key = id => `sonalore-note-draft-v1:${id}`;
   const dirty = doc => doc.text !== doc.savedInput;
   function persist(doc) {
     try {

@@ -45,21 +45,21 @@ def main():
     from mineru_strategy import choose_local_tier
 
     tier, strategy = choose_local_tier(args.source, settings["tier"])
-    print(f"QWENASR_EFFECTIVE_TIER {tier}", flush=True)
+    print(f"SONALORE_EFFECTIVE_TIER {tier}", flush=True)
     print(json.dumps({"requested_tier": settings["tier"], "effective_tier": tier,
                       "strategy": strategy}, ensure_ascii=False), flush=True)
-    print(f"QwenASR MinerU {version} · tier={tier} · all pages", flush=True)
-    print('QWENASR_STAGE parse', flush=True)
+    print(f"SonaLore MinerU {version} · tier={tier} · all pages", flush=True)
+    print('SONALORE_STAGE parse', flush=True)
     result = parse(args.source, tier=tier, ocr_mode=settings["ocr_mode"],
                    image_analysis=settings["image_analysis"], page_range="all")
     args.output.mkdir(parents=True, exist_ok=True)
-    print('QWENASR_STAGE save', flush=True)
+    print('SONALORE_STAGE save', flush=True)
     result.save(FileBasedDataWriter(str(args.output)))
-    print('QWENASR_STAGE content_list', flush=True)
+    print('SONALORE_STAGE content_list', flush=True)
     content = render_content_list(result.middle_json)
     (args.output / "document_content_list.json").write_text(
         json.dumps(content, ensure_ascii=False), encoding="utf-8")
-    print('QWENASR_STAGE done', flush=True)
+    print('SONALORE_STAGE done', flush=True)
     # llama.cpp/Metal worker threads can still hold a mutex while C++ static
     # destructors run at interpreter exit ("libc++abi ... recursive_mutex lock
     # failed"). Everything is written, so leave without running them.

@@ -8,10 +8,10 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import app
-from qwen_asr_app.ai import AIRequestError
-from qwen_asr_app.note_content import transcript_blocks
-from qwen_asr_app.transcription_assist import verification as verify
-from qwen_asr_app.transcription_assist.routes import active_candidates
+from sonalore_app.ai import AIRequestError
+from sonalore_app.note_content import transcript_blocks
+from sonalore_app.transcription_assist import verification as verify
+from sonalore_app.transcription_assist.routes import active_candidates
 from tests.test_live_recovery import live_record, store_for
 
 CONFIG={'ai':{'correction_provider':{'context_window':131072,'max_output_tokens':8000}}}
@@ -40,11 +40,11 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
         async def upstream(**request):return self.reply(request['payload'])
         async def evidence(r,c,t,**k):return c
         with patch.object(verify,'request_ai_json',side_effect=upstream), \
-             patch('qwen_asr_app.transcription_assist.service.evidence_config',side_effect=evidence):
+             patch('sonalore_app.transcription_assist.service.evidence_config',side_effect=evidence):
             return await verify.verify_corrections(record,CONFIG,**kwargs)
 
     def test_single_pass_finalization_preserves_raw_and_journals_proposals_once(self):
-        from qwen_asr_app.refinement import finalize_corrections
+        from sonalore_app.refinement import finalize_corrections
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory,True)
             original=copy.deepcopy(record.segments)
@@ -60,7 +60,7 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(files,{p.name:p.read_bytes() for p in (record.directory/'.correction-finalizations').glob('*.json')})
 
     async def test_stale_review_settings_still_use_fast_markdown_pipeline_without_transcript_review(self):
-        from qwen_asr_app.batch_ai import build_note_summary
+        from sonalore_app.batch_ai import build_note_summary
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory);order=[]
             async def write(r,c):
@@ -72,8 +72,8 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             # Settings saved before the PDF review was removed must not pick another pipeline.
             config={'note_review_enabled':True,'note_pipeline':'full','note_ai_latex_enabled':True,
                     'ai':{'summary_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high'}}}
-            with patch('qwen_asr_app.fast_note.generate_fast',side_effect=write), \
-                    patch('qwen_asr_app.batch_ai._section_page_links',new=AsyncMock()), \
+            with patch('sonalore_app.fast_note.generate_fast',side_effect=write), \
+                    patch('sonalore_app.batch_ai._section_page_links',new=AsyncMock()), \
                     patch.object(verify,'request_ai_json',new=AsyncMock()) as transcript_review:
                 result=await build_note_summary(record,config)
             self.assertEqual(order,['fast'])
@@ -199,7 +199,7 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
                 if len(ids)>1:raise AIRequestError('output limit',kind='output_truncated')
                 accepted.extend(ids)
                 return self.reply(payload)
-            with patch.object(verify,'request_ai_json',side_effect=upstream),patch('qwen_asr_app.transcription_assist.service.evidence_config',side_effect=retrieve):
+            with patch.object(verify,'request_ai_json',side_effect=upstream),patch('sonalore_app.transcription_assist.service.evidence_config',side_effect=retrieve):
                 await verify.verify_corrections(record,CONFIG)
             self.assertEqual(attempts,[3,1,2,1,1])
             self.assertEqual(len(accepted),3);self.assertEqual(len(set(accepted)),3)

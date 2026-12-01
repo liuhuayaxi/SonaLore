@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # One global MinerU (uv tool) with models in its default home ~/.mineru/models,
-# shared by QwenASR and every other program that calls `mineru`.
+# shared by SonaLore and every other program that calls `mineru`.
 UV="$(command -v uv || true)"
 if [ -z "$UV" ] && [ -x /opt/homebrew/bin/uv ]; then UV=/opt/homebrew/bin/uv; fi
 if [ -z "$UV" ]; then echo '请先安装 uv：https://docs.astral.sh/uv/'; exit 1; fi

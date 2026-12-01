@@ -5,7 +5,7 @@ import sys
 
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
-from qwen_asr_app.model_setup import requirements_path
+from sonalore_app.model_setup import requirements_path
 mismatches = []
 for line in requirements_path().read_text().splitlines():
     if not line or line.startswith('#'):

@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.knowledge.ingest import CourseIngestor
-from qwen_asr_app.knowledge.store import KnowledgeStore
-from qwen_asr_app.knowledge.task_adapter import IntelligenceTasks
-from qwen_asr_app.task_center import group_tasks, needs_attention, task_counts, task_center_router
+from sonalore_app.knowledge.ingest import CourseIngestor
+from sonalore_app.knowledge.store import KnowledgeStore
+from sonalore_app.knowledge.task_adapter import IntelligenceTasks
+from sonalore_app.task_center import group_tasks, needs_attention, task_counts, task_center_router
 
 
 def task(ident, status, **extra):
@@ -113,7 +113,7 @@ class ExactRecoveryTests(unittest.TestCase):
         self.source_id = 'rec_lesson_raw'
         contract = {'model': 'test', 'dimension': 2}
         embedder = SimpleNamespace(contract=contract, encode_documents=lambda texts: [[1., 0.] for _ in texts])
-        from qwen_asr_app.knowledge.chunking import Chunk
+        from sonalore_app.knowledge.chunking import Chunk
         ingestor = CourseIngestor(SimpleNamespace(), None, None, self.store)
         ingestor._sync_single_source({'source_id': self.source_id, 'course_id': 'course', 'category': '数学',
             'lesson_id': 'lesson', 'title': '转写', 'kind': '录音', 'origin': 'original',
@@ -216,14 +216,14 @@ class FilteredFeedTests(unittest.IsolatedAsyncioTestCase):
                 actions.append(payload)
                 return {'ok': True}
             api = FastAPI()
-            with patch('qwen_asr_app.task_center.PRIVATE_ROOT', root), \
-                 patch('qwen_asr_app.task_center.discover_courses'), \
-                 patch('qwen_asr_app.task_center.course_tasks', return_value=[queue]):
+            with patch('sonalore_app.task_center.PRIVATE_ROOT', root), \
+                 patch('sonalore_app.task_center.discover_courses'), \
+                 patch('sonalore_app.task_center.course_tasks', return_value=[queue]):
                 api.include_router(task_center_router(lambda **kwargs: tasks, ai_action, courses, SimpleNamespace(jobs={})))
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
                     feed = (await client.get('/api/tasks')).json()
                     response = await client.post('/api/tasks/action', json={'id': 'summary:lesson', 'action': 'retry'},
-                                                 headers={'X-QwenASR-Client': 'task-center'})
+                                                 headers={'X-SonaLore-Client': 'task-center'})
             self.assertEqual(feed['counts']['all'], 3)
             self.assertEqual({t['id'] for t in feed['tasks']}, {'summary:lesson', 'summary:other', 'course_queue'})
             self.assertEqual({g['id'] for g in feed['groups']}, {'recording:lesson', 'recording:other'})
@@ -241,9 +241,9 @@ class FilteredFeedTests(unittest.IsolatedAsyncioTestCase):
                          course_items=[{'id': 'queue-a', 'recording_id': 'lesson', 'course': '数学', 'state': 'running'},
                                        {'id': 'queue-b', 'recording_id': 'other', 'course': '物理', 'state': 'interrupted'}])
             api = FastAPI()
-            with patch('qwen_asr_app.task_center.PRIVATE_ROOT', root), \
-                 patch('qwen_asr_app.task_center.discover_courses'), \
-                 patch('qwen_asr_app.task_center.course_tasks', return_value=[queue]):
+            with patch('sonalore_app.task_center.PRIVATE_ROOT', root), \
+                 patch('sonalore_app.task_center.discover_courses'), \
+                 patch('sonalore_app.task_center.course_tasks', return_value=[queue]):
                 api.include_router(task_center_router(lambda **kwargs: tasks, None, courses, SimpleNamespace(jobs={})))
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
                     response = await client.get('/api/tasks', params={'category': '数学'})
@@ -261,13 +261,13 @@ class RetryCurrentFailuresTests(unittest.IsolatedAsyncioTestCase):
         courses = SimpleNamespace(store=SimpleNamespace(
             settings=SimpleNamespace(categories=['数学', '物理'], storage_root=root), list=lambda category: []), tasks={})
         api = FastAPI()
-        with patch('qwen_asr_app.task_center.PRIVATE_ROOT', root), \
-             patch('qwen_asr_app.task_center.discover_courses'), \
-             patch('qwen_asr_app.task_center.course_tasks', return_value=queue or []):
+        with patch('sonalore_app.task_center.PRIVATE_ROOT', root), \
+             patch('sonalore_app.task_center.discover_courses'), \
+             patch('sonalore_app.task_center.course_tasks', return_value=queue or []):
             api.include_router(task_center_router(lambda **kwargs: tasks, ai_action, courses,
                                                  SimpleNamespace(jobs={}), intelligence_tasks=intelligence))
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
-                return await client.post('/api/tasks/retry-failed', headers={'X-QwenASR-Client': 'task-center'})
+                return await client.post('/api/tasks/retry-failed', headers={'X-SonaLore-Client': 'task-center'})
 
     async def test_only_actual_failure_retries_among_review_pending_recovered_and_queue_context(self):
         failed = task('summary:lesson', 'failed', error='连接中断', recording_title='第一堂课')
@@ -285,7 +285,7 @@ class RetryCurrentFailuresTests(unittest.IsolatedAsyncioTestCase):
         inputs = [failed, review, pending, blocked]
         before = copy.deepcopy([inputs, recovered, queue])
         ai_action, knowledge_action, course_action = AsyncMock(return_value={'ok': True}), AsyncMock(), AsyncMock()
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.task_center.course_action', course_action):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.task_center.course_action', course_action):
             response = await self.request_retry(Path(raw), inputs, ai_action, [queue],
                 SimpleNamespace(tasks=lambda: [recovered], action=knowledge_action))
         self.assertEqual(response.status_code, 200)
@@ -320,7 +320,7 @@ class RetryCurrentFailuresTests(unittest.IsolatedAsyncioTestCase):
                      course_items=[{'id': 'first', 'course': '数学', 'state': 'interrupted'},
                                    {'id': 'second', 'course': '数学', 'state': 'interrupted'}])
         course_action = AsyncMock(return_value={'started': True})
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.task_center.course_action', course_action):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.task_center.course_action', course_action):
             response = await self.request_retry(Path(raw), [], AsyncMock(), [queue])
         self.assertEqual((response.json()['requested'], response.json()['accepted']), (1, 1))
         self.assertEqual(response.json()['results'][0]['id'], 'course_queue')

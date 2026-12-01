@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), DAYS = 3;
   const checked = new Set(), seen = new Set();
   let data = null, loading = false, loaded = false;
-  const HEADERS = {'Content-Type': 'application/json', 'X-QwenASR-Client': 'smartclass'};
+  const HEADERS = {'Content-Type': 'application/json', 'X-SonaLore-Client': 'smartclass'};
   const REASONS = {user_lesson: '已手动隐藏此课次', user_course: '已隐藏整门课', rule: '按规则跳过', local_recording: '已有本地录音'};
   async function api(path, options) {
     const r = await fetch(path, {...options, signal: globalThis.AbortSignal?.timeout?.(120000)});

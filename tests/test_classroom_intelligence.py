@@ -15,15 +15,15 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.ai_secrets import AISecretStore
-from qwen_asr_app.classroom_chat import (
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.ai_secrets import AISecretStore
+from sonalore_app.classroom_chat import (
     DEFAULT_PROVIDER,
     build_question,
     chat_settings,
     classroom_chat_router,
 )
-from qwen_asr_app.classroom_intelligence import (
+from sonalore_app.classroom_intelligence import (
     DEFAULT_INTELLIGENCE_PROVIDER,
     ClassroomIntelligenceService,
     ClassroomNoteStore,
@@ -34,8 +34,8 @@ from qwen_asr_app.classroom_intelligence import (
     save_intelligence_settings,
     verify_claims,
 )
-from qwen_asr_app.classroom_intelligence.export import export_notes_markdown
-from qwen_asr_app.classroom_intelligence.store import read_notes_doc, save_notes_doc
+from sonalore_app.classroom_intelligence.export import export_notes_markdown
+from sonalore_app.classroom_intelligence.store import read_notes_doc, save_notes_doc
 
 
 class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
@@ -223,7 +223,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             return ai_response
 
         service = ClassroomIntelligenceService(self.store, self.knowledge, self.preferences, self.secrets, self.live_sessions)
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', slow_ai):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', slow_ai):
             await service._run_enhancement(self.record, note_id, force=True)
 
         # Check note status: content MUST NOT be overwritten! It stays suggestion only.
@@ -531,7 +531,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             },
         }, ensure_ascii=False)
 
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_result)):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_result)):
             regen_res = await self.client.post(
                 f'/api/scribbles/{notes[0]["id"]}/action',
                 json={'action': 'regenerate'},
@@ -548,7 +548,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
     # 9. Independent settings default gemini-4-hydrogen-medium and PUT validation
     async def test_independent_settings(self):
         settings_file = self.root / 'custom-intel-settings.json'
-        with patch('qwen_asr_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
+        with patch('sonalore_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
             initial = get_intelligence_settings()
             self.assertEqual(initial['provider']['model'], 'gemini-4-hydrogen-medium')
             self.assertEqual(initial['provider']['transport'], 'agy_cli')
@@ -700,7 +700,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             },
         }, ensure_ascii=False)
 
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
             await service._run_enhancement(self.record, note_id, force=True)
 
         # Verify lesson_id=None was used, not lesson_id=record_id
@@ -786,7 +786,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
         settings_file = self.root / 'corrupted-intel-settings.json'
         settings_file.write_text('{"provider": "NOT_A_DICT_MALFORMED_DATA}', encoding='utf-8')
 
-        with patch('qwen_asr_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
+        with patch('sonalore_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
             res = await self.client.get('/api/intelligence/settings')
             self.assertEqual(res.status_code, 500)
             self.assertIn('已保留原配置', res.text)
@@ -796,7 +796,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
     # 17. Regression: API key is never written to settings JSON on disk
     async def test_api_key_never_stored_on_disk(self):
         settings_file = self.root / 'secure-intel-settings.json'
-        with patch('qwen_asr_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
+        with patch('sonalore_app.classroom_intelligence.settings.intelligence_settings_path', return_value=settings_file):
             res = await self.client.put(
                 '/api/intelligence/settings',
                 json={
@@ -818,7 +818,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('api_key', disk_content)
 
             # Secret store must have it bound to chat mode
-            from qwen_asr_app.classroom_intelligence.settings import intelligence_secret_store
+            from sonalore_app.classroom_intelligence.settings import intelligence_secret_store
         self.assertEqual(intelligence_secret_store.get('chat', 'https://api.openai.com/v1'), 'secret-super-key-999')
         self.assertEqual(self.secrets.get('chat', 'https://api.openai.com/v1'), '')
 
@@ -878,7 +878,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
         }, ensure_ascii=False)
 
         service = ClassroomIntelligenceService(self.store, self.knowledge, self.preferences, self.secrets, self.live_sessions)
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
             await service._run_enhancement(self.record, note_id, force=True)
 
         store = ClassroomNoteStore(self.record)
@@ -997,7 +997,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             return ai_response
 
         service = ClassroomIntelligenceService(self.store, self.knowledge, self.preferences, self.secrets, self.live_sessions)
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', slow_ai):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', slow_ai):
             await service._run_enhancement(self.record, note_id, force=True)
 
         store = ClassroomNoteStore(self.record)
@@ -1054,7 +1054,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
         }, ensure_ascii=False)
 
         service = ClassroomIntelligenceService(self.store, self.knowledge, self.preferences, self.secrets, self.live_sessions)
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
             await service._run_enhancement(self.record, note_id, force=True)
 
         n_enhanced = await store.get_note(note_id)
@@ -1147,7 +1147,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
         }, ensure_ascii=False)
 
         service = ClassroomIntelligenceService(self.store, self.knowledge, self.preferences, self.secrets, self.live_sessions)
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', AsyncMock(return_value=ai_res)):
             await service._run_enhancement(self.record, note_id, force=True)
 
         store = ClassroomNoteStore(self.record)
@@ -1171,7 +1171,7 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             return ai_res
 
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text', count_call):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text', count_call):
             await service._run_enhancement(self.record, note_id, force=False)
 
         self.assertEqual(call_count, 0)  # Suppressed!

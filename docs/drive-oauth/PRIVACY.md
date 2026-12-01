@@ -2,7 +2,7 @@
 
 更新日期：2026-10-18
 
-本说明适用于 QwenASR 的 Google Drive 个人备份模块。
+本说明适用于 SonaLore 的 Google Drive 个人备份模块。
 
 ## 访问和用途
 

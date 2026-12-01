@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from qwen_asr_app.model_runtime import ModelManager
+from sonalore_app.model_runtime import ModelManager
 
 
 def ignore_termination(ready):
@@ -83,7 +83,7 @@ class ModelProcessTests(unittest.TestCase):
 
     def test_new_process_is_not_spawned_if_previous_process_did_not_exit(self):
         manager, worker, _ = process_double(kill_works=False)
-        with patch("qwen_asr_app.model_runtime.mp.get_context") as context:
+        with patch("sonalore_app.model_runtime.mp.get_context") as context:
             with self.assertRaises(RuntimeError):
                 manager._start_worker_sync()
             context.assert_not_called()

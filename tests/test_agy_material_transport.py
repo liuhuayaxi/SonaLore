@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from tests.agy_fixtures import available_material_sandbox
 
-from qwen_asr_app.agy_cli import _error_kind
-from qwen_asr_app.agy_materials import MaterialSessionError, communicate, request_materials, retry_materials, sandbox_profile, parse_json
+from sonalore_app.agy_cli import _error_kind
+from sonalore_app.agy_materials import MaterialSessionError, communicate, request_materials, retry_materials, sandbox_profile, parse_json
 
 
 PROVIDER={'transport':'agy_cli','context_window':256000,'cli_model':'gemini-3.8-flash-high'}
@@ -50,8 +50,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         events=[{'event':'result','result':{'status':'FAILED','error':'Authentication failed or timed out'}}]
         stderr=b'fork/exec /usr/bin/security: operation not permitted'
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(events,stderr=stderr,exit_code=1)):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(events,stderr=stderr,exit_code=1)):
             with self.assertRaises(MaterialSessionError) as error:
                 await request_materials('synthetic',Path(raw),PROVIDER)
             self.assertEqual(error.exception.kind,'material_sandbox_auth')
@@ -65,8 +65,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             path.write_text('synthetic-private-auth-data\nfork/exec /usr/bin/security: operation not permitted')
             return child(events,exit_code=1)
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',side_effect=launch):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',side_effect=launch):
             with self.assertRaises(MaterialSessionError) as error:
                 await request_materials('synthetic',Path(raw),PROVIDER)
             self.assertEqual(error.exception.kind,'material_sandbox_auth')
@@ -81,9 +81,9 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             folder=Path(raw)
             success=child([{'event':'init','conversation_id':'new-session'},
                 {'event':'result','result':{'status':'SUCCESS','response':'{"images":[]}'}}])
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-                 patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',side_effect=[child(stderr=failure.encode(),exit_code=1),success]) as run, \
-                 patch('qwen_asr_app.agy_cli.asyncio.sleep',new=AsyncMock()):
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+                 patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',side_effect=[child(stderr=failure.encode(),exit_code=1),success]) as run, \
+                 patch('sonalore_app.agy_cli.asyncio.sleep',new=AsyncMock()):
                 text,receipt=await request_materials('synthetic',folder,PROVIDER)
             self.assertEqual(text,'{"images":[]}');self.assertEqual(receipt['session_id'],'new-session')
             self.assertEqual(run.await_count,2)
@@ -96,17 +96,17 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             folder=Path(raw);checkpoint=folder/'figure-reading-previous.json';checkpoint.write_text('previous success')
             transient=lambda:MaterialSessionError('temporary',kind='network_transport',retriable=True)
-            with patch('qwen_asr_app.agy_materials.request_materials',side_effect=[transient(),('complete',{'session_id':'new'})]) as call, \
-                 patch('qwen_asr_app.agy_materials.asyncio.sleep',new=AsyncMock()):
+            with patch('sonalore_app.agy_materials.request_materials',side_effect=[transient(),('complete',{'session_id':'new'})]) as call, \
+                 patch('sonalore_app.agy_materials.asyncio.sleep',new=AsyncMock()):
                 self.assertEqual((await retry_materials('synthetic',folder,PROVIDER,label='figure-reading'))[0],'complete')
                 self.assertEqual(call.await_count,2)
-            with patch('qwen_asr_app.agy_materials.request_materials',side_effect=lambda *a,**k:(_ for _ in ()).throw(transient())) as call, \
-                 patch('qwen_asr_app.agy_materials.asyncio.sleep',new=AsyncMock()):
+            with patch('sonalore_app.agy_materials.request_materials',side_effect=lambda *a,**k:(_ for _ in ()).throw(transient())) as call, \
+                 patch('sonalore_app.agy_materials.asyncio.sleep',new=AsyncMock()):
                 with self.assertRaises(MaterialSessionError) as caught:await retry_materials('synthetic',folder,PROVIDER)
                 self.assertEqual(call.await_count,3);self.assertFalse(caught.exception.retriable)
             self.assertEqual(checkpoint.read_text(),'previous success')
             for kind in ['provider_auth','material_tool_violation','output_truncated']:
-                with patch('qwen_asr_app.agy_materials.request_materials',side_effect=MaterialSessionError('rejected',kind=kind,retriable=True)) as call:
+                with patch('sonalore_app.agy_materials.request_materials',side_effect=MaterialSessionError('rejected',kind=kind,retriable=True)) as call:
                     with self.assertRaises(MaterialSessionError):await retry_materials('synthetic',folder,PROVIDER)
                     self.assertEqual(call.await_count,1)
 
@@ -119,8 +119,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             for missing in (False,True):
                 events=[{'event':'init','conversation_id':'large-session'},*(reads[:-1] if missing else reads),
                     {'event':'result','result':{'status':'SUCCESS','response':'review complete'}}]
-                with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-                     patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(events)):
+                with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+                     patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(events)):
                     call=request_materials('Review all images sequentially',folder,{**PROVIDER,'context_window':1048576},
                         read_paths=images,require_images=images)
                     if missing:
@@ -130,13 +130,13 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(len(receipt['viewed_files']),25)
 
     async def test_material_prompt_preserves_pdf_glyphs_in_the_wire_request(self):
-        from qwen_asr_app.agy_input import JSON_REQUEST_HEADER
+        from sonalore_app.agy_input import JSON_REQUEST_HEADER
         process=child([{'event':'init','conversation_id':'synthetic-wire-request'},
                        {'event':'result','result':{'status':'SUCCESS','response':'complete'}}])
         instructions='核对 native_page_text：R=0.9\u200b；原始字形\ue020\uf8eb；不得省略公式。'
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             await request_materials(instructions,Path(raw),PROVIDER)
         wire=json.loads(process.stdin.write.call_args.args[0])['message']['content']
         original=json.loads(wire[len(JSON_REQUEST_HEADER):])['request']
@@ -153,8 +153,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
     async def vision_attempt(self,folder,events,schema):
         process=child(events)
         images=[folder/'page-021.png',folder/'page-022.png']
-        with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+        with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             return await request_materials('synthetic two-page review',folder,PROVIDER,
                 read_paths=images,require_images=images,schema=schema)
 
@@ -193,7 +193,7 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             folder=Path(raw).resolve();schema,events,expected=self.finish_recovery_fixture(folder)
             empty=[events[0],{'event':'result','result':{'status':'SUCCESS','response':''}}]
-            with patch('qwen_asr_app.agy_session.read_session',return_value={'events':events}) as restore:
+            with patch('sonalore_app.agy_session.read_session',return_value={'events':events}) as restore:
                 text,receipt=await self.vision_attempt(folder,empty,schema)
             self.assertEqual(json.loads(text),expected)
             self.assertEqual(len(receipt['viewed_files']),2)
@@ -205,10 +205,10 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             folder=Path(raw).resolve();schema,events,expected=self.finish_recovery_fixture(folder)
             failed=[events[0],{'event':'result','result':{'status':'FAILED','error':'exceeded the output token limit'}}]
-            with patch('qwen_asr_app.agy_session.output_limit_before_failure',return_value=True), \
-                 patch('qwen_asr_app.agy_session.read_session',return_value={'events':events}) as restore, \
-                 patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-                 patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(failed,stderr=b'ordinary warning',exit_code=1)):
+            with patch('sonalore_app.agy_session.output_limit_before_failure',return_value=True), \
+                 patch('sonalore_app.agy_session.read_session',return_value={'events':events}) as restore, \
+                 patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+                 patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=child(failed,stderr=b'ordinary warning',exit_code=1)):
                 text,receipt=await request_materials('synthetic',folder,PROVIDER,schema=schema,
                     read_paths=[folder/'page-021.png',folder/'page-022.png'],require_images=[folder/'page-021.png',folder/'page-022.png'])
             self.assertEqual(json.loads(text),expected)
@@ -256,9 +256,9 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             folder=Path(raw).resolve()
             process=child([{'event':'init','conversation_id':'synthetic-interruption'},
                            {'event':'result','result':{'status':'FAILED','error':'interrupted'}}])
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-                 patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process), \
-                 patch('qwen_asr_app.agy_session.read_session') as restore:
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+                 patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process), \
+                 patch('sonalore_app.agy_session.read_session') as restore:
                 with self.assertRaises(MaterialSessionError) as caught:
                     await request_materials('资料'*50000,folder,PROVIDER)
             restore.assert_not_called()
@@ -266,7 +266,7 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(caught.exception.retriable)
 
     def test_terminated_material_child_is_retryable(self):
-        from qwen_asr_app.agy_materials import _material_failure
+        from sonalore_app.agy_materials import _material_failure
         failure=_material_failure('',returncode=-15)
         self.assertEqual(failure.kind,'network_transport')
         self.assertTrue(failure.retriable)
@@ -275,7 +275,7 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         for code in (0,1):
             with self.subTest(exit_code=code),tempfile.TemporaryDirectory() as raw:
                 process=child(exit_code=code)
-                with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'),patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+                with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
                     with self.assertRaises(MaterialSessionError) as caught:
                         await request_materials('synthetic',Path(raw),PROVIDER)
                 self.assertEqual(caught.exception.kind,'provider_unavailable')
@@ -284,7 +284,7 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(receipt['viewed_files'],[]);self.assertEqual(receipt['status'],'unreviewed')
 
     def test_permanent_failures_do_not_become_retryable_silent_exits(self):
-        from qwen_asr_app.agy_materials import _material_failure
+        from sonalore_app.agy_materials import _material_failure
         for detail in ('HTTP 401 invalid_grant','quota exceeded','unknown flag --schema','sandbox_apply: denied'):
             with self.subTest(detail=detail):self.assertFalse(_material_failure(detail,returncode=1).retriable)
 
@@ -314,8 +314,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         process=child([{'event':'init','conversation_id':'synthetic-oauth-refresh'},
             {'event':'result','result':{'status':'FAILED','error':detail}}])
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             folder=Path(raw)
             with self.assertRaises(MaterialSessionError) as caught:await request_materials('synthetic',folder,PROVIDER)
             self.assertEqual(caught.exception.kind,'network_transport');self.assertTrue(caught.exception.retriable)
@@ -349,8 +349,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             folder=Path(raw).resolve()
             process=child(stderr=b'sandbox-exec: sandbox_apply: Operation not permitted\nprivate-diagnostic',exit_code=71)
             process.stdin.drain.side_effect=BrokenPipeError(32,'Broken pipe')
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-                 patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+                 patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
                 with self.assertRaises(MaterialSessionError) as caught:
                     await request_materials('synthetic',folder,PROVIDER)
             self.assertEqual(caught.exception.kind,'material_sandbox_unavailable')
@@ -367,8 +367,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
             stderr=b'generic shutdown',exit_code=1)
         process.stdin.write.side_effect=ConnectionResetError()
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             with self.assertRaises(MaterialSessionError) as caught:
                 await request_materials('synthetic',Path(raw),PROVIDER)
         self.assertEqual(caught.exception.kind,'provider_auth')
@@ -379,8 +379,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         process=child([{'event':'result','result':{'status':'FAILED',
             'error':'The stream was interrupted. Please continue the task you were working on.'}}])
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             with self.assertRaises(MaterialSessionError) as caught:
                 await request_materials('synthetic',Path(raw),PROVIDER)
         self.assertEqual(caught.exception.kind,'network_transport')
@@ -391,9 +391,9 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         async def block():await asyncio.Event().wait()
         process.stdin.drain=AsyncMock(side_effect=block)
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.timeout_seconds',return_value=.02), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.timeout_seconds',return_value=.02), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             with self.assertRaises(MaterialSessionError) as caught:
                 await asyncio.wait_for(request_materials('synthetic',Path(raw),PROVIDER),1)
         self.assertEqual(caught.exception.kind,'network_read_timeout')
@@ -405,8 +405,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         async def block():entered.set();await asyncio.Event().wait()
         process.stdin.drain=AsyncMock(side_effect=block)
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             task=asyncio.create_task(request_materials('synthetic',Path(raw),PROVIDER))
             await asyncio.wait_for(entered.wait(), 1);task.cancel()
             with self.assertRaises(asyncio.CancelledError):await task
@@ -416,8 +416,8 @@ class MaterialTransportTests(unittest.IsolatedAsyncioTestCase):
         process=child([{'event':'init','conversation_id':'synthetic-session'},
             {'event':'result','result':{'status':'SUCCESS','response':'passed'}}],exit_code=1)
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
+             patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process):
             with self.assertRaises(MaterialSessionError):
                 await request_materials('synthetic',Path(raw),PROVIDER)
 
@@ -427,7 +427,7 @@ if __name__=='__main__':unittest.main()
 
 class RegionFailureMessageTests(unittest.TestCase):
     def test_region_rejection_names_the_network_exit_not_the_account(self):
-        from qwen_asr_app.agy_materials import _material_failure
+        from sonalore_app.agy_materials import _material_failure
         error = _material_failure('E1022 session.go:273] FAILED_PRECONDITION (code 400): User location is not supported for the API use.', returncode=3)
         self.assertEqual(error.kind, 'provider_region')
         self.assertFalse(error.retriable)
@@ -453,8 +453,8 @@ class RegionReceiptTests(unittest.IsolatedAsyncioTestCase):
         process = child([{'event': 'result', 'result': {'status': 'FAILED', 'error': detail}}],
                         stderr=detail.encode(), exit_code=3)
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_materials.executable', return_value='/usr/bin/true'), \
-             patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec', return_value=process):
+             patch('sonalore_app.agy_materials.executable', return_value='/usr/bin/true'), \
+             patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec', return_value=process):
             folder = Path(raw)
             with self.assertRaises(MaterialSessionError) as caught:
                 await request_materials('synthetic private prompt', folder, PROVIDER)

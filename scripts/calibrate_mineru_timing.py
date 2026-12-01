@@ -10,8 +10,8 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qwen_asr_app.inference_providers import inference_settings
-from qwen_asr_app.mineru_timing import MineruTiming, TimingHistory, PHASES
+from sonalore_app.inference_providers import inference_settings
+from sonalore_app.mineru_timing import MineruTiming, TimingHistory, PHASES
 
 
 def replay(rows, config, history):

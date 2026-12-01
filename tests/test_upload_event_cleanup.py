@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock
 
-from qwen_asr_app.upload_jobs import UploadJobs
+from sonalore_app.upload_jobs import UploadJobs
 
 
 class UploadEventCleanupTests(unittest.IsolatedAsyncioTestCase):

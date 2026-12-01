@@ -7,10 +7,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app import agy_cli
-from qwen_asr_app.ai import AIRequestError
-from qwen_asr_app.agy_lesson_session import LessonSession, current
-from qwen_asr_app.agy_session import last_turn, SessionEvidenceError, read_session
+from sonalore_app import agy_cli
+from sonalore_app.ai import AIRequestError
+from sonalore_app.agy_lesson_session import LessonSession, current
+from sonalore_app.agy_session import last_turn, SessionEvidenceError, read_session
 
 BIG = 'transcript ' * 400
 SID = '1a62490d-9818-4545-a84c-f4ecfcf6363a'
@@ -120,14 +120,14 @@ if __name__ == '__main__':
 class ChunkSizeTests(unittest.TestCase):
     def test_cjk_prompt_uses_few_large_files_within_view_limit(self):
         import tempfile
-        from qwen_asr_app.agy_cli import _file_prompt, FILE_INPUT_CHARS
+        from sonalore_app.agy_cli import _file_prompt, FILE_INPUT_CHARS
         prompt = '课堂转写内容' * 22000  # 132k CJK characters (~400 KB)
         with tempfile.TemporaryDirectory() as raw:
             _, request = _file_prompt(prompt, Path(raw))
             files = sorted(request.glob('input-*.json'))
             self.assertLessEqual(len(files), 11)
             self.assertTrue(all(len(f.read_text()) <= FILE_INPUT_CHARS + 800 for f in files))
-            from qwen_asr_app.agy_cli import READ_FILE_BYTE_LIMIT
+            from sonalore_app.agy_cli import READ_FILE_BYTE_LIMIT
             self.assertTrue(all(f.stat().st_size < READ_FILE_BYTE_LIMIT for f in files))
 
     def test_same_value_under_another_field_name_is_referenced(self):

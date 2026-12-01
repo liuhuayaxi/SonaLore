@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pymupdf
 
-from qwen_asr_app import courseware_publish as cp
-from qwen_asr_app.sharingnotes_courseware import CoursewareSource, material_id
-from qwen_asr_app.sharingnotes_export import export_note
-from qwen_asr_app.sharingnotes_mock_api import MockPublishAPI
-from qwen_asr_app.sharingnotes_publish import AutoPublisher, Publisher, PublishError, PublishState, build_upsert
+from sonalore_app import courseware_publish as cp
+from sonalore_app.sharingnotes_courseware import CoursewareSource, material_id
+from sonalore_app.sharingnotes_export import export_note
+from sonalore_app.sharingnotes_mock_api import MockPublishAPI
+from sonalore_app.sharingnotes_publish import AutoPublisher, Publisher, PublishError, PublishState, build_upsert
 from tests.test_sharingnotes_publish import CONTRACT, COURSE, FIGURE, png, session
 
 ASSET = 'c' * 32
@@ -222,7 +222,7 @@ class CoursewareTests(unittest.TestCase):
         self.assertEqual(self.publish(value)['status'], 'invalid')
 
     def test_link_review_and_conversion_wake_the_auto_publisher(self):
-        from qwen_asr_app import section_pages as sp
+        from sonalore_app import section_pages as sp
         auto = AutoPublisher(None)
         auto.publisher = Publisher(self.api, [COURSE], self.state)
         auto.mark([str(sp.LINKS / 'rec-9.json')])

@@ -226,7 +226,7 @@ export function createLibraryTools({getSession, openRecord, saveNote, renderNote
   $('librarySearch').addEventListener('input', () => { clearTimeout(queryTimer); queryTimer=setTimeout(() => search(), 250); });
   $('libraryCategory').addEventListener('change', () => search());
   $('libraryChapter')?.addEventListener('change', () => search());
-  document.addEventListener('qwenasr:library-filters', () => {if ($('librarySearch').value.trim()) search();});
+  document.addEventListener('sonalore:library-filters', () => {if ($('librarySearch').value.trim()) search();});
   $('moreLibraryMatches').addEventListener('click', () => search(true));
   $('openNoteVersions').addEventListener('click', async () => {
     finishEditing(); if (!await saveNote()) return;

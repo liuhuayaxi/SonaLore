@@ -5,8 +5,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from qwen_asr_app.yuketang.service import YuketangService
-from qwen_asr_app.yuketang.store import BankStore, now_iso
+from sonalore_app.yuketang.service import YuketangService
+from sonalore_app.yuketang.store import BankStore, now_iso
 
 HOUR = 3600
 

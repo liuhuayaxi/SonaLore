@@ -8,10 +8,10 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app.inference_providers import DEFAULTS, InferenceSettings, normalize
-from qwen_asr_app.knowledge.settings import embedding_contract, DEFAULTS as KNOWLEDGE
-from qwen_asr_app.review_materials import safe_path, extract_image, bind_markdown_images,lesson_precedes
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.inference_providers import DEFAULTS, InferenceSettings, normalize
+from sonalore_app.knowledge.settings import embedding_contract, DEFAULTS as KNOWLEDGE
+from sonalore_app.review_materials import safe_path, extract_image, bind_markdown_images,lesson_precedes
+from sonalore_app.storage import RecordingRecord
 
 spec=importlib.util.spec_from_file_location('classroom_test',Path(__file__).resolve().parents[1]/'ai-infer-node/server/classroom.py')
 node=importlib.util.module_from_spec(spec);spec.loader.exec_module(node)
@@ -88,7 +88,7 @@ class AssetTests(unittest.TestCase):
             note=record.metadata['ai_note_summary']
             self.assertEqual((note['summary'],note['review_package'],note['source']),('new','.review-notes/old','edited'))
             self.assertNotIn('review_warning',note)  # a manual edit needs no PDF re-export or review
-            from qwen_asr_app.note_history import versions,read_version
+            from sonalore_app.note_history import versions,read_version
             old=read_version(record,versions(record)[0]['id'])
             self.assertEqual(old['review_package'],'.review-notes/old')
 
@@ -101,7 +101,7 @@ class RoutingTests(unittest.TestCase):
         contract=embedding_contract(KNOWLEDGE);worker.verify_contract(contract)
         for key,value in [('revision','old'),('dimension',3),('pooling','mean'),('query_instruction','other'),('compute_dtype','float32')]:
             with self.subTest(key=key),self.assertRaises(ValueError):worker.verify_contract({**contract,key:value})
-        from qwen_asr_app.knowledge.reranking import CONTRACT
+        from sonalore_app.knowledge.reranking import CONTRACT
         self.assertEqual(worker.RERANK_CONTRACT,CONTRACT)
     def test_power_saving_enforces_both_remote_only_and_snapshot_is_immutable(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -114,19 +114,19 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(settings.for_task('asr',snapshot)['asr_provider'],'remote_only')
 
     def test_new_upload_cannot_use_stale_browser_local_override_in_power_mode(self):
-        from qwen_asr_app.upload_jobs import UploadJobs
+        from sonalore_app.upload_jobs import UploadJobs
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw);settings=InferenceSettings(root/'routing.json');settings.save({**DEFAULTS,'classroom_power_saving':True})
             jobs=UploadJobs(None,None,lambda value:value,lambda _:None)
             jobs.root=root/'uploads';jobs.path=jobs.root/'jobs.json';jobs.schedule=lambda *args:None
             source=root/'audio.wav';source.write_bytes(b'preserved audio')
-            with patch('qwen_asr_app.inference_providers.inference_settings',settings):
+            with patch('sonalore_app.inference_providers.inference_settings',settings):
                 job=jobs.create(source,'audio.wav',{'inference_settings':{'asr_provider':'local','mineru_provider':'local'}})
             self.assertEqual(job['config']['inference_settings']['asr_provider'],'remote_only')
             self.assertTrue(job['config']['inference_settings']['classroom_power_saving'])
 
     def test_replay_resume_uses_original_provider_snapshot(self):
-        from qwen_asr_app.course_stream import CourseStreamJob
+        from sonalore_app.course_stream import CourseStreamJob
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw);record=RecordingRecord(root,{'id':'sample-course','course_stream':{'chunks':[],
                 'inference_settings':{**DEFAULTS,'asr_provider':'remote_only'}}})
@@ -134,21 +134,21 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(job.config['inference_settings']['asr_provider'],'remote_only')
 
     def test_power_saving_never_constructs_local_embedder(self):
-        from qwen_asr_app.knowledge.embeddings import get_embedder,close_embedder
-        with patch('qwen_asr_app.inference_providers.inference_settings.for_task',return_value={**DEFAULTS,'knowledge_provider':'remote_only'}),patch('qwen_asr_app.knowledge.embeddings.LocalEmbedder') as local:
+        from sonalore_app.knowledge.embeddings import get_embedder,close_embedder
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',return_value={**DEFAULTS,'knowledge_provider':'remote_only'}),patch('sonalore_app.knowledge.embeddings.LocalEmbedder') as local:
             close_embedder();embedder=get_embedder();self.assertTrue(embedder.remote);local.assert_not_called();close_embedder()
 
 
 
 class ReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_live_settings_wait_for_audio_boundary_and_keep_old_clip_snapshot(self):
-        from qwen_asr_app.live_session import TranscriptionSession
+        from sonalore_app.live_session import TranscriptionSession
         from types import SimpleNamespace
         session=TranscriptionSession(SimpleNamespace(),None,None)
         original={**DEFAULTS,'asr_provider':'remote_only'}
         session.config['inference_settings']=original.copy();session.speaking=True;session.chunks=[b'audio']
         saved={**DEFAULTS,'asr_provider':'local'}
-        with patch('qwen_asr_app.inference_providers.inference_settings.for_task',return_value=saved):
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',return_value=saved):
             self.assertTrue(session.update_config({'inference_settings':original}))
         self.assertEqual(session.config['inference_settings']['asr_provider'],'remote_only')
         session.apply_pending_config()
@@ -156,7 +156,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(original['asr_provider'],'remote_only')
 
     async def test_course_replay_passes_remote_snapshot_and_persistent_operation_dir(self):
-        from qwen_asr_app.course_stream import CourseStreamJob
+        from sonalore_app.course_stream import CourseStreamJob
         from tests.test_course_stream import make_record
         from types import SimpleNamespace
         import numpy as np
@@ -175,7 +175,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
     async def test_agy_vision_requires_actual_tool_read_and_fresh_cli_invocation(self):
         from tests.agy_fixtures import available_material_sandbox
         self.enterContext(available_material_sandbox())
-        from qwen_asr_app.agy_materials import request_materials
+        from sonalore_app.agy_materials import request_materials
         from types import SimpleNamespace
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw).resolve();picture=root/'page.png';picture.write_bytes(b'image-fixture')
@@ -187,21 +187,21 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             result={'event':'result','result':{'status':'SUCCESS','response':'{"viewed":true}','conversation_id':'fresh-review'}}
             init={'event':'init','conversation_id':'fresh-review'}
             read={'event':'step_update','step_update':{'state':'DONE','step_type':'tool','tool_info':{'name':'view_file','parameters':{'AbsolutePath':str(picture)}}}}
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'),patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
                 text,receipt=await request_materials('Inspect image',root,provider,read_paths=[picture],require_images=[picture])
                 args=launch.call_args.args
                 self.assertNotIn('--continue',args);self.assertNotIn('--conversation',args);self.assertNotIn('--dangerously-skip-permissions',args)
                 self.assertIn('--sandbox',args);self.assertEqual(receipt['viewed_files'],[str(picture)]);self.assertEqual(receipt['sandbox_version'],2)
             structured={'status':'needs_revision','viewed_pages':[1],'issues':[{'page':1,'severity':'blocking','problem':'formula','evidence':'actual image','suggestion':'fix'}]}
             result['result'].update(response='{"status":"passed"}\n{"second":"finish text"}',structured_output=structured)
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'),patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
                 text,receipt=await request_materials('Inspect image',root,provider,read_paths=[picture],require_images=[picture],schema={'type':'object'})
                 self.assertEqual(json.loads(text),structured)
                 self.assertTrue(receipt['structured_output_used']);self.assertIn('--json-schema',launch.call_args.args)
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'),patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,result])):
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,result])):
                 with self.assertRaisesRegex(RuntimeError,'实际读取'):await request_materials('Claim image seen',root,provider,read_paths=[picture],require_images=[picture])
             read['step_update']['tool_info']['output']='Permission denied'
-            with patch('qwen_asr_app.agy_materials.executable',return_value='/usr/bin/true'),patch('qwen_asr_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])):
+            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])):
                 with self.assertRaisesRegex(RuntimeError,'未能实际读取'):await request_materials('Read failed',root,provider,read_paths=[picture],require_images=[picture])
 
     async def test_note_download_serves_the_saved_markdown(self):

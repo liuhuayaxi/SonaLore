@@ -13,13 +13,13 @@ from unittest.mock import AsyncMock, PropertyMock, patch
 import httpx
 import numpy as np
 
-from qwen_asr_app.inference_providers import DEFAULTS
-from qwen_asr_app.live_session import TranscriptionSession
-from qwen_asr_app.model_runtime import ModelManager
-from qwen_asr_app.remote_backlog import retry_once
-from qwen_asr_app.remote_classroom import ClassroomNotAccepted, transcribe_clip
-from qwen_asr_app.remote_operations import ResultNeedsRepair, mark_local_fallback, operation_receipt_lock
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.inference_providers import DEFAULTS
+from sonalore_app.live_session import TranscriptionSession
+from sonalore_app.model_runtime import ModelManager
+from sonalore_app.remote_backlog import retry_once
+from sonalore_app.remote_classroom import ClassroomNotAccepted, transcribe_clip
+from sonalore_app.remote_operations import ResultNeedsRepair, mark_local_fallback, operation_receipt_lock
+from sonalore_app.storage import RecordingRecord
 
 
 def synthetic_model_worker(model_path, requests, results):
@@ -54,7 +54,7 @@ class ConnectedIdleTests(unittest.IsolatedAsyncioTestCase):
             manager = ModelManager(Path(raw))
             manager.client_connected()
             self.assertEqual(manager.idle_release_seconds, 30)
-            with patch('qwen_asr_app.model_runtime.model_worker_main', synthetic_model_worker), \
+            with patch('sonalore_app.model_runtime.model_worker_main', synthetic_model_worker), \
                  patch.object(ModelManager, 'idle_release_seconds', new_callable=PropertyMock, return_value=.05):
                 try:
                     await manager.load(force_local=True, inference_config={'asr_provider': 'local'})
@@ -76,7 +76,7 @@ class ConnectedIdleTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             manager = ModelManager(Path(raw))
             manager.client_connected()
-            with patch('qwen_asr_app.model_runtime.model_worker_main', synthetic_model_worker), \
+            with patch('sonalore_app.model_runtime.model_worker_main', synthetic_model_worker), \
                  patch.object(ModelManager, 'idle_release_seconds', new_callable=PropertyMock, return_value=.05):
                 try:
                     await manager.load(force_local=True, inference_config={'asr_provider': 'local'})
@@ -110,8 +110,8 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
             folder = Path(raw)/'remote-operations/live/clip'
             manager = ModelManager(Path(raw))
             manager._transcribe_local = AsyncMock(return_value=('local result', 'Chinese', .1))
-            with patch('qwen_asr_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')), \
-                 patch('qwen_asr_app.remote_classroom.request') as compute:
+            with patch('sonalore_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')), \
+                 patch('sonalore_app.remote_classroom.request') as compute:
                 metrics = {}
                 placements = []
                 result = await manager.transcribe(np.zeros(1600), None, '', operation_dir=folder,
@@ -125,7 +125,7 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(placements[-1]['fallback'])
             self.assertEqual(json.loads((folder/'classroom-receipt.json').read_text())['state'], 'local_fallback')
             # A persisted local decision cannot be switched back to remote by retry.
-            with patch('qwen_asr_app.remote_classroom.capabilities') as caps:
+            with patch('sonalore_app.remote_classroom.capabilities') as caps:
                 with self.assertRaises(ClassroomNotAccepted):
                     transcribe_clip(folder, {}, folder/'audio.wav', None, '', 384)
             caps.assert_not_called()
@@ -134,14 +134,14 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
         for state in ('pending', 'submitting'):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as raw:
                 folder = Path(raw)/'remote-operations/live/clip'
-                from qwen_asr_app.inference_providers import prepare_audio
+                from sonalore_app.inference_providers import prepare_audio
                 cfg = {**DEFAULTS, 'asr_provider': 'remote_preferred'}
                 prepare_audio(folder, np.zeros(1600), None, '', 384, cfg)
                 (folder/'classroom-receipt.json').write_text(json.dumps({'state': state,
                     'operation_id': 'live-original-operation', 'audio_sha256': hashlib.sha256((folder/'audio.wav').read_bytes()).hexdigest()}))
                 manager = ModelManager(Path(raw))
                 manager._transcribe_local = AsyncMock()
-                with patch('qwen_asr_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')):
+                with patch('sonalore_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')):
                     with self.assertRaises(httpx.ConnectError):
                         await manager.transcribe(np.zeros(1600), None, '', operation_dir=folder, inference_config=cfg)
                 manager._transcribe_local.assert_not_awaited()
@@ -152,7 +152,7 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
             folder = Path(raw)/'remote-operations/live/clip'
             manager = ModelManager(Path(raw))
             manager._transcribe_local = AsyncMock()
-            with patch('qwen_asr_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')):
+            with patch('sonalore_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')):
                 with self.assertRaises(ClassroomNotAccepted):
                     await manager.transcribe(np.zeros(1600), None, '', operation_dir=folder,
                         inference_config={**DEFAULTS, 'asr_provider': 'remote_only'})
@@ -185,7 +185,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
             manager = SimpleNamespace(transcribe=AsyncMock(side_effect=RuntimeError('offline')), load=AsyncMock())
             session = TranscriptionSession(SimpleNamespace(send_json=AsyncMock()), manager, SimpleNamespace())
             session.recording = record
-            with patch('qwen_asr_app.live_session.PRIVATE_ROOT', Path(raw)/'private'):
+            with patch('sonalore_app.live_session.PRIVATE_ROOT', Path(raw)/'private'):
                 await session.recover_pending()
                 await session.drain()
             supplied = manager.transcribe.await_args.kwargs
@@ -206,8 +206,8 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
             manager = SimpleNamespace(transcribe=AsyncMock(side_effect=RuntimeError('offline')), load=AsyncMock())
             store = SimpleNamespace(start_or_resume=lambda *args: (record, False))
             session = TranscriptionSession(SimpleNamespace(send_json=AsyncMock()), manager, store)
-            with patch('qwen_asr_app.live_session.PRIVATE_ROOT', Path(raw)/'private'), \
-                 patch('qwen_asr_app.inference_providers.inference_settings.for_task', return_value={'asr_provider': 'local'}):
+            with patch('sonalore_app.live_session.PRIVATE_ROOT', Path(raw)/'private'), \
+                 patch('sonalore_app.inference_providers.inference_settings.for_task', return_value={'asr_provider': 'local'}):
                 await session.start_or_resume()
                 await session.drain()
             self.assertEqual(manager.transcribe.await_args.kwargs['inference_config']['asr_provider'], 'remote_only')
@@ -218,7 +218,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             record = recording(raw)
             snapshot = {'inference_settings': {**DEFAULTS, 'asr_provider': 'remote_preferred'}}
-            with patch('qwen_asr_app.live_session.PRIVATE_ROOT', Path(raw)/'private'):
+            with patch('sonalore_app.live_session.PRIVATE_ROOT', Path(raw)/'private'):
                 TranscriptionSession.prepare_remote_segment(record, 1, np.zeros(16000), snapshot)
             record.metadata['pending_segments'] = {'1': {'id': 1, 'start': 0, 'end': 1, 'config_snapshot': snapshot}}
             store = SimpleNamespace(remote_backlog_ids=lambda: [record.id], find=lambda ident: record)
@@ -235,7 +235,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
             session.config['inference_settings'] = {'asr_provider': 'remote_only'}
             session.chunks = [np.ones(6 * 16000, dtype=np.float32)*.1]
             session.sample_count = 6 * 16000
-            with patch('qwen_asr_app.live_session.np.concatenate') as concatenate:
+            with patch('sonalore_app.live_session.np.concatenate') as concatenate:
                 await session.ingest((np.ones(1600, dtype='<f4')*.1).tobytes())
             concatenate.assert_not_called()
             self.assertFalse(session.tasks)

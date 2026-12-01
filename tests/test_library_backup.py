@@ -15,7 +15,7 @@ import httpx
 from fastapi import FastAPI, HTTPException
 
 import app
-from qwen_asr_app.library_backup import BackupManager, BackupSource, backup_router, backup_sources, build_backup
+from sonalore_app.library_backup import BackupManager, BackupSource, backup_router, backup_sources, build_backup
 
 
 class BackupContentsTests(unittest.TestCase):
@@ -44,11 +44,11 @@ class BackupContentsTests(unittest.TestCase):
             settings = SimpleNamespace(storage_root=library, known_roots=[str(root)], categories=['物理光学'])
             recordings = SimpleNamespace(list_records=lambda: [SimpleNamespace(directory=outside)])
             notes = SimpleNamespace(notes=lambda: [{'path': str(note)}])
-            with patch('qwen_asr_app.library_backup.PRIVATE_ROOT', private), \
-                 patch('qwen_asr_app.library_backup.ROOT', root), \
-                 patch('qwen_asr_app.library_backup.SETTINGS_PATH', settings_path), \
-                 patch('qwen_asr_app.library_backup.LEGACY_RECORDINGS_DIR', legacy), \
-                 patch('qwen_asr_app.inference_providers.inference_settings.read', return_value={}):
+            with patch('sonalore_app.library_backup.PRIVATE_ROOT', private), \
+                 patch('sonalore_app.library_backup.ROOT', root), \
+                 patch('sonalore_app.library_backup.SETTINGS_PATH', settings_path), \
+                 patch('sonalore_app.library_backup.LEGACY_RECORDINGS_DIR', legacy), \
+                 patch('sonalore_app.inference_providers.inference_settings.read', return_value={}):
                 sources = backup_sources(settings, recordings, notes)
             destination = root / 'backup.zip'
             result = build_backup(sources, destination, lambda **kw: None)
@@ -117,15 +117,15 @@ class BackupAPITests(unittest.IsolatedAsyncioTestCase):
             try:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
                     self.assertEqual((await client.post('/api/library/backup')).status_code, 403)
-                    with patch('qwen_asr_app.library_backup.build_backup', side_effect=blocked):
-                        started = await client.post('/api/library/backup', headers={'X-QwenASR-Client':'library-backup'})
+                    with patch('sonalore_app.library_backup.build_backup', side_effect=blocked):
+                        started = await client.post('/api/library/backup', headers={'X-SonaLore-Client':'library-backup'})
                         self.assertEqual(started.status_code, 202)
                         ident = started.json()['backup']['id']
                         self.assertNotIn('path', started.json()['backup'])
                         await asyncio.to_thread(entered.wait, 5)
                         self.assertTrue(manager.busy)
                         self.assertEqual((await client.get(f'/api/library/backup/{ident}/download')).status_code, 409)
-                        self.assertEqual((await client.post('/api/library/backup', headers={'X-QwenASR-Client':'library-backup'})).status_code, 409)
+                        self.assertEqual((await client.post('/api/library/backup', headers={'X-SonaLore-Client':'library-backup'})).status_code, 409)
                         release.set()
                         await manager.task
                     done = (await client.get('/api/library/backup')).json()['backup']
@@ -139,8 +139,8 @@ class BackupAPITests(unittest.IsolatedAsyncioTestCase):
                     self.assertFalse(Path(manager.job['path']).exists())
                     self.assertEqual((await client.get(done['download_url'])).status_code, 404)
                     old_directory = manager.directory
-                    with patch('qwen_asr_app.library_backup.build_backup', side_effect=OSError('disk failed')):
-                        await client.post('/api/library/backup', headers={'X-QwenASR-Client':'library-backup'})
+                    with patch('sonalore_app.library_backup.build_backup', side_effect=OSError('disk failed')):
+                        await client.post('/api/library/backup', headers={'X-SonaLore-Client':'library-backup'})
                         await manager.task
                     self.assertFalse(old_directory.exists())
                     self.assertEqual(manager.public()['status'], 'failed')

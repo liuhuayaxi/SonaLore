@@ -3,8 +3,8 @@
 安装 Playwright 到独立开发工具目录，或使用已经安装的模块：
 
 ```sh
-npm install --prefix /tmp/qwenasr-browser-tools playwright
-PLAYWRIGHT_MODULE=/tmp/qwenasr-browser-tools/node_modules/playwright node tests/browser/workspace-smoke.cjs
+npm install --prefix /tmp/sonalore-browser-tools playwright
+PLAYWRIGHT_MODULE=/tmp/sonalore-browser-tools/node_modules/playwright node tests/browser/workspace-smoke.cjs
 ```
 
 需要本机已安装 Google Chrome。`PLAYWRIGHT_MODULE` 只指定测试工具位置，不是应用依赖或账号配置。也可以在模块可解析的环境直接执行 `node tests/browser/workspace-smoke.cjs`。
@@ -18,7 +18,7 @@ PLAYWRIGHT_MODULE=/tmp/qwenasr-browser-tools/node_modules/playwright node tests/
 
 稳定性修复增加四条场景：摘要列表的服务端分页／课程筛选与笔记入口、跨页课程统计、IdeaShell 结果未知时默认核对，以及服务端已确认关联时默认更新已有笔记。所有列表夹具均去掉完整笔记正文，详情夹具保留正文。后续回归还覆盖录音丢弃、全屏笔记保存与滚动恢复、识别和索引状态等路径；`workspace-smoke.cjs` 目前共 36 条场景。
 
-CI 使用本目录的锁文件：`npm ci --ignore-scripts` 后执行 `npx playwright install --with-deps chromium`，再以 `QWEN_ASR_BROWSER_CHANNEL=chromium node workspace-smoke.cjs` 运行。本机可以继续复用 `PLAYWRIGHT_MODULE` 指定的独立工具，不必安装到正式环境。WebSocket 的服务端所有权和生产配置验证在 Python 的 `tests/test_review_capture.py` 中执行；这里的合成 WebSocket 只验证浏览器控制流程。
+CI 使用本目录的锁文件：`npm ci --ignore-scripts` 后执行 `npx playwright install --with-deps chromium`，再以 `SONALORE_BROWSER_CHANNEL=chromium node workspace-smoke.cjs` 运行。本机可以继续复用 `PLAYWRIGHT_MODULE` 指定的独立工具，不必安装到正式环境。WebSocket 的服务端所有权和生产配置验证在 Python 的 `tests/test_review_capture.py` 中执行；这里的合成 WebSocket 只验证浏览器控制流程。
 
 ## 前端生命周期与空闲资源回归
 
@@ -33,9 +33,9 @@ node tests/browser/frontend-lifecycle.cjs
 复用独立 Playwright / Chromium，或将产物写入其他目录：
 
 ```sh
-PLAYWRIGHT_MODULE=/tmp/qwenasr-browser-tools/node_modules/playwright \
-QWEN_ASR_BROWSER_EXECUTABLE=/path/to/chromium \
-node tests/browser/frontend-lifecycle.cjs . /tmp/qwenasr-frontend-lifecycle
+PLAYWRIGHT_MODULE=/tmp/sonalore-browser-tools/node_modules/playwright \
+SONALORE_BROWSER_EXECUTABLE=/path/to/chromium \
+node tests/browser/frontend-lifecycle.cjs . /tmp/sonalore-frontend-lifecycle
 ```
 
 第三个可选位置参数是场景名称的正则表达式，例如 `'^04-'` 仅执行录音重复启动场景。默认结果、请求记录、截图和 Playwright trace 位于 `output/playwright/frontend-lifecycle/`，失败会返回非零退出码。CI 已包含整组运行。

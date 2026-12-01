@@ -6,9 +6,9 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from qwen_asr_app import courseware_publish as pub
-from qwen_asr_app import section_pages as sp
-from qwen_asr_app.batch_ai import _section_page_links
+from sonalore_app import courseware_publish as pub
+from sonalore_app import section_pages as sp
+from sonalore_app.batch_ai import _section_page_links
 
 
 SHA = 'a' * 64
@@ -246,13 +246,13 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         record.metadata = {'ai_note_summary': {'review_package': '.review-notes/pkg'}}
         record.save_metadata = Mock()
         try:
-            with patch('qwen_asr_app.section_page_review.refresh', new=AsyncMock(return_value={'verified': 1})) as refresh:
+            with patch('sonalore_app.section_page_review.refresh', new=AsyncMock(return_value={'verified': 1})) as refresh:
                 await _section_page_links(record, {'ai': {}})
             refresh.assert_awaited()
             self.assertEqual(record.save_metadata.call_count, 2)
             self.assertNotIn('ai_note_summary_draft', record.metadata)
             sp.set_enabled(False)
-            with patch('qwen_asr_app.section_page_review.refresh', new=AsyncMock()) as skipped:
+            with patch('sonalore_app.section_page_review.refresh', new=AsyncMock()) as skipped:
                 await _section_page_links(record, {'ai': {}})
             skipped.assert_not_awaited()
         finally:

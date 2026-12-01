@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app.chapters import (
+from sonalore_app.chapters import (
     chapter_fields, infer_chapters, labels_from_metadata, normalize_chapters,
     suggestion_for_record,
 )
@@ -169,7 +169,7 @@ class ChapterTests(unittest.TestCase):
             other = course / 'old-record'; other.mkdir(); (other / 'session.json').write_text('{}'); (other / 'ignored.pdf').write_bytes(b'%PDF old lesson')
             record = SimpleNamespace(directory=record_dir, metadata={'category': '光电子学', 'title': '半导体光放大器原理与分类'})
             before = {str(p): p.stat().st_mtime_ns for p in course.rglob('*')}
-            with patch('qwen_asr_app.chapters._native_source_pages', return_value=[{'page': 1, 'text': '第五章 半导体光放大器'}]) as read:
+            with patch('sonalore_app.chapters._native_source_pages', return_value=[{'page': 1, 'text': '第五章 半导体光放大器'}]) as read:
                 result = suggestion_for_record(record)
             self.assertEqual(result['chapters'], ['第5章 半导体光放大器'])
             self.assertEqual(read.call_count, 1)

@@ -10,7 +10,7 @@
 
 服务端目前存在 OAuth 发现配置不一致：新域名的 `/.well-known/oauth-protected-resource/mcp` 和 `/.well-known/oauth-protected-resource` 仍声明旧资源 URI。Codex CLI 0.160.0 新授权因此报 resource mismatch。
 
-QwenASR 对已绑定旧 issuer 且保存了匹配 discovery 的国内授权，保留原 issuer、resource 和刷新端点，MCP 数据请求使用新地址。资源和 issuer 校验没有关闭，也没有把旧客户端注册改写成新 issuer。未登录用户或已经使用新 issuer 的授权仍按新地址正常发现；服务端修正元数据前，全新授权可能受上述问题阻碍。
+SonaLore 对已绑定旧 issuer 且保存了匹配 discovery 的国内授权，保留原 issuer、resource 和刷新端点，MCP 数据请求使用新地址。资源和 issuer 校验没有关闭，也没有把旧客户端注册改写成新 issuer。未登录用户或已经使用新 issuer 的授权仍按新地址正常发现；服务端修正元数据前，全新授权可能受上述问题阻碍。
 
 ## 实时工具与附件参数
 
@@ -31,10 +31,10 @@ QwenASR 对已绑定旧 issuer 且保存了匹配 discovery 的国内授权，�
 
 另有旧技能说明未覆盖的字段：`note_create.tags` 最多 20 个，并优先于 `tag`；`note_create.ai_tags` / `note_update.ai_tags` 最多 3 个；`note_create.source` 可标记集成来源。
 
-## QwenASR 当前范围
+## SonaLore 当前范围
 
 2026-10-20 再次只读核对实时 schema：`note_update.images` 明确支持每次追加最多 9 张图片，保留已有附件并跳过相同字节。图文笔记推送现会上传实际图片文件，分批写入同一篇笔记，并在本机保存已上传进度。正文使用可读的配图编号对应图片附件；接口不支持将图片插在 Markdown 正文的指定位置。笔记只推送 Markdown 正文和配图，不附带 PDF（PDF 导出已移除）。预览列出图片摘要，发送前再次校验；缺失或超限附件不会静默略过。拉取时根据已保存的绑定还原本机 Markdown 图片引用。这次真实服务验证仅覆盖工具发现；写入验证使用隔离模拟接口，没有批量修改远端笔记。
 
-课程资料库继续按实时 `note_update` schema 生成文档附件参数，并保持预览后上传的流程。录音库推送也会按实时 `note_create` / `note_update` schema 自动附带当前 AAC 录音；预览会显示文件名、大小和 SHA-256，推送前再次校验文件未变化。自动上传的本地上限为 20 MB，尚未放宽至服务端的 50 MB；录音按服务端 25 MB 单文件限制校验，超过限制会在预览阶段提示。音频附件只保存并可播放，不会由 QwenASR 自动触发 IdeaShell 转写；需要在 IdeaShell App 内手动发起转写。文本格式仍受服务端 5 MB 限制。本次真实验证覆盖连接与工具发现，附件写入仅用模拟接口验证，不代表真实上传或后台文档解析已经验收。
+课程资料库继续按实时 `note_update` schema 生成文档附件参数，并保持预览后上传的流程。录音库推送也会按实时 `note_create` / `note_update` schema 自动附带当前 AAC 录音；预览会显示文件名、大小和 SHA-256，推送前再次校验文件未变化。自动上传的本地上限为 20 MB，尚未放宽至服务端的 50 MB；录音按服务端 25 MB 单文件限制校验，超过限制会在预览阶段提示。音频附件只保存并可播放，不会由 SonaLore 自动触发 IdeaShell 转写；需要在 IdeaShell App 内手动发起转写。文本格式仍受服务端 5 MB 限制。本次真实验证覆盖连接与工具发现，附件写入仅用模拟接口验证，不代表真实上传或后台文档解析已经验收。
 
 来源：新端点 `https://mcp.ideashell.cn/mcp` 和旧端点的实时 `tools/list`；公开技能说明 https://github.com/RoundRedDot/ideashell-skill 。

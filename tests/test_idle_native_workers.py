@@ -15,15 +15,15 @@ root = Path(sys.argv[1]);os.chdir(root)
 with wave.open('source.wav', 'wb') as output:
     output.setnchannels(1);output.setsampwidth(2);output.setframerate(16000)
     output.writeframes(b'\x01\x00' * 32000)
-from qwen_asr_app.audio import decode_audio_file, convert_audio_to_aac, make_playback_audio, split_audio_to_aac
+from sonalore_app.audio import decode_audio_file, convert_audio_to_aac, make_playback_audio, split_audio_to_aac
 samples = decode_audio_file(Path('source.wav'))
 assert samples.shape == (32000,) and abs(float(samples[0]) - 1/32768) < 1e-6
 convert_audio_to_aac(Path('source.wav'), Path('audio.aac'))
 make_playback_audio(Path('audio.aac'), Path('playback.m4a'))
 split_audio_to_aac(Path('source.wav'), [Path('part1.aac'), Path('part2.aac')])
-from qwen_asr_app.course_file_conversion import _text_pdf
-from qwen_asr_app.native_pdf import pdf_operation
-from qwen_asr_app.mineru_timing import pdf_pages
+from sonalore_app.course_file_conversion import _text_pdf
+from sonalore_app.native_pdf import pdf_operation
+from sonalore_app.mineru_timing import pdf_pages
 Path('source.txt').write_text('Memory regression test with searchable PDF text.')
 _text_pdf(Path('source.txt'), Path('source.pdf'), 'Regression')
 assert pdf_pages(Path('source.pdf')) == 1

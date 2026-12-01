@@ -1,11 +1,11 @@
 // Real Chromium, complete production HTML/CSS/JS.
-// Run: PLAYWRIGHT_MODULE=... QWEN_ASR_BROWSER_EXECUTABLE=... node tests/browser/frontend-lifecycle.cjs [repo] [output]
+// Run: PLAYWRIGHT_MODULE=... SONALORE_BROWSER_EXECUTABLE=... node tests/browser/frontend-lifecycle.cjs [repo] [output]
 // All HTTP API, WebSocket, media input and playback boundaries are synthetic.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const repo=path.resolve(process.argv[2] || path.join(__dirname,'../..')),out=path.resolve(process.argv[3] || 'output/playwright/frontend-lifecycle');
 fs.mkdirSync(out,{recursive:true});
-const browserPath=process.env.QWEN_ASR_BROWSER_EXECUTABLE;
+const browserPath=process.env.SONALORE_BROWSER_EXECUTABLE;
 const selection=new RegExp(process.argv[4] || '');
 const provider={transport:'api',model:'fixture-model',base_url:'http://fixture.invalid',context_window:131072,max_output_tokens:1000,system_prompt:'合成提示词',extra_params:{}};
 const record=id=>({id,title:'合成课堂 '+id,category:'合成课程',status:'completed',kind:'upload',started_at:'2026-10-10T08:00:00+08:00',duration:600,
@@ -35,7 +35,7 @@ async function main(){
       Object.defineProperty(HTMLMediaElement.prototype,'readyState',{configurable:true,get:()=>1});
       Object.defineProperty(HTMLMediaElement.prototype,'duration',{configurable:true,get:()=>600});
       HTMLMediaElement.prototype.play=function(){window.__mediaPlay.push({id:this.id,src:this.getAttribute('src'),time:this.currentTime});return Promise.resolve();};
-      localStorage.setItem('qwenasr-theme','light');
+      localStorage.setItem('sonalore-theme','light');
     });
     await context.route('**/*',async route=>{
       const req=route.request(),url=new URL(req.url()),p=url.pathname,method=req.method();

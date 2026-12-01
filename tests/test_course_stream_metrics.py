@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from qwen_asr_app.course_stream import CourseStreamJob
+from sonalore_app.course_stream import CourseStreamJob
 
 
 class CourseTimingSnapshotTests(unittest.TestCase):

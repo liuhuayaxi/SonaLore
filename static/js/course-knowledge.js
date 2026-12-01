@@ -1,9 +1,9 @@
 /**
  * Course Knowledge UI: Unified search across course materials, index status, rebuild & jobs.
- * Follows the QwenASR knowledge development contract.
+ * Follows the SonaLore knowledge development contract.
  */
 
-import { questionHtml, hydrateImages, releaseImages } from "./yuketang-render.js?v=20261028-ykt-5";
+import { questionHtml, hydrateImages, releaseImages } from "./yuketang-render.js?v=sonalore-rename-1";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -36,7 +36,7 @@ function stamp(seconds) {
 }
 
 async function api(url, options = {}) {
-  const response = await fetch(url, { cache: "no-store", ...options, headers: {"X-QwenASR-Client": "course-files", ...(options.headers || {})} });
+  const response = await fetch(url, { cache: "no-store", ...options, headers: {"X-SonaLore-Client": "course-files", ...(options.headers || {})} });
   let payload = null;
   try {
     payload = await response.json();

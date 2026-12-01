@@ -9,17 +9,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from qwen_asr_app.background_wakeup import ChangeSignal, library_changes
-from qwen_asr_app.knowledge.coordinator import KnowledgeCoordinator
-from qwen_asr_app.remote_backlog import recovery_loop
-from qwen_asr_app.server import IdleServer
+from sonalore_app.background_wakeup import ChangeSignal, library_changes
+from sonalore_app.knowledge.coordinator import KnowledgeCoordinator
+from sonalore_app.remote_backlog import recovery_loop
+from sonalore_app.server import IdleServer
 import uvicorn
 
 
 class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
     async def test_native_library_watch_delivers_change_and_stops_cleanly(self):
-        from qwen_asr_app.shared_library import LibraryWatch
-        from qwen_asr_app.library_layout import SHARED_LAYOUT
+        from sonalore_app.shared_library import LibraryWatch
+        from sonalore_app.library_layout import SHARED_LAYOUT
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw).resolve(); (root/'A').mkdir()
             settings=SimpleNamespace(storage_root=root,library_layout=SHARED_LAYOUT)
@@ -31,7 +31,7 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
                     changed.set()
             library_changes.callbacks.add(on_change)
             try:
-                with patch('qwen_asr_app.shared_library.discover_courses'):
+                with patch('sonalore_app.shared_library.discover_courses'):
                     await watcher.start()
                     await asyncio.sleep(.2)
                     (root/'A'/'notes.md').write_text('synthetic change')
@@ -72,7 +72,7 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
         callback.assert_called_once_with(['synthetic/session.json'])
 
     async def test_retry_waits_for_saved_deadline_and_then_returns_to_idle(self):
-        from qwen_asr_app.classroom_intelligence.service import ClassroomIntelligenceService
+        from sonalore_app.classroom_intelligence.service import ClassroomIntelligenceService
         rows = [{'status':'failed', 'job':{'retryable':True, 'next_retry_at':time.time()+.04}}]
         retry = AsyncMock()
         def complete():
@@ -89,12 +89,12 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
             task.cancel(); await asyncio.gather(task,return_exceptions=True)
 
     def test_both_server_commands_require_original_process_identity_and_token(self):
-        from qwen_asr_app import service_control as control
+        from sonalore_app import service_control as control
         import sys
-        for module in ('uvicorn','qwen_asr_app.server'):
+        for module in ('uvicorn','sonalore_app.server'):
             row={'state':'S','started':'synthetic',
                  'command':f'{sys.executable} -m {module} app:app --host 127.0.0.1 --port {control.PORT} --timeout-graceful-shutdown 10'}
-            with patch.object(control.subprocess,'check_output',return_value='QWEN_ASR_INSTANCE=synthetic-token'):
+            with patch.object(control.subprocess,'check_output',return_value='SONALORE_INSTANCE=synthetic-token'):
                 self.assertTrue(control.owned_process({'pid':42,'token':'synthetic-token','started':'synthetic'},{42:row}))
                 with self.assertRaisesRegex(RuntimeError,'启动标识不匹配'):
                     control.owned_process({'pid':42,'token':'wrong','started':'synthetic'},{42:row})
@@ -151,7 +151,7 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
     async def test_empty_backlog_sleeps_until_change_without_periodic_gc(self):
         store = SimpleNamespace(remote_backlog_ids=Mock(return_value=[]))
         cleanup = Mock()
-        with patch('qwen_asr_app.remote_backlog.retry_once', new_callable=AsyncMock, return_value=False) as retry:
+        with patch('sonalore_app.remote_backlog.retry_once', new_callable=AsyncMock, return_value=False) as retry:
             task = asyncio.create_task(recovery_loop(store, None, {}, lambda _:False, on_idle=cleanup))
             try:
                 await asyncio.sleep(.03)
@@ -166,7 +166,7 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(task, return_exceptions=True)
 
     async def test_backup_disabled_waits_and_configuration_wakes_due_run(self):
-        from qwen_asr_app.drive_backup import DriveBackup
+        from sonalore_app.drive_backup import DriveBackup
         class BackupFixture(DriveBackup):
             def start(self):
                 self.runs += 1

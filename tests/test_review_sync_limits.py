@@ -9,12 +9,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import httpx
 import app
-from qwen_asr_app import ai
-from qwen_asr_app.ai_limits import agy_account_gate, shared_gate
-from qwen_asr_app.storage import RecordingRecord
-from qwen_asr_app.note_content import compose_push
-from qwen_asr_app.library_query import listing
-from qwen_asr_app.library_search import LibrarySearch
+from sonalore_app import ai
+from sonalore_app.ai_limits import agy_account_gate, shared_gate
+from sonalore_app.storage import RecordingRecord
+from sonalore_app.note_content import compose_push
+from sonalore_app.library_query import listing
+from sonalore_app.library_search import LibrarySearch
 
 
 class UnknownCreateTests(unittest.IsolatedAsyncioTestCase):
@@ -88,13 +88,13 @@ class AGYTotalTests(unittest.IsolatedAsyncioTestCase):
         config={'ai':{'transport':'agy_cli','model':'fake','concurrency':2,
                       'summary_provider':{'transport':'agy_cli','model':'fake','concurrency':3}}}
         def request(mode,fail=False):return asyncio.create_task(ai.request_ai_text(instructions='synthetic',payload={'fail':fail},config=config,mode=mode,max_output_tokens=1))
-        with patch.dict(os.environ,{'QWEN_ASR_AI_TOTAL_CONCURRENCY':'4'}),patch.object(ai,'_request_ai_text_unlimited',work):
+        with patch.dict(os.environ,{'SONALORE_AI_TOTAL_CONCURRENCY':'4'}),patch.object(ai,'_request_ai_text_unlimited',work):
             tasks=[request(mode,i==0) for mode in ('sentence','summary') for i in range(6)]
             await asyncio.sleep(.03)
             self.assertEqual(peak,4)
             tasks[-1].cancel();await asyncio.gather(tasks[-1],return_exceptions=True)
             gate=agy_account_gate(); self.assertEqual(gate.active,4)
-            with patch.dict(os.environ,{'QWEN_ASR_AI_TOTAL_CONCURRENCY':'1'}):
+            with patch.dict(os.environ,{'SONALORE_AI_TOTAL_CONCURRENCY':'1'}):
                 self.assertIs(agy_account_gate(),gate)
                 self.assertEqual(gate.limit,1)
                 self.assertEqual(gate.active,4) # admitted work completes; no new admissions

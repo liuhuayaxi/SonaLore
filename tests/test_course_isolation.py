@@ -10,8 +10,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import app
-from qwen_asr_app.course_stream import CourseStreamJob, CourseStreamManager
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.course_stream import CourseStreamJob, CourseStreamManager
+from sonalore_app.storage import RecordingRecord
 from tests.test_course_stream import make_record, until
 
 
@@ -74,7 +74,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
             model = runtime()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', blocked):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', blocked):
                 job = CourseStreamJob(record, {'ai_correction': True}, model, set())
                 job.start()
                 await job.accept(0, bytes(32000), {})
@@ -83,7 +83,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                 await until(lambda: job.state.get('completed_chunks') == 1)
                 await job.stop(paused=True)
             saved = RecordingRecord.load(record.directory)
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', AsyncMock()) as correction:
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', AsyncMock()) as correction:
                 resumed = CourseStreamJob(saved, {'ai_correction': True}, model, set())
                 resumed.start()
                 await resumed.accept(1, bytes(32000), {})
@@ -106,7 +106,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
             model, busy = runtime(), set()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', blocked), \
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', blocked), \
                     patch.object(app, 'running_batch_ids', busy), \
                     patch.object(app.course_stream_manager, 'jobs', {}):
                 job = CourseStreamJob(record, {'ai_correction': True}, model, busy)
@@ -150,7 +150,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             record = make_record(Path(raw))
             model = runtime()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment',
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment',
                        AsyncMock(side_effect=RuntimeError('synthetic correction failure'))):
                 job = CourseStreamJob(record, {'ai_correction': True}, model, set())
                 job.start()
@@ -176,7 +176,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Event().wait()
 
             model = runtime()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', blocked):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', blocked):
                 job = CourseStreamJob(record, {'ai_correction': True}, model, set())
                 job.start()
                 await job.accept(0, bytes(32000), {})
@@ -240,7 +240,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                                 ('background_summary_tasks', {}), ('running_batch_ids', busy),
                                 ('finalization_tasks', {})]:
                 stack.enter_context(patch.object(app, name, value))
-            stack.enter_context(patch('qwen_asr_app.course_stream.ai_preferences.task_config', side_effect=lambda config, **kwargs: config))
+            stack.enter_context(patch('sonalore_app.course_stream.ai_preferences.task_config', side_effect=lambda config, **kwargs: config))
             started = asyncio.Event()
 
             async def manual():
@@ -277,7 +277,7 @@ class CourseIsolationTests(unittest.IsolatedAsyncioTestCase):
                 entered.set()
                 await asyncio.Event().wait()
 
-            stack.enter_context(patch('qwen_asr_app.batch_pipeline.correct_batch_segment', blocked))
+            stack.enter_context(patch('sonalore_app.batch_pipeline.correct_batch_segment', blocked))
             stack.enter_context(patch.object(app, 'recording_store', store))
             for name, value in [('background_ai_tasks', {}), ('background_summary_tasks', {}),
                                 ('summary_jobs', {}), ('record_operations', set()),

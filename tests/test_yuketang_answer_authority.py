@@ -3,13 +3,13 @@ import copy
 import unittest
 from datetime import datetime, timezone
 
-from qwen_asr_app.yuketang import parsing, retrieval, vision
+from sonalore_app.yuketang import parsing, retrieval, vision
 from tests.test_yuketang import activities, fixture, lesson_answers
 
 
 class AnswerAuthorityTests(unittest.TestCase):
     def test_sync_rechecks_legacy_parser_even_when_activity_fingerprint_is_unchanged(self):
-        from qwen_asr_app.yuketang.sync import ClassroomSync
+        from sonalore_app.yuketang.sync import ClassroomSync
         sync = ClassroomSync(None, None, '1')
         legacy = {'status':'complete', 'fingerprint':'same'}
         self.assertTrue(sync.needs_import(legacy, 'same'))

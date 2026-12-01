@@ -11,8 +11,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 import httpx
 
-from qwen_asr_app.smartclass import SmartClassClient, LoginRequired, SmartClassError, course_key, lesson_groups
-from qwen_asr_app import smartclass_service as service
+from sonalore_app.smartclass import SmartClassClient, LoginRequired, SmartClassError, course_key, lesson_groups
+from sonalore_app import smartclass_service as service
 
 
 def replay(ident, name='未绑定教学班的课程', teacher=None, start='2026-10-12 13:45:00', stop='2026-10-12 14:30:00'):

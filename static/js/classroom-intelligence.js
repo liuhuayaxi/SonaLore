@@ -1,6 +1,6 @@
 /**
  * Classroom Intelligence: Side Rail Tabs, Scribbles (速记), and Related Materials.
- * Follows the QwenASR knowledge development contract.
+ * Follows the SonaLore knowledge development contract.
  */
 import { renderMarkdown } from "./markdown-reader.js?v=20261119-paper";
 import {createVisiblePoll, classroomPanelVisible} from './visible-poll.js';
@@ -159,7 +159,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
     } else if (tabName === "related") {
       void loadRelatedSources(currentSession).then(() => fetchRelatedMaterials());
     }
-    document.dispatchEvent(new Event('qwenasr:viewchange'));
+    document.dispatchEvent(new Event('sonalore:viewchange'));
   }
 
   // ==================== Anchor Selection ====================
@@ -1039,7 +1039,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
     enabled: () => currentSessionId && (classroomPanelVisible(panels.scribbles) || classroomPanelVisible(panels.related)),
     delay: () => currentSession?.status === 'active' || notes.some(note => note.status === 'pending' ||
       ['queued', 'running', 'pending', 'waiting_retry', 'stopping'].includes(note.job?.status)) ? 3500 : 60000,
-    events: ['qwenasr:viewchange']});
+    events: ['sonalore:viewchange']});
 
   // ==================== Intelligence & Knowledge Settings ====================
 

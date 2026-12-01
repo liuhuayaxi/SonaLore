@@ -7,12 +7,12 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from qwen_asr_app.knowledge.chunking import (
+from sonalore_app.knowledge.chunking import (
     CHUNKER_VERSION, Chunk, bound_chunks_for_embedding,
     bounded_chunker_version, chunk_markdown_text, embedding_byte_budget,
 )
-from qwen_asr_app.knowledge.ingest import CourseIngestor
-from qwen_asr_app.knowledge.store import KnowledgeStore
+from sonalore_app.knowledge.ingest import CourseIngestor
+from sonalore_app.knowledge.store import KnowledgeStore
 
 
 class EmbeddingBudgetChunkTests(unittest.TestCase):

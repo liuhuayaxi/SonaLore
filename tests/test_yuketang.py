@@ -11,10 +11,10 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlparse
 
-from qwen_asr_app.yuketang import parsing, retrieval
-from qwen_asr_app.yuketang.store import BankStore
-from qwen_asr_app.yuketang.sync import ClassroomSync
-from qwen_asr_app.yuketang.vision import transcribe_classroom
+from sonalore_app.yuketang import parsing, retrieval
+from sonalore_app.yuketang.store import BankStore
+from sonalore_app.yuketang.sync import ClassroomSync
+from sonalore_app.yuketang.vision import transcribe_classroom
 
 FIXTURES = Path(__file__).parent / "fixtures" / "yuketang"
 OBJECTIVE_LESSON = "1801117984421960576"
@@ -251,8 +251,8 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(result["counts"]["lesson"], 4)
 
     def test_last_sync_is_the_real_end_of_the_last_successful_run(self):
-        from qwen_asr_app.yuketang import sync as sync_module
-        from qwen_asr_app.yuketang.client import LoginRequired
+        from sonalore_app.yuketang import sync as sync_module
+        from sonalore_app.yuketang.client import LoginRequired
         with patch.object(sync_module, "now_iso", return_value="2026-10-22T15:00:00+08:00"):
             self.run_sync(FakeSession())
         info = self.store.classroom("26260946")
@@ -269,7 +269,7 @@ class SyncTests(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *exc): return False
             def check_login(self): raise LoginRequired("雨课堂登录已过期")
-        with patch("qwen_asr_app.yuketang.client.YuketangSession", Expired), \
+        with patch("sonalore_app.yuketang.client.YuketangSession", Expired), \
              patch.object(sync_module, "now_iso", return_value="2026-10-22T16:00:00+08:00"):
             with self.assertRaises(LoginRequired):
                 sync_module.sync_classrooms(self.store, [{"classroom_id": "26260946"}])
@@ -284,7 +284,7 @@ class SyncTests(unittest.TestCase):
                 if "cover" in url:
                     raise RuntimeError(f"APIRequestContext.get: socket hang up\nCall log:\n  - GET {url}?e=1&token=secret")
                 return super().download(url)
-        with patch("qwen_asr_app.yuketang.sync.RETRY_DELAY", 0):
+        with patch("sonalore_app.yuketang.sync.RETRY_DELAY", 0):
             result = self.run_sync(Flaky())
         self.assertGreater(result["image_errors"], 0)
         saved = json.dumps(self.store.questions("26260946"), ensure_ascii=False)
@@ -299,7 +299,7 @@ class SyncTests(unittest.TestCase):
         self.assertTrue(all(image.get("path") for q in self.store.questions("26260946") for image in q.get("images", [])))
 
     def test_stop_aborts_between_activities(self):
-        from qwen_asr_app.yuketang.sync import SyncAborted
+        from sonalore_app.yuketang.sync import SyncAborted
         with self.assertRaises(SyncAborted):
             self.run_sync(FakeSession(), should_stop=lambda: True)
 
@@ -380,7 +380,7 @@ class VisionTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(temporary.cleanup)
         store = BankStore(Path(temporary.name) / "bank")
         ClassroomSync(FakeSession(), store, "26260946").run()
-        with patch("qwen_asr_app.yuketang.vision.vision_provider", return_value=None):
+        with patch("sonalore_app.yuketang.vision.vision_provider", return_value=None):
             summary = await transcribe_classroom(store, "26260946")
         self.assertTrue(summary["skipped_reason"])
         self.assertEqual(summary["done"], 0)
@@ -425,7 +425,7 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(retrieval.ensure_section("# 笔记", []), "# 笔记")
 
     def test_summary_instructions_include_question_block(self):
-        from qwen_asr_app.ai import summary_instructions
+        from sonalore_app.ai import summary_instructions
         item = retrieval.compact(bank_question(id="q1", body="HDB3 码最长连零个数？"))
         full = summary_instructions({"_yuketang_questions": [item]})
         self.assertIn("<yuketang_questions>", full)
@@ -441,7 +441,7 @@ class RetrievalTests(unittest.TestCase):
 class NoteInjectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_note_gets_questions_and_answer_section(self):
         import app
-        from qwen_asr_app.storage import RecordingRecord, RecordingStore
+        from sonalore_app.storage import RecordingRecord, RecordingStore
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -463,15 +463,15 @@ class NoteInjectionTests(unittest.IsolatedAsyncioTestCase):
         store.active = None
         store.paths = {record.id: record.directory}
         summary = AsyncMock(return_value={"summary": "## 知识点\n\nAMI 码交替极性。"})
-        with patch.dict(os.environ, {"QWEN_ASR_YUKETANG_DIR": str(root / "bank")}), \
+        with patch.dict(os.environ, {"SONALORE_YUKETANG_DIR": str(root / "bank")}), \
              patch.object(app, "recording_store", store), \
              patch.object(app.app_settings, "storage_root", root), \
              patch.object(app.app_settings, "library_layout", "", create=True), \
              patch.object(app.app_settings, "add_category", side_effect=lambda value: value), \
              patch.object(app.ai_preferences, "read", return_value={}), \
              patch.object(app, "generate_recording_title", AsyncMock(return_value="第六章")), \
-             patch("qwen_asr_app.batch_ai.summarize_transcript", summary), \
-             patch("qwen_asr_app.batch_ai.summarize_note_abstract", AsyncMock(return_value="AMI 码。")):
+             patch("sonalore_app.batch_ai.summarize_transcript", summary), \
+             patch("sonalore_app.batch_ai.summarize_note_abstract", AsyncMock(return_value="AMI 码。")):
             app.start_summary_job(store.find(record.id), {"config": {"ai": {"summary_provider": {"model": "mock"}}}}, automatic=True)
             await app.background_summary_tasks[record.id]
             saved = store.find(record.id)
@@ -614,7 +614,7 @@ class CourseListTests(unittest.TestCase):
         {"classroom_id": 200, "name": "", "course": {"name": "光电子学"}, "teacher": {"name": "教师乙"}}]}}
 
     def test_parse_cache_suggest_and_rebind(self):
-        from qwen_asr_app.yuketang.service import YuketangService
+        from sonalore_app.yuketang.service import YuketangService
         courses = parsing.parse_course_list(self.PAYLOAD)
         self.assertEqual([c["classroom_id"] for c in courses], ["100", "200"])
         self.assertEqual(courses[1]["university_id"], "0")
@@ -650,7 +650,7 @@ class NoteIdentityTests(unittest.TestCase):
 
     def test_note_identity_changes_only_with_the_question_set(self):
         from types import SimpleNamespace
-        from qwen_asr_app.fast_note import generation_identity
+        from sonalore_app.fast_note import generation_identity
         record = SimpleNamespace(id="r1")
         blocks = [{"start": 0, "end": 1, "text": "激光器", "segment_ids": [1]}]
         identity = lambda questions: generation_identity(record, blocks, questions, None, [], {})
@@ -662,20 +662,20 @@ class RouteTests(unittest.TestCase):
     def test_bind_status_questions_and_guard(self):
         from fastapi import FastAPI, HTTPException
         from fastapi.testclient import TestClient
-        from qwen_asr_app.yuketang.routes import yuketang_router
-        from qwen_asr_app.yuketang.service import YuketangService
+        from sonalore_app.yuketang.routes import yuketang_router
+        from sonalore_app.yuketang.service import YuketangService
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         store = BankStore(Path(temporary.name) / "bank")
         ClassroomSync(FakeSession(), store, "26260946").run()
 
         def guard(request):
-            if request.headers.get("X-QwenASR-Client") != "course-files":
+            if request.headers.get("X-SonaLore-Client") != "course-files":
                 raise HTTPException(403, "forbidden")
         api = FastAPI()
         api.include_router(yuketang_router(YuketangService(store), guard, lambda: ["通信原理 C"]))
         client = TestClient(api)
-        headers = {"X-QwenASR-Client": "course-files"}
+        headers = {"X-SonaLore-Client": "course-files"}
         self.assertEqual(client.post("/api/yuketang/bind", json={"category": "通信原理 C", "classroom_id": "26260946"}).status_code, 403)
         self.assertEqual(client.post("/api/yuketang/bind", headers=headers, json={"category": "不存在", "classroom_id": "1"}).status_code, 404)
         bound = client.post("/api/yuketang/bind", headers=headers, json={"category": "通信原理 C", "classroom_id": "26260946", "university_id": "3278"}).json()
@@ -754,8 +754,8 @@ class QuestionImageTests(unittest.TestCase):
         self.assertIn("不要用文字描述", retrieval.instructions())
 
     def test_attach_replaces_written_stem_with_original_image(self):
-        from qwen_asr_app.yuketang.note_images import attach, registered
-        from qwen_asr_app.review_materials import bind_markdown_images
+        from sonalore_app.yuketang.note_images import attach, registered
+        from sonalore_app.review_materials import bind_markdown_images
         items = [{**retrieval.compact(self.questions[qid], self.store), "题号": f"Y{n}"}
                  for n, qid in enumerate(["quiz:1:1", "lesson:1:2", "lesson:1:3"], 1)]
         markdown = ("# 笔记\n\n## 课上习题\n\n### 第1题\n\n<!-- yuketang:Y1 -->\n\n图中给出了四个填空，第一空问物理基础。\n\n"
@@ -780,7 +780,7 @@ class QuestionImageTests(unittest.TestCase):
         self.assertEqual(bind_markdown_images(result, folder, []), result)
 
     def test_attach_follows_written_stem_when_marker_drifted(self):
-        from qwen_asr_app.yuketang.note_images import attach
+        from sonalore_app.yuketang.note_images import attach
         items = [{**retrieval.compact(self.questions["lesson:1:3"], self.store), "题号": "Y1"},
                  {**retrieval.compact(self.questions["quiz:1:1"], self.store), "题号": "Y2"}]
         # Y1 now points at the plain question, but the entry shows the quiz item.

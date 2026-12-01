@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 import app
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.storage import RecordingRecord
 
 
 class ReplaceExistingTests(unittest.IsolatedAsyncioTestCase):

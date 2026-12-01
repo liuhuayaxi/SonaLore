@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from qwen_asr_app.chapter_routes import chapter_router, apply_manual_chapter
-from qwen_asr_app.chapters import chapter_fields
-from qwen_asr_app.library_query import listing
-from qwen_asr_app.library_search import LibrarySearch
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.chapter_routes import chapter_router, apply_manual_chapter
+from sonalore_app.chapters import chapter_fields
+from sonalore_app.library_query import listing
+from sonalore_app.library_search import LibrarySearch
+from sonalore_app.storage import RecordingRecord
 
 
 class ChapterQueryTests(unittest.TestCase):
@@ -64,7 +64,7 @@ class ChapterMetadataTests(unittest.TestCase):
             app=FastAPI();app.include_router(chapter_router(store,lambda f:f))
             client=TestClient(app)
             suggestion=chapter_fields(['第2章 光学'],'materials',[{'source_name':'第2章.pdf','page':1,'text':'第二章 光学'}])
-            with patch('qwen_asr_app.chapter_routes.suggestion_for_record',return_value=suggestion):
+            with patch('sonalore_app.chapter_routes.suggestion_for_record',return_value=suggestion):
                 response=client.post('/api/recordings/example/chapter-suggestion')
                 self.assertEqual(response.status_code,200)
                 self.assertNotIn('chapter',record.metadata)

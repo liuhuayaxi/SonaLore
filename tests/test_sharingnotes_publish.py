@@ -16,10 +16,10 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app import sharingnotes_publish
-from qwen_asr_app.sharingnotes_export import export_note
-from qwen_asr_app.sharingnotes_mock_api import MockPublishAPI
-from qwen_asr_app.sharingnotes_publish import (
+from sonalore_app import sharingnotes_publish
+from sonalore_app.sharingnotes_export import export_note
+from sonalore_app.sharingnotes_mock_api import MockPublishAPI
+from sonalore_app.sharingnotes_publish import (
     AutoPublisher, HttpTransport, PublishConfig, PublishError, PublishState, Publisher, build_upsert, session_ids_for_paths)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -268,7 +268,7 @@ class IncrementalPublishTests(Harness):
         self.assertEqual(reloaded.pending, ['rec-1'])
 
     def test_each_server_has_its_own_checkpoints(self):
-        from qwen_asr_app.sharingnotes_publish import state_path
+        from sonalore_app.sharingnotes_publish import state_path
         self.assertNotEqual(state_path('https://a.example'), state_path('https://b.example'))
         self.assertEqual(state_path('https://a.example/'), state_path('https://a.example'))
 
@@ -458,7 +458,7 @@ class TriggerTests(Harness):
                 asyncio.run(scenario(token))
 
     def test_auto_publisher_publishes_after_a_save_notification(self):
-        from qwen_asr_app.background_wakeup import library_changes
+        from sonalore_app.background_wakeup import library_changes
         folder = self.tmp / 'rec'
         folder.mkdir()
         (folder / 'session.json').write_text(json.dumps({'id': 'rec-1'}))
@@ -476,7 +476,7 @@ class TriggerTests(Harness):
             def find(self, ident):
                 return Record() if ident == 'rec-1' else None
 
-        import qwen_asr_app.sharingnotes_export as export_module
+        import sonalore_app.sharingnotes_export as export_module
         original = export_module.read_note_asset
         export_module.read_note_asset = lambda directory, package, name: self.read(name)
         self.addCleanup(setattr, export_module, 'read_note_asset', original)

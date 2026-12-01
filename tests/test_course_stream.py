@@ -12,10 +12,10 @@ import av
 import numpy as np
 from fastapi import FastAPI, HTTPException
 
-from qwen_asr_app.course_download import _stream_audio_inline as stream_audio
-from qwen_asr_app.course_stream import CourseStreamJob, CourseStreamManager, course_stream_router
-from qwen_asr_app.smartclass import SmartClassClient, CAS, connection_error
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.course_download import _stream_audio_inline as stream_audio
+from sonalore_app.course_stream import CourseStreamJob, CourseStreamManager, course_stream_router
+from sonalore_app.smartclass import SmartClassClient, CAS, connection_error
+from sonalore_app.storage import RecordingRecord, RecordingStore
 
 
 def make_record(directory):
@@ -175,7 +175,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 return segment
             model = SimpleNamespace(active_jobs=0, cancel_unload=lambda: None, schedule_unload=lambda: None,
                                     transcribe=AsyncMock(return_value=("课堂内容", "Chinese", .1)))
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', correct):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', correct):
                 job = CourseStreamJob(record, {"ai_correction": True}, model, set())
                 job.start()
                 block = (np.ones(3*16000, dtype='<i2') * 500).tobytes()
@@ -213,25 +213,25 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             record.metadata['course_stream'].update(chunks=[{'samples':48000,'sha256':hashlib.sha256(raw).hexdigest(),'cursor':{}}],completed_chunks=1,input_complete=True)
             folder=record.directory/'.course-chunks';folder.mkdir();(folder/'00000.pcm').write_bytes(raw)
             model=SimpleNamespace(active_jobs=0,cancel_unload=lambda:None,schedule_unload=lambda:None,transcribe=AsyncMock())
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment',new=AsyncMock()) as rewrite,patch('qwen_asr_app.transcription_assist.verification.verify_corrections',new=AsyncMock()) as verify:
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment',new=AsyncMock()) as rewrite,patch('sonalore_app.transcription_assist.verification.verify_corrections',new=AsyncMock()) as verify:
                 job=CourseStreamJob(record,{'ai_correction':True},model,set());job.start()
                 await asyncio.wait_for(job.task,5)
             rewrite.assert_not_awaited();model.transcribe.assert_not_awaited();verify.assert_not_awaited()
             self.assertEqual(record.metadata['status'],'completed')
             self.assertEqual(record.segments[0]['raw'],'原始数值九')
-            from qwen_asr_app.note_content import transcript_blocks
+            from sonalore_app.note_content import transcript_blocks
             self.assertEqual(transcript_blocks(record)[0]['text'],'原始数值9')
 
     async def test_pipeline_completion_does_not_retry_a_removed_transcript_review(self):
-        from qwen_asr_app.ai import AIRequestError
-        from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
+        from sonalore_app.ai import AIRequestError
+        from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
         with tempfile.TemporaryDirectory() as temp:
             record=make_record(Path(temp))
             record.segments=[{'id':101,'raw':'已保存原文','corrected':'已保存原文','start':0,'end':3}]
-            with patch('qwen_asr_app.transcription_assist.verification.verify_corrections',
+            with patch('sonalore_app.transcription_assist.verification.verify_corrections',
                        new=AsyncMock(side_effect=[AIRequestError('interrupted',kind='network_transport'), {'checked':1}])) as verify, \
-                 patch('qwen_asr_app.ai.asyncio.sleep',new=AsyncMock()), \
-                 patch('qwen_asr_app.batch_pipeline.correct_batch_segment',new=AsyncMock()) as rewrite:
+                 patch('sonalore_app.ai.asyncio.sleep',new=AsyncMock()), \
+                 patch('sonalore_app.batch_pipeline.correct_batch_segment',new=AsyncMock()) as rewrite:
                 pipeline=SegmentCorrectionPipeline(record, {})
                 await asyncio.wait_for(pipeline.finish(),2)
             verify.assert_not_awaited()
@@ -269,7 +269,7 @@ class DownloadTests(unittest.TestCase):
             sources = [dict(url=str(path), duration=90, video_id='v', segment_id=1, title='课次', start='2026-09-10')]
             chunks = []
             real_open = av.open
-            with patch('qwen_asr_app.course_download.media_url', lambda x:x), patch('qwen_asr_app.course_download.av.open', lambda url, **kwargs: real_open(url)):
+            with patch('sonalore_app.course_download.media_url', lambda x:x), patch('sonalore_app.course_download.av.open', lambda url, **kwargs: real_open(url)):
                 stream_audio(sources, lambda raw,cursor:chunks.append((raw,cursor)))
                 self.assertGreater(len(chunks), 1)
                 self.assertEqual(b''.join(raw for raw,_ in chunks), pcm.tobytes())
@@ -286,7 +286,7 @@ class ConnectionTests(unittest.TestCase):
             if len(calls) == 1: raise httpx.ConnectError('network changed', request=request)
             return httpx.Response(200, text='ok')
         c = SmartClassClient(transport=httpx.MockTransport(handler))
-        with patch('qwen_asr_app.smartclass.time.sleep'):
+        with patch('sonalore_app.smartclass.time.sleep'):
             self.assertEqual(c.request('GET', CAS+'/cas/login').text, 'ok')
         self.assertEqual(calls, ['GET','GET']); calls.clear()
         with self.assertRaises(httpx.ConnectError):

@@ -68,7 +68,7 @@ jobs:
       - run: node tests/browser/yuketang-bank.cjs
       - run: node tests/browser/workspace-smoke.cjs
         env:
-          QWEN_ASR_BROWSER_CHANNEL: chromium
+          SONALORE_BROWSER_CHANNEL: chromium
       - uses: actions/upload-artifact@v4
         if: always()
         with:

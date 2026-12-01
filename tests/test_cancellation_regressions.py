@@ -9,10 +9,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from qwen_asr_app.conversion_control import conversion_worker
-from qwen_asr_app.inference_providers import RemoteASRProvider
-from qwen_asr_app.media_retention import file_worker
-from qwen_asr_app.model_runtime import ModelManager
+from sonalore_app.conversion_control import conversion_worker
+from sonalore_app.inference_providers import RemoteASRProvider
+from sonalore_app.media_retention import file_worker
+from sonalore_app.model_runtime import ModelManager
 
 
 async def wait_for_event(event):
@@ -280,7 +280,7 @@ class RemoteCancellationTests(unittest.IsolatedAsyncioTestCase):
                 exited.set()
 
         with tempfile.TemporaryDirectory() as tmp, patch(
-            "qwen_asr_app.inference_providers.remote_client", return_value=Mock(run=run)
+            "sonalore_app.inference_providers.remote_client", return_value=Mock(run=run)
         ):
             folder = Path(tmp)
             task = asyncio.create_task(RemoteASRProvider().transcribe_segments(
@@ -309,7 +309,7 @@ class RemoteCancellationTests(unittest.IsolatedAsyncioTestCase):
         await self._remote_case(fail=False)
 
     async def test_missing_operation_directory_still_fails_without_transport(self):
-        with patch("qwen_asr_app.inference_providers.remote_client") as client:
+        with patch("sonalore_app.inference_providers.remote_client") as client:
             with self.assertRaises(ValueError):
                 await RemoteASRProvider().transcribe_segments([0.0] * 160, None, "", 384, {})
             client.assert_not_called()

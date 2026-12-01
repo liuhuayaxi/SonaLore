@@ -7,9 +7,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app.agy_session import read_session, SessionEvidenceError, output_limit_before_failure
-from qwen_asr_app.agy_cli import _file_prompt, FILE_INPUT_BYTES, _finish_output
-from qwen_asr_app.ai import AIRequestError
+from sonalore_app.agy_session import read_session, SessionEvidenceError, output_limit_before_failure
+from sonalore_app.agy_cli import _file_prompt, FILE_INPUT_BYTES, _finish_output
+from sonalore_app.ai import AIRequestError
 
 
 SESSION = '10000000-0000-0000-0000-000000000001'
@@ -155,7 +155,7 @@ class SessionRecoveryTests(unittest.TestCase):
             return read_session(session,prompt,root=self.root,**kwargs)
         success=json.dumps({'event':'result','result':{'status':'SUCCESS','response':'','conversation_id':SESSION}})
         failure=json.dumps({'event':'result','result':{'status':'FAILED','error':'not logged in','conversation_id':SESSION}})
-        with patch('qwen_asr_app.agy_session.read_session',side_effect=saved) as read:
+        with patch('sonalore_app.agy_session.read_session',side_effect=saved) as read:
             self.assertEqual(_finish_output(success,'',self.root,message),'完整最终答案')
             with self.assertRaises(AIRequestError):
                 _finish_output(failure,'',self.root,message)
@@ -187,7 +187,7 @@ class SessionRecoveryTests(unittest.TestCase):
         stream=json.dumps({'event':'result','result':{'status':'FAILED','conversation_id':SESSION,'error':'connection reset by peer'}})
         message=json.dumps({'event':'user','message':{'content':PROMPT}})
         def probe(session,prompt):return output_limit_before_failure(session,prompt,root=self.root)
-        with patch('qwen_asr_app.agy_session.output_limit_before_failure',side_effect=probe):
+        with patch('sonalore_app.agy_session.output_limit_before_failure',side_effect=probe):
             with self.assertRaises(AIRequestError) as caught:
                 _finish_output(stream,'',self.root,message,1)
             self.assertEqual(caught.exception.kind,'output_truncated')
@@ -210,7 +210,7 @@ class SessionRecoveryTests(unittest.TestCase):
         message=json.dumps({'message':{'content':PROMPT}})
         def saved(session,prompt,**kwargs):return read_session(session,prompt,root=self.root,**kwargs)
         def probe(session,prompt):return output_limit_before_failure(session,prompt,root=self.root)
-        with patch('qwen_asr_app.agy_session.read_session',side_effect=saved),patch('qwen_asr_app.agy_session.output_limit_before_failure',side_effect=probe):
+        with patch('sonalore_app.agy_session.read_session',side_effect=saved),patch('sonalore_app.agy_session.output_limit_before_failure',side_effect=probe):
             for code in (0,1):
                 for stderr in ('','harmless startup warning','discovery: permission denied for unrelated file',
                                'not logged in\nPrint mode: silent auth succeeded'):
@@ -253,7 +253,7 @@ class SessionRecoveryTests(unittest.TestCase):
         message=json.dumps({'message':{'content':PROMPT}})
         def probe(session,prompt):return output_limit_before_failure(session,prompt,root=self.root)
         def saved(session,prompt,**kwargs):return read_session(session,prompt,root=self.root,**kwargs)
-        with patch('qwen_asr_app.agy_session.output_limit_before_failure',side_effect=probe),patch('qwen_asr_app.agy_session.read_session',side_effect=saved):
+        with patch('sonalore_app.agy_session.output_limit_before_failure',side_effect=probe),patch('sonalore_app.agy_session.read_session',side_effect=saved):
             self.assertEqual(_finish_output(stream,'ordinary warning',self.root,message,0),first+last)
             self.save([self.user(),self.answer(content=first),
                 {'type':'ERROR_MESSAGE','status':'DONE','content':'Your previous response exceeded the output token limit'},
@@ -269,7 +269,7 @@ class SessionRecoveryTests(unittest.TestCase):
             })
 
     def test_failure_diagnostic_keeps_one_hostname_and_drops_the_payload(self):
-        from qwen_asr_app.agy_cli import _call_facts, _diagnostic_hostname, _failure_metadata
+        from sonalore_app.agy_cli import _call_facts, _diagnostic_hostname, _failure_metadata
         self.assertEqual(_diagnostic_hostname('User location is not supported for the API use.'), 'unknown')
         self.assertEqual(_diagnostic_hostname('dial tcp 10.1.2.3:443: connection reset'), 'unknown')
         self.assertEqual(_diagnostic_hostname('https://user:secret-token@daily-cloudcode-pa.googleapis.com/path?q=1'), 'unknown')
@@ -334,11 +334,11 @@ class SessionRecoveryTests(unittest.TestCase):
         self.assertNotIn('../secret', blob)
 
     def test_request_arguments_record_model_path_and_sandbox_without_the_prompt(self):
-        from qwen_asr_app.agy_cli import _call_facts, _request_arguments
+        from sonalore_app.agy_cli import _call_facts, _request_arguments
         provider = {'cli_model': 'gemini-3.8-flash-high', 'context_window': 1_000_000}
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
-             patch('qwen_asr_app.agy_cli.executable', return_value='/bin/echo'):
+             patch('sonalore_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
+             patch('sonalore_app.agy_cli.executable', return_value='/bin/echo'):
             _request_arguments('short instruction', {'text': 'private'}, provider, conversation='secret-conversation-id')
             facts = dict(_call_facts.get())
             self.assertEqual(facts['model'], 'gemini-3.8-flash-high')
@@ -347,8 +347,8 @@ class SessionRecoveryTests(unittest.TestCase):
             self.assertIs(facts['sandbox'], False)
             self.assertNotIn('secret-conversation-id', json.dumps({key: value for key, value in facts.items() if key != 'started'}))
             self.assertNotIn('private', json.dumps({key: value for key, value in facts.items() if key != 'started'}))
-            with patch('qwen_asr_app.agy_cli.sys.platform', 'darwin'), \
-                 patch('qwen_asr_app.agy_cli.shutil.which', return_value='/usr/bin/sandbox-exec'):
+            with patch('sonalore_app.agy_cli.sys.platform', 'darwin'), \
+                 patch('sonalore_app.agy_cli.shutil.which', return_value='/usr/bin/sandbox-exec'):
                 _request_arguments('甲' * 60000, {'text': 'private lecture'}, provider, conversation='')
             sandboxed = _call_facts.get()
             self.assertEqual(sandboxed['path_category'], 'text_files')

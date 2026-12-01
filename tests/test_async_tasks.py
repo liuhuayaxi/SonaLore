@@ -4,7 +4,7 @@ import asyncio
 import threading
 import unittest
 
-from qwen_asr_app.async_tasks import await_owned_task
+from sonalore_app.async_tasks import await_owned_task
 
 
 class OwnedTaskTests(unittest.IsolatedAsyncioTestCase):

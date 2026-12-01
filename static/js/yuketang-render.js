@@ -128,7 +128,7 @@ export async function hydrateImages(root = document) {
       const source = image.getAttribute('data-yuketang-src') || '';
       try {
         if (!source.startsWith('/api/yuketang/image/') || source.includes('\\')) throw new Error('invalid image route');
-        const response = await fetch(source, {headers: {'X-QwenASR-Client': 'course-files'},
+        const response = await fetch(source, {headers: {'X-SonaLore-Client': 'course-files'},
           cache: 'no-store', credentials: 'same-origin', signal: controller.signal});
         if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) throw new Error('invalid image response');
         const blob = await response.blob();

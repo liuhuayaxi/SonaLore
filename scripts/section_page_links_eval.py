@@ -4,7 +4,7 @@ import json, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from qwen_asr_app import section_pages
+from sonalore_app import section_pages
 sys.path.insert(0, str(ROOT / 'scripts'))
 import section_page_links as cli
 

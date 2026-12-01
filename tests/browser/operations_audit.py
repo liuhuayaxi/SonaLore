@@ -36,7 +36,7 @@ NET=r'''initial=>{
   else if(url==='/api/tasks')data=n.tasks;
   else if(url==='/api/pdf-ai/choose-files')data={cancelled:false,paths:['/tmp/picked.pdf']};
   else if(url.startsWith('/api/tasks/')){
-   if(item.headers['x-qwenasr-client']!=='task-center')return new Response(JSON.stringify({detail:'Task center client required'}),{status:403});
+   if(item.headers['x-sonalore-client']!=='task-center')return new Response(JSON.stringify({detail:'Task center client required'}),{status:403});
    if(url==='/api/tasks/pdf')data={tasks:[],accepted:item.body.paths.length};
    else if(url==='/api/tasks/clear-completed')data={cleared:item.body.items.length};
    else if(url==='/api/tasks/restore-completed')data={restored:1};
@@ -458,7 +458,7 @@ def setup_continuation(p,action='retry'):
 def continuation_retry(p):
  setup_continuation(p);p.locator('[data-action="retry"]').click()
  expect(p.locator('#feedback')).to_have_text('\u5df2\u63d0\u4ea4\u540e\u53f0\u5904\u7406')
- check(reqs(p,'POST','/api/tasks/action')[0]['headers'].get('x-qwenasr-client')=='task-center','Task client header missing')
+ check(reqs(p,'POST','/api/tasks/action')[0]['headers'].get('x-sonalore-client')=='task-center','Task client header missing')
  check(p.evaluate('__net.applied')==['a-summary'],'Wrong task owner')
 
 @test('continuation_continue_keeps_saved_settings_intent')

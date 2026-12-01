@@ -35,7 +35,7 @@ library_watch=Watch()
 def read():return json.loads(state.read_text())
 def can_enter_standby():return not read().get('busy')
 def standby_context():return {'watch_dirs':[str(books)],'deadlines':{},'wake_at':read().get('wake_at')}
-async def health(request):return JSONResponse({'pid':os.getpid(),'instance':os.getenv('QWEN_ASR_INSTANCE'),'status':'idle','memory':{}})
+async def health(request):return JSONResponse({'pid':os.getpid(),'instance':os.getenv('SONALORE_INSTANCE'),'status':'idle','memory':{}})
 async def library(request):return JSONResponse({'pid':os.getpid(),**read()})
 async def change(request):
  data=await request.json();state.write_text(json.dumps(data));library_watch.publish();return JSONResponse({'pid':os.getpid(),**data})
@@ -81,11 +81,11 @@ def main():
         (books/'state.json').write_text('{"value":"first","busy":false}')
         (directory/'synthetic_standby.py').write_text(FIXTURE)
         listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
-        environment={**os.environ,'QWEN_ASR_DATA_DIR':str(directory/'private-data'),
-             'QWEN_ASR_STANDBY':'1','QWEN_ASR_STANDBY_SECONDS':'.5',
-             'QWEN_ASR_INSTANCE':'synthetic-standby-instance','FIXTURE_BOOKS':str(books),
+        environment={**os.environ,'SONALORE_DATA_DIR':str(directory/'private-data'),
+             'SONALORE_STANDBY':'1','SONALORE_STANDBY_SECONDS':'.5',
+             'SONALORE_INSTANCE':'synthetic-standby-instance','FIXTURE_BOOKS':str(books),
              'PYTHONPATH':str(directory)+os.pathsep+str(ROOT)}
-        command=[sys.executable,'-m','qwen_asr_app.server','synthetic_standby:app','--host','127.0.0.1','--port',str(port)]
+        command=[sys.executable,'-m','sonalore_app.server','synthetic_standby:app','--host','127.0.0.1','--port',str(port)]
         log=(output/'acceptance.log').open('w')
         process=subprocess.Popen(command,cwd=ROOT,env=environment,stdout=log,stderr=log,start_new_session=True)
         mode=directory/'private-data/private/services/mode.json'

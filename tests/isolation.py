@@ -3,11 +3,11 @@ import atexit
 import os
 import tempfile
 
-_root = tempfile.TemporaryDirectory(prefix="qwenasr-tests-")
-os.environ["QWEN_ASR_DATA_DIR"] = _root.name
-os.environ["QWEN_ASR_TESTING"] = "1"
-os.environ["QWEN_ASR_AUTO_CONVERT"] = "0"
-for key in ("QWEN_ASR_STORAGE_ROOT", "QWEN_ASR_SETTINGS_PATH", "QWEN_ASR_LEGACY_RECORDINGS_DIR"):
+_root = tempfile.TemporaryDirectory(prefix="sonalore-tests-")
+os.environ["SONALORE_DATA_DIR"] = _root.name
+os.environ["SONALORE_TESTING"] = "1"
+os.environ["SONALORE_AUTO_CONVERT"] = "0"
+for key in ("SONALORE_STORAGE_ROOT", "SONALORE_SETTINGS_PATH", "SONALORE_LEGACY_RECORDINGS_DIR"):
     os.environ.pop(key, None)
 for key in tuple(os.environ):
     if (key.startswith("AI_") or key.startswith("OPENAI_")) and ("KEY" in key or "TOKEN" in key):

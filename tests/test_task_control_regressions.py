@@ -11,8 +11,8 @@ import httpx
 from fastapi import FastAPI
 
 import app
-from qwen_asr_app.live_session import TranscriptionSession
-from qwen_asr_app.task_center import task_center_router
+from sonalore_app.live_session import TranscriptionSession
+from sonalore_app.task_center import task_center_router
 from tests.test_live_recovery import live_record, store_for
 from tests.test_task_aggregation import task
 
@@ -91,13 +91,13 @@ class TaskControlTests(unittest.IsolatedAsyncioTestCase):
             courses = SimpleNamespace(store=SimpleNamespace(settings=SimpleNamespace(
                 categories=[], storage_root=root), list=lambda category: []), tasks={})
             api = FastAPI()
-            with patch('qwen_asr_app.task_center.PRIVATE_ROOT', root), \
-                 patch('qwen_asr_app.task_center.discover_courses'), \
-                 patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+            with patch('sonalore_app.task_center.PRIVATE_ROOT', root), \
+                 patch('sonalore_app.task_center.discover_courses'), \
+                 patch('sonalore_app.task_center.course_tasks', return_value=[]):
                 api.include_router(task_center_router(lambda **kwargs: [task('summary:lesson', 'paused', recording_title='lesson')],
                     AsyncMock(return_value={'accepted': False, 'reason': 'still stopping'}), courses, SimpleNamespace(jobs={})))
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=api), base_url='http://test') as client:
-                    response = await client.post('/api/tasks/bulk-action', headers={'X-QwenASR-Client': 'task-center'},
+                    response = await client.post('/api/tasks/bulk-action', headers={'X-SonaLore-Client': 'task-center'},
                         json={'action': 'continue', 'items': [{'id': 'summary:lesson'}]})
                 result = response.json()
                 self.assertEqual(result['accepted'], 0)

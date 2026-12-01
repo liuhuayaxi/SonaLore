@@ -6,8 +6,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qwen_asr_app import storage
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app import storage
+from sonalore_app.storage import RecordingRecord, RecordingStore
 
 
 class ReadOnlyStoreTests(unittest.TestCase):

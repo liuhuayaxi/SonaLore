@@ -46,7 +46,7 @@ export function recordStages(record, tasks = []) {
   }
   return stages;
 }
-const COURSE_KEY = 'qwen-asr-last-course-v1', RECORD_KEY = 'qwen-asr-last-recording-v1';
+const COURSE_KEY = 'sonalore-last-course-v1', RECORD_KEY = 'sonalore-last-recording-v1';
 const read = key => { try { return localStorage.getItem(key); } catch { return null; } };
 const write = (key, value) => { try { localStorage.setItem(key, value); } catch { /* browsing without storage */ } };
 
@@ -110,7 +110,7 @@ export function createContinuation({root = document, openRecord, toast, fetcher 
     if (!task || !(task.actions || []).includes(button.dataset.action)) return;
     busy = true; revision += 1; render();
     try {
-      const response = await fetcher('/api/tasks/action', {method:'POST',signal:AbortSignal.timeout(30000),headers:{'Content-Type':'application/json','X-QwenASR-Client':'task-center'},body:JSON.stringify(aiTaskPayload(task,button.dataset.action))});
+      const response = await fetcher('/api/tasks/action', {method:'POST',signal:AbortSignal.timeout(30000),headers:{'Content-Type':'application/json','X-SonaLore-Client':'task-center'},body:JSON.stringify(aiTaskPayload(task,button.dataset.action))});
       const data = await response.json();
       if (!response.ok) throw new Error(data.detail || '无法继续任务');
       toast('已提交后台处理');

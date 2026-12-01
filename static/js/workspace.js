@@ -1,5 +1,5 @@
 import {cachedJson} from './cached-json.js';
-import {escapeHtml as esc, recordingId, isCurrentTask, activeStatuses, attentionStatuses} from './workbench/continuation.js?v=20261029-recovered-task-sync';
+import {escapeHtml as esc, recordingId, isCurrentTask, activeStatuses, attentionStatuses} from './workbench/continuation.js?v=sonalore-rename-1';
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 let category = params.get('category') || '', records = [], tasks = [], categories = [], timer, recordsLoaded = false, tasksLoaded = false;
@@ -162,13 +162,13 @@ $('workspaceNoteDialog').addEventListener('close', () => {
 });
 window.addEventListener('message', event => {
   if (event.origin === location.origin && event.source === $('workspaceFrame').contentWindow
-      && event.data?.type === 'qwenasr:open-task-center') {
+      && event.data?.type === 'sonalore:open-task-center') {
     timeline();
     return;
   }
   if (event.origin !== location.origin || event.source !== $('workspaceNoteFrame').contentWindow
       || !$('workspaceNoteDialog').open || !noteReturn
-      || event.data?.type !== 'qwenasr:open-classroom-chat' || event.data.recording !== noteReturn.recording) return;
+      || event.data?.type !== 'sonalore:open-classroom-chat' || event.data.recording !== noteReturn.recording) return;
   noteChatTarget = noteReturn.recording;
   requestNoteClose();
 });
@@ -307,7 +307,7 @@ function changeCourse(nextCategory, {preserveFrame = false} = {}) {
   records = []; tasks = []; recordsLoaded = tasksLoaded = false;
   recordTotal = noteTotal = 0; nextOffset = null;
   $('workspaceError').hidden = true;
-  try { localStorage.setItem('qwen-asr-last-course-v1',category); } catch { /* optional preference */ }
+  try { localStorage.setItem('sonalore-last-course-v1',category); } catch { /* optional preference */ }
   render(); tab(currentTab, undefined, {preserveFrame}); void load();
 }
 $('workspaceCourse').addEventListener('change', () => changeCourse($('workspaceCourse').value));

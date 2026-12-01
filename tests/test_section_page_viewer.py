@@ -13,8 +13,8 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app import section_pages as sp
-from qwen_asr_app.section_page_routes import section_page_router
+from sonalore_app import section_pages as sp
+from sonalore_app.section_page_routes import section_page_router
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = "rec12345"

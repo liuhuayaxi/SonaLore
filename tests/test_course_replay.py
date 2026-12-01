@@ -11,9 +11,9 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 
-from qwen_asr_app.course_replay import replay_sources, replay_target
-from qwen_asr_app.smartclass import CAS, SmartClassClient, SmartClassError, LoginRequired
-from qwen_asr_app.replay_bridge import replay_bridge_router
+from sonalore_app.course_replay import replay_sources, replay_target
+from sonalore_app.smartclass import CAS, SmartClassClient, SmartClassError, LoginRequired
+from sonalore_app.replay_bridge import replay_bridge_router
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -170,7 +170,7 @@ class BrowserLoginTicketTests(unittest.TestCase):
 
 class ReplayAuthenticationTests(unittest.IsolatedAsyncioTestCase):
     async def test_replay_login_finishes_without_loading_courses_or_resuming_queue(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         with patch.object(service, 'status', {}), patch.object(service, 'client') as client, \
                 patch.object(service, 'load_courses', AsyncMock()) as load, \
                 patch.object(service, 'defaults', AsyncMock()) as defaults, \
@@ -187,7 +187,7 @@ class ReplayAuthenticationTests(unittest.IsolatedAsyncioTestCase):
             run.assert_not_awaited()
 
     async def test_failed_replay_login_clears_previous_authentication(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         with patch.object(service, 'status', {'authenticated':True, 'identity':{'UserID':123}}), \
                 patch.object(service, 'client') as client:
             client.login.side_effect = SmartClassError('登录失败')

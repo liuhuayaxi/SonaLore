@@ -31,7 +31,7 @@
   }
   function serve(path, method, body, headers) {
     if (path==='/api/tasks' && method==='GET') return {json:{tasks:f.tasks,history:{can_restore:!!f.archived.length},warnings:[]}};
-    if (path.startsWith('/api/tasks/') && method==='POST' && headers.get('X-QwenASR-Client')!=='task-center') return {status:403,json:{detail:'请从任务中心操作'}};
+    if (path.startsWith('/api/tasks/') && method==='POST' && headers.get('X-SonaLore-Client')!=='task-center') return {status:403,json:{detail:'请从任务中心操作'}};
     if (path==='/api/tasks/action') {const r=act(body);return {status:r.ok?200:409,json:r.ok?r:{detail:r.error}};}
     if (path==='/api/tasks/bulk-action' || path==='/api/tasks/retry-failed') {
       const items=path.endsWith('retry-failed') ? f.tasks.filter(t=>['failed','error','interrupted','stale','completed_with_errors'].includes(t.status)&&!t.recovered&&!t.is_context).map(t=>({id:t.id,action:t.actions.includes('retry')?'retry':'continue'})) : body.items;

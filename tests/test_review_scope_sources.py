@@ -3,9 +3,9 @@ import json
 import unittest
 from pathlib import Path
 
-from qwen_asr_app.review_materials import substantive_page_text, learning_scope_candidates
-from qwen_asr_app.settings import DEFAULT_NOTE_SUMMARY_PROMPT
-from qwen_asr_app.review_scope import canonical_metadata,validate_plan
+from sonalore_app.review_materials import substantive_page_text, learning_scope_candidates
+from sonalore_app.settings import DEFAULT_NOTE_SUMMARY_PROMPT
+from sonalore_app.review_scope import canonical_metadata,validate_plan
 
 
 class LearningScopeSourceTests(unittest.TestCase):

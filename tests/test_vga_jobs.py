@@ -14,10 +14,10 @@ from fastapi import FastAPI
 import httpx
 from PIL import Image
 
-from qwen_asr_app.course_file_routes import CourseFileAPI
-from qwen_asr_app.native_pdf import pdf_operation
-from qwen_asr_app.vga_jobs import VGAJobs
-from qwen_asr_app.vga_slides import ExtractionCancelled
+from sonalore_app.course_file_routes import CourseFileAPI
+from sonalore_app.native_pdf import pdf_operation
+from sonalore_app.vga_jobs import VGAJobs
+from sonalore_app.vga_slides import ExtractionCancelled
 from tests.test_vga_slides import synthetic_video
 from tests.test_vga_filter import fixture
 
@@ -29,14 +29,14 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
         self.root = Path(temporary.name).resolve()
         self.settings = SimpleNamespace(storage_root=self.root / 'library', categories=['课程'],
                                         library_layout='shared-courses-v1')
-        private = patch('qwen_asr_app.vga_jobs.PRIVATE_ROOT', self.root / 'private')
+        private = patch('sonalore_app.vga_jobs.PRIVATE_ROOT', self.root / 'private')
         private.start()
         self.addCleanup(private.stop)
         self.api = CourseFileAPI(self.settings, None, None, asyncio.Lock())
         service = FastAPI()
         service.include_router(self.api.router)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test',
-                                       headers={'X-QwenASR-Client': 'course-files', 'Origin': 'http://test'})
+                                       headers={'X-SonaLore-Client': 'course-files', 'Origin': 'http://test'})
         self.addAsyncCleanup(self.client.aclose)
         self.video = self.root / 'lecture.mp4'
         synthetic_video(self.video)
@@ -86,13 +86,13 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
             output.setparams((1, 2, 16000, 0, 'NONE', 'not compressed'))
             output.writeframes(b'\0\0' * 16000)
         self.assertEqual((await self.start(video_path=str(audio))).status_code, 400)
-        denied = await self.client.post('/api/course-files/from-vga', json={}, headers={'X-QwenASR-Client': 'other'})
+        denied = await self.client.post('/api/course-files/from-vga', json={}, headers={'X-SonaLore-Client': 'other'})
         self.assertEqual(denied.status_code, 403)
         self.assertEqual((await self.client.get('/api/course-files/from-vga/missing')).status_code, 404)
         self.assertEqual(self.api.store.list('课程'), [])
 
     async def test_filter_switches(self):
-        from qwen_asr_app.vga_slides import Slide
+        from sonalore_app.vga_slides import Slide
 
         slides = []
         for index, kind in enumerate(('slide', 'document', 'junk'), 1):
@@ -101,7 +101,7 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
             slides.append(Slide(index, index * 3, index * 3 + 2, index * 3 + 2, path))
         for options, count in (({}, 2), ({'keep_homework': False}, 1),
                                ({'filter_enabled': False, 'keep_homework': False}, 3)):
-            with patch('qwen_asr_app.vga_slides.extract_slides', return_value=slides):
+            with patch('sonalore_app.vga_slides.extract_slides', return_value=slides):
                 response = await self.start(display_name=str(count), **options)
                 self.assertEqual(response.status_code, 200, response.text)
                 job = await self.finish(response.json()['id'])
@@ -115,11 +115,11 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.start(keep_homework=0)).status_code, 400)
 
     async def test_filtered_junk_fails_without_import(self):
-        from qwen_asr_app.vga_slides import Slide
+        from sonalore_app.vga_slides import Slide
 
         path = self.root / 'desktop.png'
         fixture('junk').save(path)
-        with patch('qwen_asr_app.vga_slides.extract_slides', return_value=[Slide(1, 0, 2, 2, path)]):
+        with patch('sonalore_app.vga_slides.extract_slides', return_value=[Slide(1, 0, 2, 2, path)]):
             response = await self.start()
             job = await self.finish(response.json()['id'])
         self.assertEqual(job['status'], 'failed')
@@ -128,8 +128,8 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
 
     async def test_emphasis_switch_audio_and_failure_warning(self):
         segments = [{'start': 1, 'end': 2, 'raw': '这是考试重点'}]
-        with patch('qwen_asr_app.vga_emphasis.find_audio', return_value=self.video) as find, \
-             patch('qwen_asr_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock) as transcribe:
+        with patch('sonalore_app.vga_emphasis.find_audio', return_value=self.video) as find, \
+             patch('sonalore_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock) as transcribe:
             transcribe.return_value = (segments, 'recording-test')
             response = await self.start(audio_path='/录音.aac')
             self.assertTrue(response.json()['emphasis_enabled'])
@@ -155,12 +155,12 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await self.start(**options)).status_code, 400)
 
     async def test_filter_disabled_marks_only_revisit_keyword(self):
-        from qwen_asr_app.vga_slides import extract_slides
+        from sonalore_app.vga_slides import extract_slides
 
         revisit = extract_slides(self.video, deduplicate=False)[-1]
         segments = [{'start': revisit.start_sec + .1, 'end': revisit.end_sec, 'raw': '考试重点'}]
-        with patch('qwen_asr_app.vga_emphasis.find_audio', return_value=self.video), \
-             patch('qwen_asr_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock,
+        with patch('sonalore_app.vga_emphasis.find_audio', return_value=self.video), \
+             patch('sonalore_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock,
                    return_value=(segments, 'recording-revisit')):
             response = await self.start(filter_enabled=False)
             job = await self.finish(response.json()['id'])
@@ -187,7 +187,7 @@ class VGAJobRoutes(unittest.IsolatedAsyncioTestCase):
                 time.sleep(.01)
             raise ExtractionCancelled()
 
-        with patch('qwen_asr_app.vga_slides.extract_slides', side_effect=blocking_extract):
+        with patch('sonalore_app.vga_slides.extract_slides', side_effect=blocking_extract):
             response = await self.start()
             ident = response.json()['id']
             self.assertTrue(await asyncio.to_thread(entered.wait, 2))

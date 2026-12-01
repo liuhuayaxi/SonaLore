@@ -16,7 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from qwen_asr_app import section_pages  # noqa: E402
+from sonalore_app import section_pages  # noqa: E402
 
 
 def storage_root():

@@ -14,11 +14,11 @@ import httpx
 import httpx2
 from fastapi import FastAPI
 
-from qwen_asr_app.ideashell_sync import (
+from sonalore_app.ideashell_sync import (
     FileTokenStorage, IdeaShellConnection, IdeaShellManager,
     IDEASHELL_SERVERS, LEGACY_CHINA_SERVER, normalize_server_url, same_server,
 )
-from qwen_asr_app.course_file_routes import CourseFileAPI, already_synced, attachment_arguments
+from sonalore_app.course_file_routes import CourseFileAPI, already_synced, attachment_arguments
 
 NEW = IDEASHELL_SERVERS["china"]
 GLOBAL = IDEASHELL_SERVERS["global"]
@@ -132,12 +132,12 @@ class AttachmentRouteMigrationTests(unittest.IsolatedAsyncioTestCase):
             recordings = SimpleNamespace(list_records=lambda: [SimpleNamespace(metadata={
                 "category": "课程", "title": "录音笔记", "ideashell_sync": {"server_url": LEGACY_CHINA_SERVER, "note_id": "b" * 32},
             })])
-            with patch("qwen_asr_app.course_file_routes.CourseFiles", return_value=store):
+            with patch("sonalore_app.course_file_routes.CourseFiles", return_value=store):
                 api = CourseFileAPI(None, recordings, manager, None)
             app = FastAPI()
             app.include_router(api.router)
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765",
-                                         headers={"X-QwenASR-Client": "course-files"}) as client:
+                                         headers={"X-SonaLore-Client": "course-files"}) as client:
                 response = await client.post("/api/course-files/asset/matches", json={"category": "课程", "server_url": NEW})
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual({n["note_id"] for n in response.json()["candidates"]}, {ident, "b" * 32})
@@ -154,7 +154,7 @@ class AttachmentRouteMigrationTests(unittest.IsolatedAsyncioTestCase):
 class StaleGrantTests(unittest.IsolatedAsyncioTestCase):
     async def test_resource_mismatch_sets_old_grant_aside_and_starts_fresh_auth(self):
         from mcp.client.auth.exceptions import OAuthFlowError
-        from qwen_asr_app import ideashell_sync
+        from sonalore_app import ideashell_sync
         with tempfile.TemporaryDirectory() as tmp, patch.object(ideashell_sync, "PRIVATE_ROOT", Path(tmp)):
             connection = IdeaShellConnection(NEW)
             connection.storage.path.write_text(json.dumps({"tokens": {"access_token": "old"}}))
@@ -178,7 +178,7 @@ class StaleGrantTests(unittest.IsolatedAsyncioTestCase):
 
     def test_readable_error_flattens_task_groups(self):
         from mcp.client.auth.exceptions import OAuthFlowError
-        from qwen_asr_app.ideashell_sync import readable_error
+        from sonalore_app.ideashell_sync import readable_error
         group = ExceptionGroup("unhandled errors in a TaskGroup", [OAuthFlowError("Protected resource a does not match expected b")])
         self.assertIn("重新授权", readable_error(group))
         self.assertEqual(readable_error(ExceptionGroup("g", [RuntimeError("boom")])), "boom")

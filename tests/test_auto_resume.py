@@ -8,8 +8,8 @@ from unittest import mock
 
 from fastapi import HTTPException
 
-from qwen_asr_app import auto_resume
-from qwen_asr_app.auto_resume import AutoResume, eligible
+from sonalore_app import auto_resume
+from sonalore_app.auto_resume import AutoResume, eligible
 
 
 def task(ident, status='interrupted', type='summary', family='ai', error_kind='service_restart', actions=('continue', 'retry')):
@@ -97,7 +97,7 @@ class AutoResumeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_kill_switch(self):
         h = Harness([task('summary:1')])
-        with mock.patch.dict(os.environ, {'QWEN_ASR_AUTO_RESUME': '0'}):
+        with mock.patch.dict(os.environ, {'SONALORE_AUTO_RESUME': '0'}):
             await h.make().run()
         self.assertEqual(h.calls, [])
 

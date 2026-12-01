@@ -14,11 +14,11 @@ from unittest.mock import AsyncMock, patch
 
 import pymupdf
 
-from qwen_asr_app.vga_emphasis import (
+from sonalore_app.vga_emphasis import (
     apply_emphasis, find_audio, load_transcript, mark_emphasis, transcribe_audio,
 )
-from qwen_asr_app.vga_filter import filter_slides, write_filtered_pdf
-from qwen_asr_app.vga_slides import ExtractionCancelled, Slide, extract_slides
+from sonalore_app.vga_filter import filter_slides, write_filtered_pdf
+from sonalore_app.vga_slides import ExtractionCancelled, Slide, extract_slides
 from tests.test_vga_filter import fixture
 from tests.test_vga_slides import synthetic_video
 from scripts.extract_vga_slides import main as cli_main
@@ -211,8 +211,8 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failure_disabled_transcript_and_cancel(self):
         result = self.result()
-        with patch('qwen_asr_app.vga_emphasis.find_audio', return_value=self.image), \
-             patch('qwen_asr_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock) as transcribe:
+        with patch('sonalore_app.vga_emphasis.find_audio', return_value=self.image), \
+             patch('sonalore_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock) as transcribe:
             transcribe.side_effect = ImportError('缺少 mlx_audio')
             await apply_emphasis(result, self.image)
             self.assertIn('缺少 mlx_audio', result.warnings[0])
@@ -240,7 +240,7 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 closed.append(True)
         with patch.dict(sys.modules, {'app': SimpleNamespace(batch_transcription_stream=stream)}), \
-             patch('qwen_asr_app.inference_providers.inference_settings.for_new_task',
+             patch('sonalore_app.inference_providers.inference_settings.for_new_task',
                    return_value={'asr_provider': 'remote_only'}) as settings:
             segments, ident = await transcribe_audio(self.image, '课程')
         self.assertEqual(ident, 'archived')
@@ -258,7 +258,7 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(sys, 'argv', ['extract_vga_slides.py', 'video.mp4', '--audio', str(self.image),
                                        '-o', str(output), '--manifest', str(manifest)]), \
              patch('scripts.extract_vga_slides.extract_slides', return_value=[self.result().pages[0].slide]), \
-             patch('qwen_asr_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock,
+             patch('sonalore_app.vga_emphasis.transcribe_audio', new_callable=AsyncMock,
                    side_effect=RuntimeError('语音识别暂不可用')), \
              patch.dict(sys.modules, {'app': SimpleNamespace(model_manager=SimpleNamespace(close=AsyncMock()))}), \
              contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
@@ -291,9 +291,9 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
             else:
                 yield json.dumps({'type': 'complete', 'session': {'id': 'archive', 'segments': []}}).encode()
         with patch.dict(sys.modules, {'app': SimpleNamespace(batch_transcription_stream=stream)}), \
-             patch('qwen_asr_app.vga_emphasis.PRIVATE_ROOT', self.root / 'private'), \
-             patch('qwen_asr_app.remote_operations.PRIVATE_ROOT', self.root / 'private'), \
-             patch('qwen_asr_app.inference_providers.inference_settings.for_new_task',
+             patch('sonalore_app.vga_emphasis.PRIVATE_ROOT', self.root / 'private'), \
+             patch('sonalore_app.remote_operations.PRIVATE_ROOT', self.root / 'private'), \
+             patch('sonalore_app.inference_providers.inference_settings.for_new_task',
                    return_value={'asr_provider': 'remote_only'}):
             for mode in ('complete', 'error', 'raise'):
                 if mode == 'complete':
@@ -325,9 +325,9 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
             folders.append(folder)
             yield json.dumps({'type': 'error', 'message': '远程轮询失败，取消尚未确认'}).encode()
         with patch.dict(sys.modules, {'app': SimpleNamespace(batch_transcription_stream=stream)}), \
-             patch('qwen_asr_app.vga_emphasis.PRIVATE_ROOT', self.root / 'private'), \
-             patch('qwen_asr_app.remote_operations.PRIVATE_ROOT', self.root / 'private'), \
-             patch('qwen_asr_app.inference_providers.inference_settings.for_new_task',
+             patch('sonalore_app.vga_emphasis.PRIVATE_ROOT', self.root / 'private'), \
+             patch('sonalore_app.remote_operations.PRIVATE_ROOT', self.root / 'private'), \
+             patch('sonalore_app.inference_providers.inference_settings.for_new_task',
                    return_value={'asr_provider': 'remote_only'}):
             for state in ('running', 'cancel_unconfirmed'):
                 with self.assertRaisesRegex(RuntimeError, '远程轮询失败'):
@@ -349,8 +349,8 @@ class VGAEmphasisTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.Future()
             finally:
                 cancelled.set()
-        with patch('qwen_asr_app.vga_emphasis.find_audio', return_value=self.image), \
-             patch('qwen_asr_app.vga_emphasis.transcribe_audio', side_effect=transcribe):
+        with patch('sonalore_app.vga_emphasis.find_audio', return_value=self.image), \
+             patch('sonalore_app.vga_emphasis.transcribe_audio', side_effect=transcribe):
             task = asyncio.create_task(apply_emphasis(self.result(), self.image, cancel=stop.is_set))
             await asyncio.wait_for(entered.wait(), 2)
             stop.set()

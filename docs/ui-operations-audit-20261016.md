@@ -67,7 +67,7 @@
 
 ### 9. 工作台继续处理缺少客户端请求头
 
-工作台 POST /api/tasks/action 未带任务路由要求的 X-QwenASR-Client: task-center，重试和继续被拒绝。补齐该请求头并增加请求超时，保留 use_saved_ai_settings 语义。浏览器点击回归覆盖重试、继续、失败后再试、只打开笔记不触发任务，以及防止在途重复提交。
+工作台 POST /api/tasks/action 未带任务路由要求的 X-SonaLore-Client: task-center，重试和继续被拒绝。补齐该请求头并增加请求超时，保留 use_saved_ai_settings 语义。浏览器点击回归覆盖重试、继续、失败后再试、只打开笔记不触发任务，以及防止在途重复提交。
 
 ### 10. 带入上一轮自动保存修复
 

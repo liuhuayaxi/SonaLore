@@ -6,7 +6,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname,'../..');
-const output = path.resolve(process.env.QWEN_ASR_BROWSER_OUTPUT || path.join(root,'output/playwright'));
+const output = path.resolve(process.env.SONALORE_BROWSER_OUTPUT || path.join(root,'output/playwright'));
 fs.mkdirSync(output,{recursive:true});
 const record = {id:'smoke-class',title:'合成课堂第 3 讲',category:'合成课程',status:'completed',kind:'upload',started_at:'2026-10-10T08:00:00+08:00',duration:60,
  segments:[{id:1,start:0,end:60,raw:'合成原文：菲涅耳公式与相位差。',corrected:'合成校对内容：菲涅耳公式与相位差。'}],ai_reviews:[],ai_summaries:[],
@@ -68,16 +68,16 @@ async function fixtures(route) {
 (async()=>{
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin=`http://127.0.0.1:${server.address().port}`;
- const browser=await chromium.launch({...(process.env.QWEN_ASR_BROWSER_EXECUTABLE ? {executablePath:process.env.QWEN_ASR_BROWSER_EXECUTABLE} : process.env.QWEN_ASR_BROWSER_CHANNEL === 'chromium' ? {} : {channel:process.env.QWEN_ASR_BROWSER_CHANNEL || 'chrome'}),headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
+ const browser=await chromium.launch({...(process.env.SONALORE_BROWSER_EXECUTABLE ? {executablePath:process.env.SONALORE_BROWSER_EXECUTABLE} : process.env.SONALORE_BROWSER_CHANNEL === 'chromium' ? {} : {channel:process.env.SONALORE_BROWSER_CHANNEL || 'chrome'}),headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  const results=[];
  async function scenario(name,run) {
-  if(process.env.QWEN_ASR_SMOKE_FILTER && !name.includes(process.env.QWEN_ASR_SMOKE_FILTER))return;
+  if(process.env.SONALORE_SMOKE_FILTER && !name.includes(process.env.SONALORE_SMOKE_FILTER))return;
   tasks=[{...baseTask},{...baseTask,id:'refinement:smoke-class',type:'refinement',label:'转写校对',status:'running',stage:'正在校对',actions:['pause']},{...baseTask,id:'summary:old',recording_id:'old',title:'已完成合成课堂',status:'completed',actions:[]}];
   uploaded=false;reviewUploaded=false;activeSession=null;liveCourse=null;optimizedReady=false;syntheticRecords=null;unknownSync=false;linkedSync=false;courseFixtureFiles=null;requests=[];
   const context=await browser.newContext({permissions:['microphone'],viewport:{width:1440,height:1000}});
   const errors=[];
   await context.route('**/*',async route=>{const url=new URL(route.request().url());if(url.origin!==origin){await route.abort();return;}if(url.pathname.startsWith('/api/') || url.pathname.startsWith('/course/api/'))await fixtures(route);else await route.continue();});
-  await context.addInitScript(() => localStorage.setItem('qwenasr-theme','dark'));
+  await context.addInitScript(() => localStorage.setItem('sonalore-theme','dark'));
   const page=await context.newPage();page.setDefaultTimeout(10000);page.on('pageerror',error=>errors.push(error.message));page.on('console',message=>{if(message.type()==='error')console.error('Browser console:',message.text());});page.on('requestfailed',request=>console.error('Request failed:',request.url(),request.failure()));
   try {await run(page,context,origin);assert.deepEqual(errors,[]);results.push({name,passed:true});console.log(`PASS ${name}`);}
   catch(error){console.error('Page errors:',errors);console.error('Debug:',await page.evaluate(()=>({socket:window.__socketEvents,toast:document.getElementById('toast')?.textContent,status:document.getElementById('listeningLabel')?.textContent}))); console.error('API requests:',requests.map(r=>r.path));results.push({name,passed:false,error:error.stack});await page.screenshot({path:path.join(output,`failure-${results.length}.png`),fullPage:true});throw error;}
@@ -264,8 +264,8 @@ async function fixtures(route) {
     activeSession={...record,status:'processing',kind:'microphone',finalization:{status:'running'}};
     let posts=0,polls=0;
     await context.addInitScript(()=>{
-      localStorage.setItem('qwen-asr-pending-discard-v1',JSON.stringify(['smoke-class']));
-      localStorage.setItem('qwen-asr-pending-end-v1','smoke-class');
+      localStorage.setItem('sonalore-pending-discard-v1',JSON.stringify(['smoke-class']));
+      localStorage.setItem('sonalore-pending-end-v1','smoke-class');
     });
     await context.addInitScript(old=>{
       class SyntheticSocket {
@@ -289,8 +289,8 @@ async function fixtures(route) {
     assert.match(await page.locator('#recordLabel').innerText(),/新建并开始/);
     assert.match(await page.locator('#listeningLabel').innerText(),/已从废纸篓恢复/);
     assert.doesNotMatch(await page.locator('#toast').innerText(),/丢弃未完成|未知|移入废纸篓/);
-    assert.equal(await page.evaluate(()=>localStorage.getItem('qwen-asr-pending-end-v1')),null);
-    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('qwen-asr-pending-discard-v1'))),[]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('sonalore-pending-end-v1')),null);
+    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('sonalore-pending-discard-v1'))),[]);
     await page.locator('#recordButton').click();
     await page.waitForFunction(()=>document.getElementById('recordButton').classList.contains('recording'));
     await page.evaluate(()=>window.__lateRestoredEnd());
@@ -661,10 +661,10 @@ async function fixtures(route) {
     await page.locator('#workspaceRecent [data-recording="smoke-class"]').click();
     const reader=page.frameLocator('#workspaceNoteFrame'),outer=page.locator('#workspaceNoteDialog[open]');
     await reader.locator('#noteDialog[open]').waitFor();
-    await page.evaluate(()=>window.postMessage({type:'qwenasr:open-classroom-chat',recording:'smoke-class'},location.origin));
+    await page.evaluate(()=>window.postMessage({type:'sonalore:open-classroom-chat',recording:'smoke-class'},location.origin));
     assert.equal(await outer.isVisible(),true,'parent window cannot impersonate the reader');
     const frame=await (await page.locator('#workspaceNoteFrame').elementHandle()).contentFrame();
-    await frame.evaluate(()=>parent.postMessage({type:'qwenasr:open-classroom-chat',recording:'different-class'},location.origin));
+    await frame.evaluate(()=>parent.postMessage({type:'sonalore:open-classroom-chat',recording:'different-class'},location.origin));
     assert.equal(await outer.isVisible(),true,'message must identify the currently open recording');
     await reader.locator('#toggleNoteSource').click();await reader.locator('#noteSummaryEditor').fill('# 进入问答前需要保存\n\n人工笔记。');
     await reader.locator('#askNoteClass').click();
@@ -726,7 +726,7 @@ async function fixtures(route) {
     await page.setViewportSize({width:1440,height:650});assert.ok(await page.evaluate(()=>document.scrollingElement.scrollHeight>innerHeight),'library scroll restored');
   });
   await scenario('长课堂笔记仅一个标题，内容独立滚动且无外层裁切',async(page,context,origin)=>{
-    const fixturePath=process.env.QWEN_ASR_LONG_NOTE_FIXTURE || path.join(output,'real-long-note-fixture.json');
+    const fixturePath=process.env.SONALORE_LONG_NOTE_FIXTURE || path.join(output,'real-long-note-fixture.json');
     const real=fs.existsSync(fixturePath)?JSON.parse(fs.readFileSync(fixturePath,'utf8')).session:null;
     const fallbackSummary=Array.from({length:90},(_,i)=>`## 第 ${i+1} 节\n\n较长的课堂笔记段落，用于检查实际内容滚动。${'公式含义、条件和结论。'.repeat(30)}\n`).join('\n');
     const long={...record,...real,id:record.id,category:record.category,
@@ -793,7 +793,7 @@ async function fixtures(route) {
     let failSave=true;
     await context.addInitScript(()=>{
       const original=Storage.prototype.setItem;
-      Storage.prototype.setItem=function(key,value){if(String(key).startsWith('qwen-asr-note-draft-v1:'))throw new Error('synthetic draft storage unavailable');return original.call(this,key,value);};
+      Storage.prototype.setItem=function(key,value){if(String(key).startsWith('sonalore-note-draft-v1:'))throw new Error('synthetic draft storage unavailable');return original.call(this,key,value);};
     });
     await context.route('**/api/recordings/smoke-class/summary',route=>{
       const body=route.request().postDataJSON();

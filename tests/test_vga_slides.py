@@ -8,8 +8,8 @@ import av
 import numpy as np
 from PIL import Image, ImageDraw
 
-from qwen_asr_app.native_pdf import pdf_operation
-from qwen_asr_app.vga_slides import ExtractionCancelled, extract_slides, write_slides_pdf
+from sonalore_app.native_pdf import pdf_operation
+from sonalore_app.vga_slides import ExtractionCancelled, extract_slides, write_slides_pdf
 
 
 def synthetic_video(path, states=None, *, codec='mpeg4'):

@@ -3,7 +3,7 @@ from tests import isolation  # noqa: F401
 import unittest
 from copy import deepcopy
 
-from qwen_asr_app import section_pages as sp
+from sonalore_app import section_pages as sp
 
 
 def page(n, *lines):

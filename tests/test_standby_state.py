@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qwen_asr_app import standby_state as standby
+from sonalore_app import standby_state as standby
 
 
 class StandbyStateTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class StandbyStateTests(unittest.TestCase):
         self.assertTrue(standby.refreshable('/api/recordings/a/summary-status'))
 
     def test_compressed_body_and_sensitive_headers_are_safe_for_idle_reads(self):
-        from qwen_asr_app.paths import PRIVATE_ROOT
+        from sonalore_app.paths import PRIVATE_ROOT
         url='/api/library?synthetic=compressed'
         body=json.dumps({'title':'隔离测试'}).encode()
         self.assertTrue(standby.save_response(url,200,[('Content-Encoding','gzip'),
@@ -41,11 +41,11 @@ class StandbyStateTests(unittest.TestCase):
 
     def test_wake_deadlines_survive_exec_instead_of_resetting_backup_timer(self):
         drive=SimpleNamespace(next_run=0)
-        with patch.dict(os.environ,{'QWEN_ASR_WAKE_DEADLINES':json.dumps({'drive':time.time()+17})}):
+        with patch.dict(os.environ,{'SONALORE_WAKE_DEADLINES':json.dumps({'drive':time.time()+17})}):
             standby.restore_deadlines(drive)
             self.assertGreater(drive.next_run-time.monotonic(),16)
             self.assertLess(drive.next_run-time.monotonic(),18)
-            self.assertNotIn('QWEN_ASR_WAKE_DEADLINES',os.environ)
+            self.assertNotIn('SONALORE_WAKE_DEADLINES',os.environ)
 
     def test_old_publisher_ack_cannot_suspend_new_changes(self):
         with tempfile.TemporaryDirectory() as raw:

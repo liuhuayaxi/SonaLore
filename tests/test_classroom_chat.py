@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.ai import AIRequestError, provider_for_mode
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.ai_secrets import AISecretStore
-from qwen_asr_app.classroom_chat import (
+from sonalore_app.ai import AIRequestError, provider_for_mode
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.ai_secrets import AISecretStore
+from sonalore_app.classroom_chat import (
     DEFAULT_CHAT_PROMPT, DEFAULT_PROVIDER, build_question, chat_settings,
     classroom_chat_router, list_agy_models,
 )
@@ -57,7 +57,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_full_context_and_fresh_followup_are_saved(self):
         self.assertEqual((await self.client.get('/api/ai/classroom-chat/settings')).json()['provider']['model'], 'gemini-4-hydrogen-medium')
         call = AsyncMock(return_value=r'先用 **折射定律**，公式为 $n_1\sin\theta_1=n_2\sin\theta_2$。')
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', call):
+        with patch('sonalore_app.classroom_chat.request_ai_text', call):
             first = await self.ask()
             self.assertEqual(first.status_code, 200, first.text)
             sent = call.call_args.kwargs
@@ -84,7 +84,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_request_retry_is_idempotent_and_clear_rejects_stale_question(self):
         call = AsyncMock(return_value='回答')
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', call):
+        with patch('sonalore_app.classroom_chat.request_ai_text', call):
             result = await self.ask()
             duplicate = await self.ask()
             self.assertEqual(duplicate.status_code, 200)
@@ -100,7 +100,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
             started.set()
             await finish.wait()
             return '完成'
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', provider):
+        with patch('sonalore_app.classroom_chat.request_ai_text', provider):
             task = asyncio.create_task(self.ask())
             await started.wait()
             self.assertEqual((await self.ask()).status_code, 409)
@@ -117,7 +117,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         self.preferences.save({'function_providers': {'chat': provider}}, self.secrets)
         self.record.segments[2]['raw'] = '完整课堂内容' * 1000
         call = AsyncMock()
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', call):
+        with patch('sonalore_app.classroom_chat.request_ai_text', call):
             result = await self.ask()
         self.assertEqual(result.status_code, 409)
         self.assertIn('完整转写未截断', result.text)
@@ -134,7 +134,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(saved['provider']['model'], 'claude-sonnet-4-6')
         self.assertFalse(saved['context']['summary'])
         call = AsyncMock(return_value='回答')
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', call):
+        with patch('sonalore_app.classroom_chat.request_ai_text', call):
             result = await self.client.post(self.path, json={'question': '测试', 'request_id': 'request-test-003',
                 'provider': {'model': 'stale-browser-model'}, 'conversation_id': ''})
         self.assertEqual(result.status_code, 200)
@@ -157,13 +157,13 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider_for_mode({'chat_provider': {'model': 'own-model'}, 'model': 'other'}, 'chat')['model'], 'own-model')
 
     async def test_provider_failure_preserves_question_and_can_retry(self):
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', AsyncMock(side_effect=AIRequestError('登录过期', kind='provider_auth'))):
+        with patch('sonalore_app.classroom_chat.request_ai_text', AsyncMock(side_effect=AIRequestError('登录过期', kind='provider_auth'))):
             result = await self.ask()
         self.assertEqual(result.status_code, 502)
         doc = (await self.client.get(self.path)).json()
         self.assertEqual(doc['turns'][0]['question'], '为什么要这样变形？')
         self.assertEqual(doc['turns'][0]['error_kind'], 'provider_auth')
-        with patch('qwen_asr_app.classroom_chat.request_ai_text', AsyncMock(return_value='重试成功')):
+        with patch('sonalore_app.classroom_chat.request_ai_text', AsyncMock(return_value='重试成功')):
             retry = await self.ask(conversation_id=doc['conversation_id'])
         self.assertEqual(retry.status_code, 200)
         self.assertEqual(len((await self.client.get(self.path)).json()['turns']), 1)
@@ -194,7 +194,7 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
 
     def test_model_catalog_parses_actual_cli_format(self):
         output = SimpleNamespace(stdout='Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n', stderr='')
-        with patch('qwen_asr_app.agy_cli.executable', return_value='/fake/agy'), patch('qwen_asr_app.classroom_chat.subprocess.run', return_value=output) as run:
+        with patch('sonalore_app.agy_cli.executable', return_value='/fake/agy'), patch('sonalore_app.classroom_chat.subprocess.run', return_value=output) as run:
             models = list_agy_models(DEFAULT_PROVIDER)
         self.assertEqual(models[1]['id'], 'claude-sonnet-4-6')
         self.assertEqual(run.call_args.args[0], ['/fake/agy', 'models'])

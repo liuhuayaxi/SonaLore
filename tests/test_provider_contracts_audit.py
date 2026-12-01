@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, Mock, patch
 import numpy as np
 import soundfile as sf
 
-from qwen_asr_app import inference_providers as providers
-from qwen_asr_app import remote_operations as operations
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.model_runtime import ModelManager
+from sonalore_app import inference_providers as providers
+from sonalore_app import remote_operations as operations
+from sonalore_app.durable import atomic_json
+from sonalore_app.model_runtime import ModelManager
 
 
 class ProvenNotAccepted(RuntimeError):

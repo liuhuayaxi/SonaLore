@@ -3,7 +3,7 @@
 // pages already load (library records, /api/ai-tasks, SmartClass status, Yuketang status).
 export const TITLES = {note_pushed: '笔记已生成并推送到 IdeaShell', import_done: '智慧课堂课次导入完成',
   task_failed: '有任务失败，需要处理', ykt_login: '雨课堂登录已过期，需要重新登录'};
-const KEY = 'qwen-asr-notify-v1', WINDOW = 60000;
+const KEY = 'sonalore-notify-v1', WINDOW = 60000;
 
 export function coalescedTitle(counts) {
   const kinds = Object.keys(counts).filter(kind => TITLES[kind]);
@@ -63,7 +63,7 @@ export const notificationsEnabled = () => read() && typeof Notification !== 'und
 
 export const notifier = typeof window === 'undefined' ? null : createNotifier({
   isEnabled: notificationsEnabled,
-  show: title => { try { new Notification(title, {tag: 'qwenasr', silent: false}); } catch { /* unsupported */ } },
+  show: title => { try { new Notification(title, {tag: 'sonalore', silent: false}); } catch { /* unsupported */ } },
 });
 if (typeof window !== 'undefined') window.qwenNotifier = notifier;
 

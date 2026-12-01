@@ -9,10 +9,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from qwen_asr_app.knowledge.embeddings import EmbeddingWorkerExited, LocalEmbedder
-from qwen_asr_app.knowledge.jobs import JobManager
-from qwen_asr_app.knowledge.service import KnowledgeService
-from qwen_asr_app.knowledge.store import KnowledgeStore
+from sonalore_app.knowledge.embeddings import EmbeddingWorkerExited, LocalEmbedder
+from sonalore_app.knowledge.jobs import JobManager
+from sonalore_app.knowledge.service import KnowledgeService
+from sonalore_app.knowledge.store import KnowledgeStore
 
 
 async def until(predicate):
@@ -83,7 +83,7 @@ class DeferredIndexTests(unittest.IsolatedAsyncioTestCase):
         service = KnowledgeService.__new__(KnowledgeService)
         record = SimpleNamespace(metadata={'category': '光电子学', 'status': 'processing'})
         service.recording_store = SimpleNamespace(list_records=lambda: [record])
-        with patch('qwen_asr_app.inference_providers.inference_settings.for_task',
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',
                    return_value={'knowledge_provider': 'local'}):
             self.assertTrue(service._defer_indexing('物理'))
             record.metadata['status'] = 'completed'
@@ -94,11 +94,11 @@ class DeferredIndexTests(unittest.IsolatedAsyncioTestCase):
         service.recording_store = SimpleNamespace(
             iter_list_items=lambda: iter([{'status': 'active'}]),
             list_records=Mock(side_effect=AssertionError('must not load transcript bodies')))
-        with patch('qwen_asr_app.inference_providers.inference_settings.for_task',
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',
                    return_value={'knowledge_provider': 'local'}):
             self.assertTrue(service._defer_indexing('物理'))
         service.recording_store.list_records.assert_not_called()
-        with patch('qwen_asr_app.inference_providers.inference_settings.for_task',
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',
                    return_value={'knowledge_provider': 'remote_only'}):
             self.assertFalse(service._defer_indexing('物理'))
 
@@ -117,7 +117,7 @@ class EmbeddingWorkerRecoveryTests(unittest.TestCase):
             return {'type': 'result', 'id': writes[-1]['id'], 'contract': embedder.contract,
                     'vectors': [[1.] + [0.] * (embedder.contract['dimension'] - 1)],
                     'seconds': .1, 'memory': {}}
-        with patch('qwen_asr_app.knowledge.embeddings.metal_lease', return_value=nullcontext()), \
+        with patch('sonalore_app.knowledge.embeddings.metal_lease', return_value=nullcontext()), \
              patch.object(embedder, '_start') as start, \
              patch.object(embedder, 'close') as close, \
              patch.object(embedder, '_read', side_effect=read):

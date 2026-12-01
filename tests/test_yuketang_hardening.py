@@ -14,11 +14,11 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from qwen_asr_app.yuketang import parsing, retrieval
-from qwen_asr_app.yuketang.client import HOST, LoginRequired, YuketangSession
-from qwen_asr_app.yuketang.store import BankStore
-from qwen_asr_app.yuketang.sync import ClassroomSync
-from qwen_asr_app.yuketang.vision import transcribe_classroom
+from sonalore_app.yuketang import parsing, retrieval
+from sonalore_app.yuketang.client import HOST, LoginRequired, YuketangSession
+from sonalore_app.yuketang.store import BankStore
+from sonalore_app.yuketang.sync import ClassroomSync
+from sonalore_app.yuketang.vision import transcribe_classroom
 from tests.test_yuketang import FakeSession, Recording, bank_question, lesson_store
 
 
@@ -53,8 +53,8 @@ class PromptBudgetTests(unittest.TestCase):
         self.assertFalse({'我的答案', '得分', '是否答对'} & compact.keys())
 
     def test_single_request_planning_counts_actual_question_block(self):
-        from qwen_asr_app.ai import summary_instructions
-        from qwen_asr_app.batch_ai import note_summary_chunks
+        from sonalore_app.ai import summary_instructions
+        from sonalore_app.batch_ai import note_summary_chunks
         config = {'ai': {'summary_provider': {'model': 'mock', 'context_window': 8192, 'max_output_tokens': 2048}},
                   '_yuketang_questions': [{'题号': 'Y1', '必含': True, '题干': '题目' * 6000}]}
         # The planner must receive the same full-note options as the real call.
@@ -178,7 +178,7 @@ class ImportAndClientTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         runner = ClassroomSync(FakeSession(), BankStore(Path(temp.name)), '1')
         with patch.object(runner, 'get', return_value={'errcode': 0, 'data': {'activities': [{'id': '1', 'type': 2}], 'has_more': True}}), \
-             patch('qwen_asr_app.yuketang.sync.MAX_PAGES', 1):
+             patch('sonalore_app.yuketang.sync.MAX_PAGES', 1):
             with self.assertRaises(RuntimeError):
                 runner.list_activities()
 
@@ -266,7 +266,7 @@ class VisionIntegrityTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotEqual((saved.get('vision') or {}).get('text'), 'stale')
 
     async def test_stop_prevents_model_calls(self):
-        from qwen_asr_app.yuketang.sync import SyncAborted
+        from sonalore_app.yuketang.sync import SyncAborted
         with self.assertRaises(SyncAborted):
             await transcribe_classroom(self.store, '1', request=self.request, should_stop=lambda: True)
         self.assertEqual(self.calls, [])
@@ -275,8 +275,8 @@ class VisionIntegrityTests(unittest.IsolatedAsyncioTestCase):
 class TextNoteImageTests(unittest.IsolatedAsyncioTestCase):
     async def test_text_pipeline_attaches_original_image_without_extra_model_calls(self):
         import os
-        from qwen_asr_app.storage import RecordingRecord
-        from qwen_asr_app import batch_ai
+        from sonalore_app.storage import RecordingRecord
+        from sonalore_app import batch_ai
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             bank = BankStore(root / 'bank')
@@ -289,12 +289,12 @@ class TextNoteImageTests(unittest.IsolatedAsyncioTestCase):
             record.segments = [{'id': 1, 'start': 0, 'end': 1, 'raw': '这里是课堂内容。'}]
             record.save_all()
             summary = AsyncMock(return_value={'summary': '## 知识点\n\n正文。'})
-            with patch.dict(os.environ, {'QWEN_ASR_YUKETANG_DIR': str(bank.root)}), \
+            with patch.dict(os.environ, {'SONALORE_YUKETANG_DIR': str(bank.root)}), \
                  patch.object(batch_ai, '_yuketang_questions', AsyncMock(return_value=[compact])), \
                  patch.object(batch_ai, 'summarize_transcript', summary), \
                  patch.object(batch_ai, 'summarize_note_abstract', AsyncMock(return_value='摘要')), \
-                 patch('qwen_asr_app.transcription_assist.service.evidence_config', AsyncMock(return_value={})), \
-                 patch('qwen_asr_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''):
+                 patch('sonalore_app.transcription_assist.service.evidence_config', AsyncMock(return_value={})), \
+                 patch('sonalore_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''):
                 result = await batch_ai._build_text_note_summary(record, {'ai': {'summary_provider': {'model': 'mock', 'context_window': 32768, 'max_output_tokens': 1024}}})
             import re
             links = re.findall(r'\]\((assets/fig-[a-f0-9]{16}\.png)\)', result['summary'])
@@ -305,9 +305,9 @@ class TextNoteImageTests(unittest.IsolatedAsyncioTestCase):
 
 class FastFallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_fast_payload_can_split_and_resume_without_full_bank(self):
-        from qwen_asr_app.fast_note import _fallback_payload
-        from qwen_asr_app.note_markdown_batches import write_batches
-        from qwen_asr_app.agy_cli import last_session_id
+        from sonalore_app.fast_note import _fallback_payload
+        from sonalore_app.note_markdown_batches import write_batches
+        from sonalore_app.agy_cli import last_session_id
         payload = _fallback_payload({'transcript': [{'source': 'S1', 'text': '第一段'}, {'source': 'S2', 'text': '第二段'}],
                                       'yuketang_questions': [{'题干': 'large bank'}]})
         calls = []
@@ -316,7 +316,7 @@ class FastFallbackTests(unittest.IsolatedAsyncioTestCase):
             last_session_id.set('synthetic-writer-' + str(len(calls)))
             return '\n'.join(f'<!-- knowledge:{key} -->课堂正文<!-- /knowledge:{key} -->' for key in kwargs['payload']['required_knowledge_ids'])
         with tempfile.TemporaryDirectory() as temporary:
-            with patch('qwen_asr_app.note_markdown_batches.request_ai_text', side_effect=write):
+            with patch('sonalore_app.note_markdown_batches.request_ai_text', side_effect=write):
                 text, _ = await write_batches('test', payload, {}, Path(temporary))
                 again, _ = await write_batches('test', payload, {}, Path(temporary))
             self.assertEqual(text, again)
@@ -341,7 +341,7 @@ class EmbeddedQuestionTests(unittest.TestCase):
 
 class WorkerLifecycleTests(unittest.TestCase):
     def test_shutdown_publishes_idle_before_clearing_worker(self):
-        from qwen_asr_app.model_runtime import ModelManager
+        from sonalore_app.model_runtime import ModelManager
         observed = []
 
         class ObservedManager(ModelManager):

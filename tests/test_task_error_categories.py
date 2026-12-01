@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 
 import app
-from qwen_asr_app.agy_materials import MaterialSessionError
+from sonalore_app.agy_materials import MaterialSessionError
 from tests.test_live_recovery import live_record, store_for
 
 
@@ -87,7 +87,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app._task_error_kind('AGY CLI 请求失败：Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF'), 'network_transport')
 
     async def test_exact_native_interruption_retries_summary_and_keeps_checkpoints(self):
-        from qwen_asr_app.agy_cli import _decode_output
+        from sonalore_app.agy_cli import _decode_output
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             checkpoint = {'phase': '识别本节新内容', 'parts': {'0': '已保存第一批'}, 'total_parts': 2}
@@ -118,7 +118,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(app._task_error_kind('AGY CLI 请求失败：interrupted'), 'network_transport')
 
     async def test_persistent_interruption_has_finite_retry_budget(self):
-        from qwen_asr_app.ai import AIRequestError
+        from sonalore_app.ai import AIRequestError
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             with patch.object(app, 'recording_store', store_for(record)), \

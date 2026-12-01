@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from qwen_asr_app import smartclass_pending as rules_mod
-from qwen_asr_app import smartclass_service as service
+from sonalore_app import smartclass_pending as rules_mod
+from sonalore_app import smartclass_service as service
 
 NOW = datetime(2026, 11, 29, 12, 0, tzinfo=rules_mod.TZ)
 

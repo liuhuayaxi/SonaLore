@@ -6,8 +6,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tests import isolation  # allocate disposable data root before app modules
-from qwen_asr_app.storage import RecordingRecord
-from qwen_asr_app.library_query import listing
+from sonalore_app.storage import RecordingRecord
+from sonalore_app.library_query import listing
 
 
 def measure():

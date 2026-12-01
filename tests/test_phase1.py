@@ -15,11 +15,11 @@ import numpy as np
 import soundfile as sf
 from fastapi import HTTPException
 
-from qwen_asr_app.scheduler import PriorityGate
-from qwen_asr_app.model_runtime import ModelManager
-from qwen_asr_app.course_stream import CourseStreamJob, CourseStreamManager
-from qwen_asr_app.storage import RecordingRecord
-from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
+from sonalore_app.scheduler import PriorityGate
+from sonalore_app.model_runtime import ModelManager
+from sonalore_app.course_stream import CourseStreamJob, CourseStreamManager
+from sonalore_app.storage import RecordingRecord
+from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
 from tests.test_course_stream import make_record, until
 
 
@@ -220,7 +220,7 @@ class DurableCourseTests(unittest.IsolatedAsyncioTestCase):
                 segment.update(corrected='精修', ai_pending=False)
                 record.upsert_segment(segment)
                 return segment
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', correct):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', correct):
                 job = CourseStreamJob(record, {'ai_correction': True}, model, set())
                 job.start()
                 for i in range(12):
@@ -241,7 +241,7 @@ class DurableCourseTests(unittest.IsolatedAsyncioTestCase):
 
 class QueueRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_submitted_unpaused_items_run_and_settings_snapshot_is_used(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         state = {'paused': False, 'items': [
             {'group': {'id': 'A', 'title': 'A'}, 'state': 'interrupted', 'options': {'model': 'saved'}},
             {'group': {'id': 'B', 'title': 'B'}, 'state': 'paused', 'options': {}},
@@ -258,11 +258,11 @@ class QueueRecoveryTests(unittest.IsolatedAsyncioTestCase):
         service.stop_event.clear()
 
     async def test_companion_shutdown_requires_local_headers_and_can_be_cancelled(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         import httpx
-        headers = {'X-QwenASR-Control': 'control-test', 'X-QwenASR-Client': 'smartclass',
+        headers = {'X-SonaLore-Control': 'control-test', 'X-SonaLore-Client': 'smartclass',
                    'Origin': 'http://127.0.0.1:8765'}
-        with patch.dict('os.environ', {'QWEN_ASR_INSTANCE': 'control-test'}), patch.object(service, 'job', None):
+        with patch.dict('os.environ', {'SONALORE_INSTANCE': 'control-test'}), patch.object(service, 'job', None):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service.app), base_url='http://127.0.0.1:8765') as client:
                 try:
                     ready = await client.post('/api/service/prepare-stop', headers=headers)
@@ -278,19 +278,19 @@ class QueueRecoveryTests(unittest.IsolatedAsyncioTestCase):
         import app
         import httpx
         transport = httpx.ASGITransport(app=app.app)
-        with patch.dict('os.environ', {'QWEN_ASR_INSTANCE': 'test-instance'}), patch.object(app.model_manager, 'active_jobs', 1):
+        with patch.dict('os.environ', {'SONALORE_INSTANCE': 'test-instance'}), patch.object(app.model_manager, 'active_jobs', 1):
             async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1:8765') as client:
-                denied = await client.post('/api/service/prepare-stop', headers={'X-QwenASR-Control': 'test-instance'})
+                denied = await client.post('/api/service/prepare-stop', headers={'X-SonaLore-Control': 'test-instance'})
                 self.assertEqual(denied.status_code, 409)
-        with patch.dict('os.environ', {'QWEN_ASR_INSTANCE': 'test-instance'}):
+        with patch.dict('os.environ', {'SONALORE_INSTANCE': 'test-instance'}):
             async with httpx.AsyncClient(transport=transport, base_url='http://127.0.0.1:8765') as client:
                 try:
-                    ready = await client.post('/api/service/prepare-stop', headers={'X-QwenASR-Control': 'test-instance'})
+                    ready = await client.post('/api/service/prepare-stop', headers={'X-SonaLore-Control': 'test-instance'})
                     self.assertEqual(ready.status_code, 200)
                     rejected = await client.post('/api/course-streams', json={})
                     self.assertEqual(rejected.status_code, 503)
                 finally:
-                    await client.post('/api/service/cancel-stop', headers={'X-QwenASR-Control': 'test-instance'})
+                    await client.post('/api/service/cancel-stop', headers={'X-SonaLore-Control': 'test-instance'})
 
 
 if __name__ == '__main__':

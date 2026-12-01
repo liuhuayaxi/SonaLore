@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app import course_tasks
+from sonalore_app import course_tasks
 
 
 class CourseTaskFeedTests(unittest.TestCase):

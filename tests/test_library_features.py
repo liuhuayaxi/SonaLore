@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import HTTPException
 
-from qwen_asr_app.ai import (
+from sonalore_app.ai import (
     context_window_for,
     extract_chat_text,
     generate_recording_title,
@@ -22,9 +22,9 @@ from qwen_asr_app.ai import (
     summarize_note_abstract,
     summarize_transcript,
 )
-from qwen_asr_app.batch_ai import build_note_summary
-from qwen_asr_app.storage import AppSettings, RecordingRecord
-from qwen_asr_app.ideashell_sync import FileTokenStorage, IdeaShellConnection
+from sonalore_app.batch_ai import build_note_summary
+from sonalore_app.storage import AppSettings, RecordingRecord
+from sonalore_app.ideashell_sync import FileTokenStorage, IdeaShellConnection
 from app import ensure_ideashell_course_folder, ideashell_folder_id, ideashell_folders
 
 
@@ -49,7 +49,7 @@ class StorageMigrationTests(unittest.TestCase):
             (record / "session.json").write_text(
                 '{"id":"20260908-100000-abcdef","status":"completed"}', encoding="utf-8"
             )
-            (course / ".qwenasr-course.json").write_text("{}", encoding="utf-8")
+            (course / ".sonalore-course.json").write_text("{}", encoding="utf-8")
             unrelated = source / "不要动.txt"
             unrelated.write_text("keep", encoding="utf-8")
 
@@ -118,7 +118,7 @@ class DownloadAvailabilityTests(unittest.IsolatedAsyncioTestCase):
 
 class IdeaShellParsingTests(unittest.IsolatedAsyncioTestCase):
     def test_parses_current_note_search_markdown(self) -> None:
-        from qwen_asr_app.course_file_routes import note_candidates
+        from sonalore_app.course_file_routes import note_candidates
 
         payload = {
             "text": (
@@ -294,7 +294,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
             },
             "_transcript_context": "上一段很长的课程内容，不应被复制。",
         }
-        with patch("qwen_asr_app.ai.request_ai_json", mocked):
+        with patch("sonalore_app.ai.request_ai_json", mocked):
             result = await polish_and_translate("A classroom answer.", "English", config)
 
         self.assertEqual(result["corrected"], "A classroom answer.")
@@ -319,7 +319,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
             "ai": {"review_provider": {"context_window": 32768}},
             "_transcript_context": context,
         }
-        with patch("qwen_asr_app.ai.request_ai_json", mocked):
+        with patch("sonalore_app.ai.request_ai_json", mocked):
             with self.assertRaisesRegex(RuntimeError, "疑似复制了只读上文"):
                 await polish_and_translate("当前短句。", "Chinese", config)
 
@@ -355,7 +355,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
                 }
             }
         }
-        with patch("qwen_asr_app.ai.httpx.AsyncClient", return_value=client):
+        with patch("sonalore_app.ai.httpx.AsyncClient", return_value=client):
             result = await request_ai_text(
                 instructions="生成摘要",
                 payload={"text": "课程内容"},
@@ -392,11 +392,11 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
             ]
             with (
                 patch(
-                    "qwen_asr_app.batch_ai.summarize_transcript",
+                    "sonalore_app.batch_ai.summarize_transcript",
                     new=AsyncMock(return_value={"summary": "## 公式\n\n$C=B\\log_2(1+S/N)$", "key_points": []}),
                 ),
                 patch(
-                    "qwen_asr_app.batch_ai.summarize_note_abstract",
+                    "sonalore_app.batch_ai.summarize_note_abstract",
                     new=AsyncMock(side_effect=RuntimeError("上游 400")),
                 ),
             ):
@@ -412,7 +412,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
     async def test_summary_accepts_plain_markdown_without_json_parsing(self) -> None:
         mocked = AsyncMock(return_value="## 信噪比\n\n公式：$S/N$。\n\n- 定义")
         config = {"ai": {"summary_provider": {"model": "five-minute-model", "context_window": 32768}}}
-        with patch("qwen_asr_app.ai.request_ai_text", mocked):
+        with patch("sonalore_app.ai.request_ai_text", mocked):
             result = await summarize_transcript("课程内容", "", config, provider_mode="review")
 
         self.assertIn("## 信噪比", result["summary"])
@@ -426,7 +426,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
             "_note_abstract_system_prompt": "短摘要专用提示词",
             "ai": {"review_provider": {"context_window": 32768}},
         }
-        with patch("qwen_asr_app.ai.request_ai_text", mocked):
+        with patch("sonalore_app.ai.request_ai_text", mocked):
             await summarize_transcript("课堂内容", "", config, provider_mode="review")
             abstract = await summarize_note_abstract("## 详细总结", config)
 
@@ -440,7 +440,7 @@ class RecordingTitleGenerationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_title_generation_sends_summary_and_custom_prompt(self) -> None:
         mocked = AsyncMock(return_value={"title": "《香农容量与带宽》"})
-        with patch("qwen_asr_app.ai.request_ai_json", mocked):
+        with patch("sonalore_app.ai.request_ai_json", mocked):
             title = await generate_recording_title(
                 "本节讲解香农容量公式以及带宽与信噪比的关系。",
                 "使用课程主题作为标题，不超过十个字。",

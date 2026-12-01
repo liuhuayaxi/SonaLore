@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 
 import app
-from qwen_asr_app import ideashell_edit_push
-from qwen_asr_app.ideashell_auto_push import AutoPushQueue, PermanentPushError
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app import ideashell_edit_push
+from sonalore_app.ideashell_auto_push import AutoPushQueue, PermanentPushError
+from sonalore_app.storage import RecordingRecord
 
 LINKED = {'note_id': 'a' * 32, 'note_ids': ['a' * 32], 'status': 'local_changes', 'server_url': 'https://mcp.ideashell.cn/mcp'}
 
@@ -170,7 +170,7 @@ class EditSitesTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_body_save_schedules_quiet_push(self):
         with patch.object(app.recording_store, 'find', return_value=self.record), \
-             patch.dict('os.environ', {'QWEN_ASR_EDIT_AUTOPUSH_QUIET_SECONDS': '600'}):
+             patch.dict('os.environ', {'SONALORE_EDIT_AUTOPUSH_QUIET_SECONDS': '600'}):
             result = await app.save_recording_summary(self.record.id, {'summary': '新正文'})
         item = self.queue.pending_edit(self.record.id)
         self.assertAlmostEqual(item['next_attempt'], time.time() + 600, delta=5)
@@ -239,8 +239,8 @@ class EditSitesTests(unittest.IsolatedAsyncioTestCase):
     async def test_restoring_an_older_version_schedules_quiet_push(self):
         import httpx
         from fastapi import FastAPI
-        from qwen_asr_app.note_history import versions
-        from qwen_asr_app.note_routes import note_router
+        from sonalore_app.note_history import versions
+        from sonalore_app.note_routes import note_router
         self.record.update_note_summary('人工修订')
         self.queue.cancel_edits(self.record)
         old = versions(self.record)[0]['id']
@@ -412,7 +412,7 @@ class CourseMoveRepushTests(unittest.IsolatedAsyncioTestCase):
 
 class SessionCloseTests(unittest.IsolatedAsyncioTestCase):
     async def test_close_error_after_a_successful_call_is_ignored(self):
-        from qwen_asr_app.ideashell_sync import IDEASHELL_SERVERS, IdeaShellConnection
+        from sonalore_app.ideashell_sync import IDEASHELL_SERVERS, IdeaShellConnection
 
         class Stack:
             async def aclose(self):
@@ -425,7 +425,7 @@ class SessionCloseTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await connection.call_tool('note_move', {}), {'note_id': 'b' * 32})
 
     def test_termination_warning_is_logged_once(self):
-        from qwen_asr_app.ideashell_sync import _SessionCloseNoise
+        from sonalore_app.ideashell_sync import _SessionCloseNoise
         noise = _SessionCloseNoise()
         make = lambda: logging.LogRecord('mcp.client.streamable_http', logging.WARNING, '', 0,
                                          'Session termination failed: %s', (429,), None)

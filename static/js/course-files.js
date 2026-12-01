@@ -1,10 +1,10 @@
 import { IDEASHELL_SERVERS as servers } from './ideashell-config.js?v=20261007';
 import {mineruEstimateLabel} from './mineru-progress-view.js?v=20261013-time-1';
 import {createVisiblePoll} from './visible-poll.js';
-import {createCoursewareSuggestions, initAutoConvertToggle} from './courseware-suggestions.js?v=20261129-1';
+import {createCoursewareSuggestions, initAutoConvertToggle} from './courseware-suggestions.js?v=sonalore-rename-1';
 
 const $ = (id) => document.getElementById(id);
-const storageKey = 'qwen-asr-ideashell-settings-v1';
+const storageKey = 'sonalore-ideashell-settings-v1';
 const embedded = new URLSearchParams(location.search).get('embedded') === '1';
 const state = {category: new URLSearchParams(location.search).get('category') || '未分类', files: [], reviewNotes: [], categories: [], selected: null, preview: null, sharedFolder: false, fileAction: null, replacing: null, uploading: false, syncing: false, managing: false, categoryAction: null, epoch: 0, modalEpoch: 0};
 let polling, connectionTimer, toastTimer, previewTimer;
@@ -19,7 +19,7 @@ function notice(id, text, error = false) { const node = $(id); node.textContent 
 async function api(path, body) {
   const options = {cache: 'no-store', ...(body === undefined ? {signal: AbortSignal.timeout(15000)} : {})};
   if (body !== undefined) {
-    options.method = 'POST'; options.headers = {'X-QwenASR-Client': 'course-files'};
+    options.method = 'POST'; options.headers = {'X-SonaLore-Client': 'course-files'};
     if (body instanceof FormData) options.body = body;
     else { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(body); }
   }
@@ -363,7 +363,7 @@ $('files').addEventListener('click', event => {
   const action = button.dataset.action;
   if (action === 'open-task-center') {
     if (embedded && window.parent !== window) {
-      window.parent.postMessage({type: 'qwenasr:open-task-center'}, location.origin);
+      window.parent.postMessage({type: 'sonalore:open-task-center'}, location.origin);
     } else {
       location.href = '/tasks';
     }

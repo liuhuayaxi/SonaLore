@@ -6,9 +6,9 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app.agy_cli import last_session_id
-from qwen_asr_app.ai import AIRequestError
-from qwen_asr_app.note_markdown_batches import write_batches
+from sonalore_app.agy_cli import last_session_id
+from sonalore_app.ai import AIRequestError
+from sonalore_app.note_markdown_batches import write_batches
 
 
 class MarkdownBatchTests(unittest.IsolatedAsyncioTestCase):
@@ -23,12 +23,12 @@ class MarkdownBatchTests(unittest.IsolatedAsyncioTestCase):
             last_session_id.set('verified-session-'+str(len(calls)))
             return '\n'.join('<!-- knowledge:'+i+' -->完整来源讲解<!-- /knowledge:'+i+' -->' for i in local['required_knowledge_ids'])
         with tempfile.TemporaryDirectory() as raw:
-            with patch('qwen_asr_app.note_markdown_batches.request_ai_text',side_effect=request):
+            with patch('sonalore_app.note_markdown_batches.request_ai_text',side_effect=request):
                 body,sessions=await write_batches('写作要求',payload,{},Path(raw))
             for item in knowledge:self.assertEqual(body.count('<!-- knowledge:'+item['id']+' -->'),1)
             self.assertEqual(len(sessions),3)
             self.assertTrue(all(call['transcript']==payload['transcript'] for call in calls))
-            with patch('qwen_asr_app.note_markdown_batches.request_ai_text',AsyncMock()) as request:
+            with patch('sonalore_app.note_markdown_batches.request_ai_text',AsyncMock()) as request:
                 restored,restored_sessions=await write_batches('写作要求',payload,{},Path(raw))
                 request.assert_not_awaited()
             self.assertEqual(body,restored);self.assertEqual(sessions,restored_sessions)
@@ -38,7 +38,7 @@ class MarkdownBatchTests(unittest.IsolatedAsyncioTestCase):
 
 
     def test_figure_placement_uses_evidence_and_respects_depth(self):
-        from qwen_asr_app.note_markdown_batches import _figure_batches
+        from sonalore_app.note_markdown_batches import _figure_batches
         ledger=[{'id':'early','topic':'光纤衰减','sources':['S1']},
             {'id':'later','topic':'四波混频 FWM','sources':['S9']},
             {'id':'brief','topic':'四波混频 FWM','sources':['S9'],'scope_level':'familiarity'}]

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
-from qwen_asr_app.model_runtime import ModelManager
+from sonalore_app.model_runtime import ModelManager
 
 class CancelledLoadReadinessTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_failed_load_does_not_mark_retained_child_ready(self):

@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app.ai import AIRequestError, is_recoverable_structured_error
-from qwen_asr_app.batch_ai import correct_batch_segments
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.ai import AIRequestError, is_recoverable_structured_error
+from sonalore_app.batch_ai import correct_batch_segments
+from sonalore_app.storage import RecordingRecord
 
 
 class StructuredRecoveryBoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -63,8 +63,8 @@ class StructuredRecoveryBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     raise AIRequestError('malformed JSON', kind='invalid_json')
                 raise AIRequestError('network down', kind='network_transport')
 
-            with patch('qwen_asr_app.ai.asyncio.sleep', new=AsyncMock()), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=flaky):
+            with patch('sonalore_app.ai.asyncio.sleep', new=AsyncMock()), \
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=flaky):
                 with self.assertRaises(AIRequestError) as caught:
                     await correct_batch_segments(
                         record,
@@ -94,8 +94,8 @@ class StructuredRecoveryBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     raise AIRequestError('empty response', kind='invalid_json')
                 raise AIRequestError('network down', kind='network_transport')
 
-            with patch('qwen_asr_app.ai.asyncio.sleep', new=AsyncMock()), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=respond):
+            with patch('sonalore_app.ai.asyncio.sleep', new=AsyncMock()), \
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=respond):
                 result = await correct_batch_segments(record, list(record.segments), {})
 
             self.assertEqual(attempts, 2)
