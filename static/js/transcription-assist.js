@@ -39,7 +39,7 @@ export async function renderCorrectionReview(session,{onResolved=()=>{}}={}) {
       state.saving=true;state.error='';actions.querySelectorAll('button').forEach(b=>b.disabled=true);error.hidden=true;
       try {
         const reply=await fetch(`/api/recordings/${encodeURIComponent(session.id)}/correction-review`,{
-          method:'POST',headers:{'Content-Type':'application/json','X-QwenASR-Client':'recording-review'},
+          method:'POST',headers:{'Content-Type':'application/json','X-SonaLore-Client':'recording-review'},
           body:JSON.stringify({candidate_id:candidate.candidate_id,decision,...(decision==='edit'?{text:editor.value}:{})}),signal:AbortSignal.timeout(30000)});
         const result=await reply.json();
         if(!reply.ok)throw new Error(result.detail || '核对未保存，请重试');

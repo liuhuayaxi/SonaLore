@@ -7,8 +7,8 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import app
-from qwen_asr_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
+from sonalore_app.storage import RecordingRecord, RecordingStore
 
 
 class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
@@ -65,8 +65,8 @@ class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
             patch.object(app.app_settings, "add_category", side_effect=lambda value: value),
             patch.object(app.ai_preferences, "read", return_value=self.preferences),
             patch.object(app, "generate_recording_title", self.title),
-            patch("qwen_asr_app.batch_ai.summarize_transcript", self.summary),
-            patch("qwen_asr_app.batch_ai.summarize_note_abstract", self.abstract),
+            patch("sonalore_app.batch_ai.summarize_transcript", self.summary),
+            patch("sonalore_app.batch_ai.summarize_note_abstract", self.abstract),
         ):
             context.start()
             self.addCleanup(context.stop)
@@ -87,7 +87,7 @@ class SummaryNamingTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(start.call_args.args[1]['regenerate'])
 
     async def test_generation_round_survives_auto_retry_and_continue_but_manual_regenerate_changes_it(self):
-        from qwen_asr_app.ai import AIRequestError
+        from sonalore_app.ai import AIRequestError
         seen=[]
         self.record.metadata['summary_job']={'status':'completed','checkpoint':{'review_task':'a'*24}}
         self.record.save_metadata()

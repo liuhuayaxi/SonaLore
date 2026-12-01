@@ -11,22 +11,25 @@ from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI
-from qwen_asr_app import inference_providers as providers
-import qwen_asr_app.task_center as taskcenter
-from qwen_asr_app import remote_operations as operations
-from qwen_asr_app.pdf_jobs import PDFJobs
-from qwen_asr_app.task_center import task_center_router
-from qwen_asr_app.upload_jobs import UploadJobs
+from sonalore_app import inference_providers as providers
+import sonalore_app.task_center as taskcenter
+from sonalore_app import remote_operations as operations
+from sonalore_app.pdf_jobs import PDFJobs
+from sonalore_app.task_center import task_center_router
+from sonalore_app.upload_jobs import UploadJobs
+
+
+REMOTE_DEFAULTS = {**providers.DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
 
 
 class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        temporary = tempfile.TemporaryDirectory(prefix='qwenasr-upgrade-api-')
+        temporary = tempfile.TemporaryDirectory(prefix='sonalore-upgrade-api-')
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         for target, name in ((operations, 'PRIVATE_ROOT'),
-                             (__import__('qwen_asr_app.pdf_jobs', fromlist=['']), 'PRIVATE_ROOT'),
-                             (__import__('qwen_asr_app.upload_jobs', fromlist=['']), 'PRIVATE_ROOT')):
+                             (__import__('sonalore_app.pdf_jobs', fromlist=['']), 'PRIVATE_ROOT'),
+                             (__import__('sonalore_app.upload_jobs', fromlist=['']), 'PRIVATE_ROOT')):
             manager = patch.object(target, name, self.root/'private')
             manager.start()
             self.addCleanup(manager.stop)
@@ -40,7 +43,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(manager.stop)
         self.courses = SimpleNamespace(
             store=SimpleNamespace(settings=SimpleNamespace(categories=[], storage_root=self.root/'library')), tasks={})
-        self.headers = {'X-QwenASR-Client': 'task-center'}
+        self.headers = {'X-SonaLore-Client': 'task-center'}
         manager = patch.object(taskcenter, 'PRIVATE_ROOT', self.root/'private')
         manager.start()
         self.addCleanup(manager.stop)
@@ -57,7 +60,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
             'updated_at': 2, 'files': [{'source_name': 'synthetic.pdf', 'source_path': str(self.root/'missing.pdf'),
                        'inference': {'provider': 'remote', 'metrics': {'gpu_release_verified': True}},
                        'status': 'completed', 'output_path': str(output), 'progress': 100}]}
-        with patch('qwen_asr_app.task_center.discover_courses'), patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+        with patch('sonalore_app.task_center.discover_courses'), patch('sonalore_app.task_center.course_tasks', return_value=[]):
             async with self.api() as client:
                 feed = (await client.get('/api/tasks')).json()
                 task = next(item for item in feed['tasks'] if item['id'] == 'pdf:done')
@@ -103,7 +106,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         self.courses.store.list = lambda category: [done, item, running]
         self.courses.tasks[('synthetic', item['id'])] = object()
         self.courses.tasks[('synthetic', running['id'])] = object()
-        with patch('qwen_asr_app.task_center.discover_courses'), patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+        with patch('sonalore_app.task_center.discover_courses'), patch('sonalore_app.task_center.course_tasks', return_value=[]):
             async with self.api() as client:
                 feed = (await client.get('/api/tasks')).json()
         self.assertEqual([t['title'] for t in feed['tasks']], ['running.pdf', 'queued.pdf', 'done.pdf'])
@@ -124,8 +127,8 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         self.courses.store.settings.categories = ['synthetic']
         self.courses.store.list = lambda category: [item]
         before = path.read_bytes()
-        with patch('qwen_asr_app.task_center.discover_courses'), \
-             patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+        with patch('sonalore_app.task_center.discover_courses'), \
+             patch('sonalore_app.task_center.course_tasks', return_value=[]):
             async with self.api() as client:
                 response = await client.get('/api/tasks')
                 task = response.json()['tasks'][0]
@@ -140,10 +143,10 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
     async def test_local_create_and_legacy_continue_ignore_remote_settings(self):
         source = self.root/'synthetic.pdf'
         source.write_bytes(b'%PDF-synthetic')
-        with patch('qwen_asr_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
-             patch('qwen_asr_app.task_center.find_mineru_binary', return_value=Path('/synthetic')), \
-             patch('qwen_asr_app.task_center.discover_courses'), \
-             patch('qwen_asr_app.task_center.course_tasks', return_value=[]), \
+        with patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
+             patch('sonalore_app.task_center.find_mineru_binary', return_value=Path('/synthetic')), \
+             patch('sonalore_app.task_center.discover_courses'), \
+             patch('sonalore_app.task_center.course_tasks', return_value=[]), \
              patch.object(providers, 'remote_client', side_effect=AssertionError('remote access')):
             async with self.api() as client:
                 response = await client.post('/api/tasks/pdf', headers=self.headers, json={'paths': [str(source)]})
@@ -153,7 +156,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
                 legacy = self.pdfs.jobs[first['id']]
                 legacy['status'] = 'interrupted'
                 legacy.pop('inference_settings')
-                self.settings.save({**providers.DEFAULTS, 'mineru_provider': 'remote_only'})
+                self.settings.save({**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
                 for action in ('continue', 'retry'):
                     legacy['status'] = 'interrupted'
                     response = await client.post('/api/tasks/action', headers=self.headers,
@@ -165,7 +168,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
     async def test_pdf_new_local_preserves_old_receipt_bundle_and_result(self):
         source = self.root/'synthetic.pdf'
         source.write_bytes(b'%PDF-synthetic')
-        old = self.pdfs.start([str(source)], {**providers.DEFAULTS, 'mineru_provider': 'remote_only'})
+        old = self.pdfs.start([str(source)], {**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
         job = self.pdfs.jobs[old['id']]
         job['status'] = 'pending'
         path = Path(job['files'][0]['operation']['receipt_path'])
@@ -175,9 +178,9 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         bundle.write_bytes(b'saved-bundle')
         result.write_bytes(b'saved-result')
         protected = {p: p.read_bytes() for p in (path, bundle, result)}
-        with patch('qwen_asr_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
-             patch('qwen_asr_app.task_center.discover_courses'), \
-             patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+        with patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
+             patch('sonalore_app.task_center.discover_courses'), \
+             patch('sonalore_app.task_center.course_tasks', return_value=[]):
             async with self.api() as client:
                 response = await client.post('/api/tasks/action', headers=self.headers,
                     json={'id': 'pdf:'+old['id'], 'action': 'new_local', 'acknowledge_duplicate': True})
@@ -197,14 +200,14 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         source.write_bytes(b'synthetic audio')
         with patch.object(uploads, 'schedule'):
             old = uploads.create(source, 'synthetic.wav', {
-                'inference_settings': {**providers.DEFAULTS, 'asr_provider': 'remote_only'}})
+                'inference_settings': {**REMOTE_DEFAULTS, 'asr_provider': 'remote_only'}})
             old['status'] = 'pending'
             path = Path(old['config']['_remote_operation_dir'])/'receipt.json'
             operations.atomic_json(path, {'state': 'submitting', 'key': old['remote_operation_key'], 'job_id': 'old-job'})
             protected = path.read_bytes()
             before_config = copy.deepcopy(old['config'])
-            with patch('qwen_asr_app.task_center.discover_courses'), \
-                 patch('qwen_asr_app.task_center.course_tasks', return_value=[]):
+            with patch('sonalore_app.task_center.discover_courses'), \
+                 patch('sonalore_app.task_center.course_tasks', return_value=[]):
                 async with self.api(uploads) as client:
                     for action in ('continue', 'retry'):
                         old['status'] = 'pending'
@@ -229,7 +232,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
             'files': [{'source_name': 'synthetic.pdf', 'source_path': str(self.root/'missing.pdf'),
                        'status': 'completed', 'output_path': str(output), 'progress': 100}]}
         with patch.object(providers, 'remote_client', side_effect=AssertionError('remote inference')), \
-             patch('qwen_asr_app.pdf_jobs.convert_pdf_to_ai', side_effect=AssertionError('local inference')):
+             patch('sonalore_app.pdf_jobs.convert_pdf_to_ai', side_effect=AssertionError('local inference')):
             async with self.api() as client:
                 response = await client.get('/api/tasks/pdf/done/files/0')
         self.assertEqual(response.status_code, 200)

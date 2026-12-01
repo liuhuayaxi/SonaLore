@@ -4,8 +4,8 @@ import weakref
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qwen_asr_app.library_query import listing
-from qwen_asr_app.knowledge.task_adapter import IntelligenceTasks
+from sonalore_app.library_query import listing
+from sonalore_app.knowledge.task_adapter import IntelligenceTasks
 
 
 class LightweightListingTests(unittest.TestCase):
@@ -39,6 +39,6 @@ class LightweightListingTests(unittest.TestCase):
         def forbidden():raise AssertionError('full recording list loaded')
         recordings=SimpleNamespace(iter_records=visit,list_records=forbidden)
         adapter=IntelligenceTasks(SimpleNamespace(jobs=lambda:[]),None,recordings)
-        with patch('qwen_asr_app.knowledge.task_adapter.read_notes_doc',new=lambda record:{'notes':[]}):
+        with patch('sonalore_app.knowledge.task_adapter.read_notes_doc',new=lambda record:{'notes':[]}):
             self.assertEqual(adapter.tasks(),[])
         self.assertLessEqual(observed['peak'],2)

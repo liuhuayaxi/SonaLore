@@ -37,7 +37,7 @@ Case numbering has gaps; there are 68 cases, not 83. On the October 16 audit bas
 
 ## Environment overrides
 
-`QWEN_ASR_BROWSER_EXECUTABLE` selects an installed Chromium executable. `PLAYWRIGHT_MODULE` selects an installed Playwright package path. `QWEN_ASR_INDEX_FIXTURE` is only for reproducing the audit in a partial source snapshot: it must contain the native panel HTML extracted from the same baseline. Normal repository/CI runs read `static/index.html` directly and need no overrides.
+`SONALORE_BROWSER_EXECUTABLE` selects an installed Chromium executable. `PLAYWRIGHT_MODULE` selects an installed Playwright package path. `SONALORE_INDEX_FIXTURE` is only for reproducing the audit in a partial source snapshot: it must contain the native panel HTML extracted from the same baseline. Normal repository/CI runs read `static/index.html` directly and need no overrides.
 
 ## Remaining live verification
 

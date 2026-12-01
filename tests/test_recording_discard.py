@@ -11,9 +11,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock,Mock,patch
 
-from qwen_asr_app import storage
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.recording_discard import RecordingDiscard,finish_owned
+from sonalore_app import storage
+from sonalore_app.durable import atomic_json
+from sonalore_app.recording_discard import RecordingDiscard,finish_owned
 
 
 class Record:

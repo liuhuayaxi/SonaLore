@@ -9,11 +9,11 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.library_layout import AI_FILES, INDEX, RECORDINGS, SHARED_LAYOUT, recording_path
-from qwen_asr_app.course_files import digest_file
-from qwen_asr_app.paths import PRIVATE_ROOT
-from qwen_asr_app.storage import SETTINGS_PATH, app_settings, recording_store, default_course_profile
+from sonalore_app.durable import atomic_json
+from sonalore_app.library_layout import AI_FILES, INDEX, RECORDINGS, SHARED_LAYOUT, recording_path
+from sonalore_app.course_files import digest_file
+from sonalore_app.paths import PRIVATE_ROOT
+from sonalore_app.storage import SETTINGS_PATH, app_settings, recording_store, default_course_profile
 
 
 def main():
@@ -113,14 +113,14 @@ def main():
     profiles = {aliases.get(name, name): value for name, value in app_settings.category_profiles.items()}
     for category in categories:
         profile = profiles.setdefault(category, default_course_profile(category))
-        atomic_json(destination / category / '.qwenasr-course.json', {'category': category, **profile})
+        atomic_json(destination / category / '.sonalore-course.json', {'category': category, **profile})
     app_settings.storage_root = destination
     app_settings.library_layout = SHARED_LAYOUT
     app_settings.categories = sorted(categories, key=lambda value: (value != '未分类', value.casefold()))
     app_settings.category_profiles = profiles
     app_settings.add_known_root(destination)
     app_settings.save()
-    from qwen_asr_app.shared_files import SharedCourseFiles
+    from sonalore_app.shared_files import SharedCourseFiles
     files = SharedCourseFiles(app_settings)
     counts = {category: len(files.scan(category)) for category in categories}
     # Keep the obsolete layout out of future record discovery, with the backup.

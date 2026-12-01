@@ -1,11 +1,11 @@
-import {renderCorrectionReview} from "./js/transcription-assist.js?v=20261016-decisions-1";
+import {renderCorrectionReview} from "./js/transcription-assist.js?v=sonalore-rename-1";
 import "./js/knowledge-settings.js?v=20261119-paper";
 import {cachedJson} from './js/cached-json.js';
 import {createVisiblePoll} from './js/visible-poll.js';
 import { createBatchView } from "./js/batch-view.js?v=20261015-reader-math-scope-8";
-import { createLibraryTools } from "./js/library-tools.js?v=20261119-paper";
+import { createLibraryTools } from "./js/library-tools.js?v=sonalore-rename-1";
 import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=20261119-paper";
-import { createNoteAutosave } from "./js/note-autosave.js?v=20260923-upgrade-1";
+import { createNoteAutosave } from "./js/note-autosave.js?v=sonalore-rename-1";
 import { downloadNoteMarkdown } from "./js/note-download.js?v=20261129-markdown-notes";
 import { chapterValue, chapterLabel, createChapterControls } from './js/recording-chapters.js?v=20261031-browser-fixes-2';
 import { createRegenerateMaterialsController } from './js/regenerate-materials.js?v=20261129-regenerate-materials';
@@ -13,19 +13,19 @@ import { DEFAULT_NOTE_SUMMARY_PROMPT } from "./js/default-prompts.js?v=20261015-
 import { resample } from "./js/audio.js";
 import { createSummaryView } from "./js/summary-view.js?v=20261119-paper";
 import { createTranscriptView } from "./js/transcript-view.js?v=20261031-browser-fixes-1";
-import { createRecordingDiscard } from "./js/recording-discard.js?v=20261015-reader-math-scope-8";
+import { createRecordingDiscard } from "./js/recording-discard.js?v=sonalore-rename-1";
 import { IDEASHELL_SERVERS, normalizeIdeashellServer } from "./js/ideashell-config.js?v=20261007";
 import { autoPushLabel, createEditAutoPushToggle, ideashellConnected } from "./js/ideashell-push-status.js?v=20261129-edit-push";
 import { createMineruSettings } from "./js/mineru-settings.js?v=20261031-browser-fixes-1";
 import { createInferenceSettings } from "./js/inference-settings.js?v=20261015-illustrated-windows";
-import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=20261031-browser-fixes-1";
-import { createClassroomChat } from "./js/classroom-chat.js?v=20261031-browser-fixes-1";
-import { createSettingsNavigation } from "./js/settings-navigation.js?v=20261019-idle-lifecycle-1";
-import { createLibraryBackup } from "./js/library-backup.js?v=20261014-daily";
-import { notifier, bindNotificationToggle } from "./js/notifications.js?v=20261129-notify";
-import { createDriveBackup } from "./js/drive-backup.js?v=20261022-ykt-drive-1";
+import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=sonalore-rename-1";
+import { createClassroomChat } from "./js/classroom-chat.js?v=sonalore-rename-1";
+import { createSettingsNavigation } from "./js/settings-navigation.js?v=sonalore-rename-1";
+import { createLibraryBackup } from "./js/library-backup.js?v=sonalore-rename-1";
+import { notifier, bindNotificationToggle } from "./js/notifications.js?v=sonalore-rename-1";
+import { createDriveBackup } from "./js/drive-backup.js?v=sonalore-rename-1";
 
-import { createContinuation, recognitionText } from "./js/workbench/continuation.js?v=20261029-recovered-task-sync";
+import { createContinuation, recognitionText } from "./js/workbench/continuation.js?v=sonalore-rename-1";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -97,12 +97,12 @@ const els = {
   footerDevice: $("#footerDevice"), toast: $("#toast"),
 };
 
-const API_STORAGE_KEY = "qwen-asr-api-settings-v1";
-const CONTEXT_MIGRATION_KEY = "qwen-asr-context-model-aware-v2";
+const API_STORAGE_KEY = "sonalore-api-settings-v1";
+const CONTEXT_MIGRATION_KEY = "sonalore-context-model-aware-v2";
 const DEFAULT_CONTEXT_TOKENS = 131072;
 const REQUIRED_FEATURE_VERSION = "library-upgrade-v15-classroom-chat";
-const PENDING_END_KEY = "qwen-asr-pending-end-v1";
-const IDEASHELL_STORAGE_KEY = "qwen-asr-ideashell-settings-v1";
+const PENDING_END_KEY = "sonalore-pending-end-v1";
+const IDEASHELL_STORAGE_KEY = "sonalore-ideashell-settings-v1";
 const DEFAULT_API_PARAMS = {
   reasoning: { effort: "none" },
   text: { verbosity: "low" },
@@ -234,7 +234,7 @@ function openAdvancedSettings(focusTarget = null) {
   settingsNavigation.reveal(focusTarget);
   if (!panel && !$("[data-ai-section=chat]").classList.contains("hidden")) void classroomChat?.refreshModels();
   if (!els.settingsDialog.open) els.settingsDialog.showModal();
-  document.dispatchEvent(new Event('qwenasr:viewchange'));
+  document.dispatchEvent(new Event('sonalore:viewchange'));
   if (focusTarget) requestAnimationFrame(() => focusTarget.focus({preventScroll: true}));
   if (focusTarget) requestAnimationFrame(() => {
     const rect = focusTarget.getBoundingClientRect(), frame = $(".settings-page-body").getBoundingClientRect();
@@ -249,7 +249,7 @@ function currentIdeashellServer() {
 function requireCurrentBackend() {
   if (state.backendCompatible) return true;
   els.serviceUpdateNotice.classList.remove("hidden");
-  toast("后台仍是旧版本：请关闭当前启动终端并重新运行 start_qwen_asr.command", 7200);
+  toast("后台仍是旧版本：请关闭当前启动终端并重新运行 start_sonalore.command", 7200);
   return false;
 }
 
@@ -769,7 +769,7 @@ function switchView(view) {
   const target = library ? "/library" : "/";
   if (location.pathname !== target) history.pushState(null, "", target);
   if (library) {renderLibrary(); chapterControls.syncLibraryUrl(els.libraryCategory, state);}
-  document.dispatchEvent(new Event('qwenasr:viewchange'));
+  document.dispatchEvent(new Event('sonalore:viewchange'));
   if (state.capturing && !state.animation) drawMeter();
 }
 
@@ -1405,7 +1405,7 @@ async function loadLibrary() {
     notifier?.observeRecords(state.library);
     chapterControls.updateOptions(payload.chapter_counts || []);
     chapterControls.syncLibraryUrl(els.libraryCategory, state);
-    document.dispatchEvent(new Event('qwenasr:library-filters'));
+    document.dispatchEvent(new Event('sonalore:library-filters'));
     continuation.setRecords(state.library);
     for (const record of state.library) {
       if (record.status === "completed" && ["queued", "running"].includes(record.summary_job?.status)) {
@@ -1464,7 +1464,7 @@ async function openLibraryRecord(sessionId, focus = null) {
     renderNoteDialog(payload.session);
     openNoteReaderSurface();
     if (!els.noteDialog.open) els.noteDialog.showModal();
-    document.dispatchEvent(new Event('qwenasr:viewchange'));
+    document.dispatchEvent(new Event('sonalore:viewchange'));
     if (focus) requestAnimationFrame(() => libraryTools.focusSearch(focus));
     else {
       const heading = payload.session.chapter_info?.sections?.[$('#libraryChapter').value];
@@ -2660,9 +2660,9 @@ els.openSettingsDialog.addEventListener("click", () => openAdvancedSettings());
 document.querySelector("[data-open-settings]")?.addEventListener("click", event => { event.preventDefault(); openAdvancedSettings(); });
 els.closeSettingsDialog.addEventListener("click", () => els.settingsDialog.close());
 els.settingsDialog.addEventListener('close', () => {
-  document.dispatchEvent(new Event('qwenasr:viewchange'));
+  document.dispatchEvent(new Event('sonalore:viewchange'));
   if (window.parent !== window && new URLSearchParams(location.search).get('embedded') === '1') {
-    window.parent.postMessage({type: 'qwenasr:settings-close'}, location.origin);
+    window.parent.postMessage({type: 'sonalore:settings-close'}, location.origin);
   }
 });
 els.settingsDialog.addEventListener("click", (event) => {
@@ -2771,7 +2771,7 @@ recordingDiscard = createRecordingDiscard({
 els.noteDialog.addEventListener("cancel", event => { event.preventDefault(); closeNoteDialog(); });
 els.noteDialog.addEventListener("close", () => {
   closeNoteReaderSurface(); state.noteSession = null; summaryStatuses.clear();
-  document.dispatchEvent(new Event('qwenasr:viewchange'));
+  document.dispatchEvent(new Event('sonalore:viewchange'));
 });
 els.retryUnrefined.addEventListener("click", async () => {
   const record = state.noteSession;
@@ -3088,7 +3088,7 @@ $("#askNoteClass").addEventListener("click", async () => {
   if (document.documentElement.classList.contains('note-reader-mode') && window.parent !== window) {
     // The course shell owns navigation; its close path flushes this reader
     // before replacing the iframe with the existing classroom chat page.
-    window.parent.postMessage({type:'qwenasr:open-classroom-chat',recording:record.id},location.origin);
+    window.parent.postMessage({type:'sonalore:open-classroom-chat',recording:record.id},location.origin);
     return;
   }
   await closeNoteDialog();
@@ -3129,7 +3129,7 @@ function selectAiSettings(mode) {
   if (mode === "chat") void classroomChat?.refreshModels();
   if (window.parent !== window && new URLSearchParams(location.search).get('embedded') === '1'
       && new URLSearchParams(location.search).get('settings') === 'ai') {
-    window.parent.postMessage({type: 'qwenasr:settings-ready'}, location.origin);
+    window.parent.postMessage({type: 'sonalore:settings-ready'}, location.origin);
   }
 }
 function rawProvider(mode) {
@@ -3210,7 +3210,7 @@ aiTasksPoll = createVisiblePoll({run: loadAiTasks, delay: () => aiTasksFailed ||
 summaryStatusPoll = createVisiblePoll({run: () => refreshSummaryStatus(state.noteSession.id),
   enabled: () => els.noteDialog.open && state.noteSession && !state.summaryGenerating.has(state.noteSession.id),
   delay: () => summaryStatuses.get(state.noteSession?.id)?.running ? 3000 : 60000,
-  events: ['qwenasr:viewchange']});
+  events: ['sonalore:viewchange']});
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && state.capturing && !state.animation) drawMeter();
 });

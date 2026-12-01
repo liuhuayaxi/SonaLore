@@ -12,14 +12,14 @@ import httpx
 import numpy as np
 import soundfile as sf
 from fastapi import FastAPI
-from qwen_asr_app.ai_secrets import AISecretStore
-from qwen_asr_app import ai
-from qwen_asr_app.storage import RecordingRecord
-from qwen_asr_app.note_history import versions, read_version
-from qwen_asr_app.note_routes import note_router
-from qwen_asr_app.upload_jobs import UploadJobs
-from qwen_asr_app.library_search import LibrarySearch
-from qwen_asr_app.audio import decode_audio_file, convert_audio_to_aac, make_playback_audio
+from sonalore_app.ai_secrets import AISecretStore
+from sonalore_app import ai
+from sonalore_app.storage import RecordingRecord
+from sonalore_app.note_history import versions, read_version
+from sonalore_app.note_routes import note_router
+from sonalore_app.upload_jobs import UploadJobs
+from sonalore_app.library_search import LibrarySearch
+from sonalore_app.audio import decode_audio_file, convert_audio_to_aac, make_playback_audio
 
 
 def fixture(root, ident='upgrade-record-0001'):
@@ -67,7 +67,7 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
             return 'ok'
         provider={'base_url':'https://cap-test.invalid/v1','model':'demo','concurrency':8,'api_key':'dummy'}
         config={'ai':{'summary_provider':provider,'correction_provider':{**provider,'model':'other'}}}
-        with patch.dict(os.environ, {'QWEN_ASR_AI_TOTAL_CONCURRENCY':'2'}), patch.object(ai,'_request_ai_text_unlimited',worker):
+        with patch.dict(os.environ, {'SONALORE_AI_TOTAL_CONCURRENCY':'2'}), patch.object(ai,'_request_ai_text_unlimited',worker):
             await asyncio.gather(*(ai.request_ai_text(instructions='',payload={},config=config,mode=mode,max_output_tokens=128) for mode in ['summary']*4+['correction']*4))
         self.assertEqual(peak,2)
 
@@ -130,7 +130,7 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
                 yield json.dumps({'type':'accepted','session':record.public()}).encode()
                 started.set();await release.wait()
                 yield json.dumps({'type':'complete','session':record.public(),'progress':100}).encode()
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT',root):
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT',root):
                 jobs=UploadJobs(runner,lambda ident:record,lambda config:{},lambda config:None)
                 source=root/'input.wav';source.write_bytes(b'input')
                 job=jobs.create(source,'input.wav',{})
@@ -147,7 +147,7 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_upload_cancel_does_not_discard_source(self):
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw)
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT',root):
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT',root):
                 jobs=UploadJobs(None,lambda ident:None,lambda c:c,lambda c:None)
                 await jobs.lock.acquire()
                 source=root/'source.wav';source.write_bytes(b'input')
@@ -167,7 +167,7 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
             async def runner(source, name, config, **kwargs):
                 seen.append(kwargs['existing_record'])
                 yield json.dumps({'type': 'complete', 'progress': 100, 'session': record.public()}).encode()
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT', root):
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT', root):
                 jobs = UploadJobs(runner, lambda ident: record if ident == record.id else None, lambda c: c, lambda c: None)
                 source = root / 'source.wav'; source.write_bytes(b'input')
                 job = {'id': 'before-ack', 'filename': 'source.wav', 'status': 'interrupted',
@@ -186,7 +186,7 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
             async def runner(*args, **kwargs):
                 await asyncio.Event().wait()
                 yield b'{}'
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT', root):
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT', root):
                 guard = unittest.mock.Mock()
                 jobs = UploadJobs(runner, lambda ident: record, lambda c: c, lambda c: None, guard)
                 first = jobs.create(None, 'audio.wav', {}, record)
@@ -205,10 +205,10 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_invalid_upload_does_not_load_model(self):
         import app
-        from qwen_asr_app.upload_routes import upload_router
+        from sonalore_app.upload_routes import upload_router
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT', root), patch.object(app.model_manager, 'load', new=AsyncMock()) as load:
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT', root), patch.object(app.model_manager, 'load', new=AsyncMock()) as load:
                 jobs = UploadJobs(app.batch_transcription_stream, lambda ident: None, app.redacted_batch_config, lambda c: None)
                 service = FastAPI()
                 service.include_router(upload_router(jobs, None, lambda ident: None))
@@ -224,12 +224,12 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_real_upload_pipeline_with_mock_asr(self):
         import app
-        from qwen_asr_app.upload_routes import upload_router
+        from sonalore_app.upload_routes import upload_router
         import io
         wav = io.BytesIO()
         sf.write(wav, np.zeros(16000, dtype=np.float32), 16000, format='WAV')
         with tempfile.TemporaryDirectory() as raw:
-            with patch('qwen_asr_app.upload_jobs.PRIVATE_ROOT', Path(raw)), \
+            with patch('sonalore_app.upload_jobs.PRIVATE_ROOT', Path(raw)), \
                  patch.object(app.model_manager, 'load', new=AsyncMock()), \
                  patch.object(app.model_manager, 'transcribe', new=AsyncMock(return_value=('课堂测试内容', 'Chinese', .01))):
                 jobs = UploadJobs(app.batch_transcription_stream, app.recording_store.find, app.redacted_batch_config, lambda c: None)

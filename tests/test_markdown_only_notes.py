@@ -11,11 +11,11 @@ from unittest.mock import AsyncMock, patch
 from fastapi.routing import APIRoute
 
 import app
-from qwen_asr_app import fast_note, smartclass_service as service
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.ai_secrets import AISecretStore
-from qwen_asr_app.note_legacy import LEGACY_NOTE_PDF_FIELDS, normalize_legacy_note_pdf
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app import fast_note, smartclass_service as service
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.ai_secrets import AISecretStore
+from sonalore_app.note_legacy import LEGACY_NOTE_PDF_FIELDS, normalize_legacy_note_pdf
+from sonalore_app.storage import RecordingRecord
 
 
 class FastMarkdownNoteTests(unittest.IsolatedAsyncioTestCase):
@@ -29,8 +29,8 @@ class FastMarkdownNoteTests(unittest.IsolatedAsyncioTestCase):
         self.package = {'category': '通信原理 C', 'lesson_date': '2026-11-26', 'sources': [], 'relevant_pages': [], 'material_selection': {}}
         self.prepare = AsyncMock(return_value={'enabled': True, 'items': [{'level': 'familiarity', 'text': '了解'}]})
         for context in (
-            patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[]),
-            patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])),
+            patch('sonalore_app.course_files.CourseFiles.list', return_value=[]),
+            patch('sonalore_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])),
             patch.object(fast_note, 'collect', side_effect=lambda r, f, s: ((f / 'materials.json').write_text(json.dumps(self.package)), self.package)[1]),
             patch.object(fast_note.review_scope, 'prepare', self.prepare),
             patch.object(fast_note, 'request_ai_text', self.writer),

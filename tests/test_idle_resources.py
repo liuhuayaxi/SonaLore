@@ -10,12 +10,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app.classroom_intelligence.service import ClassroomIntelligenceService
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.library_query import listing
-from qwen_asr_app.recording_catalog import RecordingCatalog
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
-from qwen_asr_app import runtime_memory
+from sonalore_app.classroom_intelligence.service import ClassroomIntelligenceService
+from sonalore_app.durable import atomic_json
+from sonalore_app.library_query import listing
+from sonalore_app.recording_catalog import RecordingCatalog
+from sonalore_app.storage import RecordingRecord, RecordingStore
+from sonalore_app import runtime_memory
 
 
 def fixture(root, count=8):
@@ -107,7 +107,7 @@ class IdleBackgroundTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_discard_receipts_do_not_reload_missing_recordings_and_restored_rows_are_current(self):
         import app
-        from qwen_asr_app.recording_discard import RecordingDiscard
+        from sonalore_app.recording_discard import RecordingDiscard
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             store, paths = fixture(root, 2)

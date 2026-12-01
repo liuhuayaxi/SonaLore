@@ -50,7 +50,7 @@ async function api(path, body) {
   // A busy owner answers 409 + Retry-After; retry the same request up to 5 times.
   for (let attempt = 0; ; attempt++) {
     response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : {
-      method: 'POST', headers: {'Content-Type': 'application/json', 'X-QwenASR-Client': 'task-center'}, body: JSON.stringify(body),
+      method: 'POST', headers: {'Content-Type': 'application/json', 'X-SonaLore-Client': 'task-center'}, body: JSON.stringify(body),
     })});
     if (response.status !== 409 || body === undefined || attempt >= 5 || !response.headers.get('Retry-After')) break;
     await new Promise(resolve => setTimeout(resolve, retryAfterMs(response.headers.get('Retry-After'))));

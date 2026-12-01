@@ -9,11 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from tests.test_knowledge import FakeEmbedder, MockCourseFiles, MockRecordingStore
-from qwen_asr_app.knowledge.service import KnowledgeService
-from qwen_asr_app.knowledge.ingest import CourseIngestor
-from qwen_asr_app.classroom_intelligence.service import ClassroomIntelligenceService
-from qwen_asr_app.classroom_intelligence.store import ClassroomNoteStore
-from qwen_asr_app.transcription_assist.validation import correction_risks
+from sonalore_app.knowledge.service import KnowledgeService
+from sonalore_app.knowledge.ingest import CourseIngestor
+from sonalore_app.classroom_intelligence.service import ClassroomIntelligenceService
+from sonalore_app.classroom_intelligence.store import ClassroomNoteStore
+from sonalore_app.transcription_assist.validation import correction_risks
 
 
 class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
@@ -46,7 +46,7 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         note=await store.add_note('NA是什么意思',request_id='note-request-123',anchor='manual',start=0,end=20)
         service=ClassroomIntelligenceService(SimpleNamespace(find=lambda _:record),self.k)
         response={'claims':{'classroom':[],'material':[{'statement':evidence['text'],'quote':evidence['text'],'citation_id':evidence['citation_id']}],'ai_explanation':[],'check':{}}}
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text',new=AsyncMock(return_value=json.dumps(response))):
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text',new=AsyncMock(return_value=json.dumps(response))):
             await service._run_enhancement(record,note['id'],force=True)
         generated=await store.get_note(note['id'])
         self.assertEqual(generated['suggestion']['validation']['verified_claims_count'],1)
@@ -55,7 +55,7 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('NA=0.20',accepted['content'])
         self.assertEqual(accepted['raw'],'NA是什么意思')
         # A later stable ASR notification with no new evidence must not re-add the same note.
-        with patch('qwen_asr_app.classroom_intelligence.service.request_ai_text',new=AsyncMock()) as repeat:
+        with patch('sonalore_app.classroom_intelligence.service.request_ai_text',new=AsyncMock()) as repeat:
             await service._run_enhancement(record,note['id'])
             repeat.assert_not_awaited()
         edited=await store.patch_note(note['id'],accepted['revision'],content='我的独立判断')
@@ -154,7 +154,7 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn(str(self.root),json.dumps(pack))
 
     def test_answer_citations_are_checked_without_claiming_semantic_support(self):
-        from qwen_asr_app.classroom_chat import validate_answer_sources
+        from sonalore_app.classroom_chat import validate_answer_sources
         answer,check=validate_answer_sources('依据 [K1] 和 [Kinvented]。',[{'citation_id':'K1'}],
             SimpleNamespace(validate_evidence=lambda refs:[dict(e,stale=True) for e in refs]))
         self.assertIn('[待核对来源]',answer)
@@ -215,13 +215,13 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         await service.enqueue_enhancement(record,note['id'],debounce_seconds=100)
         await service.close()
         self.assertEqual((await store.get_note(note['id']))['status'],'pending')
-        from qwen_asr_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
+        from sonalore_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
         doc=read_notes_doc(record);doc['notes'][0]['job']['retry_count']=10;save_notes_doc(record,doc)
         await store.recover_interrupted_notes()
         recovered=await store.get_note(note['id'])
         self.assertTrue(recovered['job']['retryable'])
         self.assertLessEqual(recovered['job']['backoff_seconds'],300)
-        from qwen_asr_app.agy_cli import _error_kind
+        from sonalore_app.agy_cli import _error_kind
         self.assertEqual(_error_kind('Eligibility check failed: UNAVAILABLE (code 503): The service is currently unavailable.'),('provider_unavailable',True))
 
     def test_course_terminology_reuses_profile_and_invalidates_without_file_copy(self):
@@ -235,14 +235,14 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.k.search('数学','DFT'))
 
     def test_refined_transcript_retains_original_segment_mapping(self):
-        from qwen_asr_app.knowledge.chunking import chunk_transcript_segments
+        from sonalore_app.knowledge.chunking import chunk_transcript_segments
         chunks=chunk_transcript_segments([{'text':'公式说明','segment_ids':[17,18],'start':12,'end':30},
                                          {'text':'条件说明','segment_ids':[18,19],'start':30,'end':40}])
         self.assertEqual(chunks[0].segment_ids,[17,18,19])
         self.assertEqual((chunks[0].start,chunks[0].end),(12,40))
 
     def test_unknown_named_identifier_requires_evidence_instead_of_guessing(self):
-        from qwen_asr_app.classroom_chat import build_question,DEFAULT_PROVIDER,DEFAULT_CONTEXT
+        from sonalore_app.classroom_chat import build_question,DEFAULT_PROVIDER,DEFAULT_CONTEXT
         record=SimpleNamespace(id='no-answer',duration=20,metadata={'category':'数学'},segments=[{'id':1,'start':0,'end':20,'raw':'今天讲数值孔径。'}])
         _,_,info=build_question(record,{'turns':[]},'ZXQ791 冷原子的温度是多少？',
             {'provider':DEFAULT_PROVIDER,'context':DEFAULT_CONTEXT},scope='lesson')
@@ -250,8 +250,8 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('未找到',info['clarification_message'])
 
     async def test_selected_material_is_shared_by_question_and_enhancement_context(self):
-        from qwen_asr_app.classroom_chat import build_question,DEFAULT_PROVIDER,DEFAULT_CONTEXT
-        from qwen_asr_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
+        from sonalore_app.classroom_chat import build_question,DEFAULT_PROVIDER,DEFAULT_CONTEXT
+        from sonalore_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
         self.document('公式 $x=1$，其中x是归一化后的输入量。');self.k.sync_course('数学')
         hit=self.k.search('数学','公式')[0]
         record=SimpleNamespace(id='manual-context',directory=self.root/'manual-context',duration=20,metadata={'category':'数学'},segments=[{'id':1,'start':0,'end':20,'raw':'接下来看这个概念。'}])
@@ -264,14 +264,14 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(e.get('manual_context') for e in payload['evidence']))
 
     async def test_saved_note_sources_survive_summary_retrieval_and_stale_ones_are_dropped(self):
-        from qwen_asr_app.transcription_assist.service import attach_accepted_evidence
-        from qwen_asr_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
+        from sonalore_app.transcription_assist.service import attach_accepted_evidence
+        from sonalore_app.classroom_intelligence.store import read_notes_doc,save_notes_doc
         path=self.document('数值孔径NA=0.20。');self.k.sync_course('数学')
         hit=self.k.search('数学','NA')[0];hit['type']='material'
         record=SimpleNamespace(id='postclass-source',directory=self.root/'postclass-source',duration=20,metadata={'category':'数学'},segments=[])
         record.directory.mkdir();doc=read_notes_doc(record)
         doc['notes']=[{'content':'已接受的笔记','evidence':[hit]}];save_notes_doc(record,doc)
-        with patch('qwen_asr_app.transcription_assist.service._knowledge',self.k):
+        with patch('sonalore_app.transcription_assist.service._knowledge',self.k):
             attached=await attach_accepted_evidence(record,{'_knowledge_evidence':[]})
             self.assertEqual(attached['_knowledge_evidence'][0]['citation_id'],hit['citation_id'])
             path.write_text('已更新到NA=0.24。')
@@ -280,11 +280,11 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
 
     def test_classroom_runtime_defaults_local_without_rewriting_original_windows_preference(self):
         import os
-        from qwen_asr_app.inference_providers import InferenceSettings,DEFAULTS
+        from sonalore_app.inference_providers import InferenceSettings,DEFAULTS
         legacy=self.root/'inference-providers.json'
-        legacy.write_text(json.dumps(dict(DEFAULTS,asr_provider='remote_only',mineru_provider='remote_only')))
+        legacy.write_text(json.dumps(dict(DEFAULTS,asr_provider='remote_only',mineru_provider='remote_only',base_url='http://127.0.0.1:19876')))
         before=legacy.read_bytes()
-        with patch.dict(os.environ,{'QWEN_ASR_CLASSROOM_EDITION':'1'}),patch('qwen_asr_app.inference_providers.PRIVATE_ROOT',self.root):
+        with patch.dict(os.environ,{'SONALORE_CLASSROOM_EDITION':'1'}),patch('sonalore_app.inference_providers.PRIVATE_ROOT',self.root):
             modern=InferenceSettings()
             self.assertEqual(modern.for_task('asr')['asr_provider'],'local')
             self.assertEqual(modern.for_task('mineru')['mineru_provider'],'local')
@@ -292,7 +292,7 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(modern.path,legacy)
 
     def test_correction_basis_keeps_input_version_and_does_not_leak_credentials(self):
-        from qwen_asr_app.transcription_assist.validation import correction_provenance
+        from sonalore_app.transcription_assist.validation import correction_provenance
         config={'ai':{'api_key':'secret-test'},'_knowledge_evidence':[{'citation_id':'K1','source_id':'source','revision':'v1','content_hash':'hash','open_url':'/source'}]}
         evidence=correction_provenance('坡印廷矢量','波印廷矢量',config,[17],model='tested-model')
         self.assertEqual(evidence['before'],'坡印廷矢量')

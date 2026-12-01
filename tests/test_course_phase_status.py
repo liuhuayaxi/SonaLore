@@ -3,8 +3,8 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
-from qwen_asr_app.course_phase_status import lesson_phases
-from qwen_asr_app.task_center import group_tasks
+from sonalore_app.course_phase_status import lesson_phases
+from sonalore_app.task_center import group_tasks
 from tests.test_live_recovery import live_record
 
 

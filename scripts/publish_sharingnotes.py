@@ -26,8 +26,8 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from qwen_asr_app.sharingnotes_export import export_note  # noqa: E402
-from qwen_asr_app.sharingnotes_publish import (  # noqa: E402
+from sonalore_app.sharingnotes_export import export_note  # noqa: E402
+from sonalore_app.sharingnotes_publish import (  # noqa: E402
     PublishConfig, PublishState, Publisher, build_upsert, course_selected, state_path, store_loader)
 
 SKIPPED_STATUSES = {'unchanged', 'skipped_course', 'skipped_unpublishable', 'skipped_deleted'}
@@ -48,13 +48,13 @@ def main():
     parser.add_argument('--request-id', help='重试同一次删除时使用原 ID（32 位小写十六进制；默认生成新 ID）')
     args = parser.parse_args()
     if args.serve_mock:
-        from qwen_asr_app.sharingnotes_mock_api import serve
+        from sonalore_app.sharingnotes_mock_api import serve
         print(f'模拟发布接口：http://127.0.0.1:{args.port}（令牌 mock-token）', flush=True)
         return serve(args.serve_mock, args.port)
 
     config = PublishConfig.load()
     courses = [c.strip() for c in args.courses.split(',') if c.strip()] if args.courses is not None else config.courses
-    from qwen_asr_app.storage import recording_store
+    from sonalore_app.storage import recording_store
     ids = args.session or [record.id for record in recording_store.iter_records()]
 
     if args.dry_run:
@@ -77,7 +77,7 @@ def main():
         return
 
     if args.mock:
-        from qwen_asr_app.sharingnotes_mock_api import MockPublishAPI
+        from sonalore_app.sharingnotes_mock_api import MockPublishAPI
         transport = MockPublishAPI(args.mock)
         state = PublishState(args.state or Path(args.mock) / 'publisher-state.json')
     else:
@@ -85,27 +85,31 @@ def main():
             raise SystemExit('没有配置发布接口：设置 SHARINGNOTES_PUBLISH_URL 和 SHARINGNOTES_PUBLISH_TOKEN')
         transport = config.transport()
         state = PublishState(args.state or state_path(config.url))
-    from qwen_asr_app.course_files import CourseFiles
-    from qwen_asr_app.sharingnotes_courseware import CoursewareSource
-    from qwen_asr_app.storage import app_settings
+    from sonalore_app.course_files import CourseFiles
+    from sonalore_app.sharingnotes_courseware import CoursewareSource
+    from sonalore_app.storage import app_settings
     publisher = Publisher(transport, courses, state, courseware=CoursewareSource(CourseFiles(app_settings)))
-
-    if args.delete:
-        if not args.expected_version:
-            raise SystemExit('删除需要 --expected-version（当前线上版本）')
-        request_id = uuid4().hex if args.request_id is None else args.request_id
-        result = publisher.delete_note(args.delete, args.expected_version, request_id=request_id)
-        print(json.dumps(result, ensure_ascii=False))
-        return 0 if result.get('status') == 'deleted' else 1
-    if not courses:
-        raise SystemExit('没有要发布的课程：设置 SHARINGNOTES_PUBLISH_COURSES 或 --courses')
-    results = publisher.sync([(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
-                             loader=lambda ident: store_loader(recording_store, ident))
-    for item in results:
-        if item['status'] not in SKIPPED_STATUSES:
-            print(json.dumps(item, ensure_ascii=False))
-    print(json.dumps(dict(Counter(item['status'] for item in results)), ensure_ascii=False))
-    return int(any(item['status'] not in SKIPPED_STATUSES | {'accepted'} for item in results))
+    close_transport = getattr(transport, 'close', None)
+    try:
+        if args.delete:
+            if not args.expected_version:
+                raise SystemExit('删除需要 --expected-version（当前线上版本）')
+            request_id = uuid4().hex if args.request_id is None else args.request_id
+            result = publisher.delete_note(args.delete, args.expected_version, request_id=request_id)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result.get('status') == 'deleted' else 1
+        if not courses:
+            raise SystemExit('没有要发布的课程：设置 SHARINGNOTES_PUBLISH_COURSES 或 --courses')
+        results = publisher.sync([(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
+                                 loader=lambda ident: store_loader(recording_store, ident))
+        for item in results:
+            if item['status'] not in SKIPPED_STATUSES:
+                print(json.dumps(item, ensure_ascii=False))
+        print(json.dumps(dict(Counter(item['status'] for item in results)), ensure_ascii=False))
+        return int(any(item['status'] not in SKIPPED_STATUSES | {'accepted'} for item in results))
+    finally:
+        if callable(close_transport):
+            close_transport()
 
 
 if __name__ == '__main__':

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from qwen_asr_app import service_control, log_setup
+from sonalore_app import service_control, log_setup
 
 
 class ServiceHygieneTests(unittest.TestCase):

@@ -34,7 +34,7 @@ The writer instructions include the actual command and environment allowlists fr
 Run from the repository root with the project dependencies installed:
 
 ```sh
-QWEN_ASR_REAL_LATEX_TEST=1 .venv/bin/python -m unittest discover -s tests -q
+SONALORE_REAL_LATEX_TEST=1 .venv/bin/python -m unittest discover -s tests -q
 node --test tests/*.cjs
 # After installing tests/browser dependencies and Chromium:
 node tests/browser/transcription-review.cjs

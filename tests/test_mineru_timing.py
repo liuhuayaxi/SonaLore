@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from qwen_asr_app.mineru_timing import MineruTiming, TimingHistory
+from sonalore_app.mineru_timing import MineruTiming, TimingHistory
 
 
 def window(index, total=3, pages=12):

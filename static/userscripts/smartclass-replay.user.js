@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         QwenASR 南邮回放跳转
+// @name         SonaLore 南邮回放跳转
 // @namespace    qwenasr.local/smartclass-replay
-// @version      1.2.0
+// @version      1.3.0
 // @description  自动登录南邮 Smart Class，并从录音库准确定位课堂回放。
 // @updateURL    http://127.0.0.1:8765/course/replay-script.user.js
 // @downloadURL  http://127.0.0.1:8765/course/replay-script.user.js
@@ -18,9 +18,9 @@
 (() => {
   'use strict';
   const PORTAL = 'https://njupt.smartclass.cn';
-  const CHANNEL = 'qwenasr-userscript-v1';
-  const TAB_KEY = 'qwenasrReplayDirect';
-  const VERSION = '1.2.0';
+  const CHANNEL = 'sonalore-userscript-v1';
+  const TAB_KEY = 'sonaloreReplayDirect';
+  const VERSION = '1.3.0';
   const LOCAL = 'http://127.0.0.1:8765';
   const MAX_NAVIGATIONS = 2;
   const page = unsafeWindow;
@@ -118,7 +118,7 @@
     if (!resuming) return;
     try {
       const response = await page.fetch('/course/api/browser-login', {
-        method:'POST', headers:{'X-QwenASR-Client':'smartclass','Content-Type':'application/json'},
+        method:'POST', headers:{'X-SonaLore-Client':'smartclass','Content-Type':'application/json'},
         body:'{}', cache:'no-store', signal:AbortSignal.timeout(90000),
       });
       const data = await response.json();
@@ -326,7 +326,7 @@
       await clearJob();
     } catch (error) {
       await clearJob();
-      page.alert('QwenASR：' + error.message);
+      page.alert('SonaLore：' + error.message);
     } finally {
       resume?.close();
     }

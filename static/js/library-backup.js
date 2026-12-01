@@ -50,7 +50,7 @@ export function createLibraryBackup() {
     clearTimeout(timer); request = kind; controls();
     try {
       render(await api('/api/library/backup', kind === 'create'
-        ? {method:'POST', headers:{'X-QwenASR-Client':'library-backup'}} : {}));
+        ? {method:'POST', headers:{'X-SonaLore-Client':'library-backup'}} : {}));
     } catch (error) {
       uncertain = true;
       status.textContent = `备份结果尚未确认：${error.message}。请重新读取进度，暂不重复创建。`;

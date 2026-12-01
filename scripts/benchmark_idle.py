@@ -26,15 +26,15 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.records <= 1000 or not 1 <= args.segments <= 5000 or not 1 <= args.iterations <= 100:
         parser.error('fixture sizes are outside the supported range')
-    with tempfile.TemporaryDirectory(prefix='qwenasr-idle-benchmark-') as raw:
-        os.environ['QWEN_ASR_DATA_DIR'] = raw
-        os.environ['QWEN_ASR_TESTING'] = '1'
-        for key in ('QWEN_ASR_STORAGE_ROOT', 'QWEN_ASR_SETTINGS_PATH', 'QWEN_ASR_LEGACY_RECORDINGS_DIR'):
+    with tempfile.TemporaryDirectory(prefix='sonalore-idle-benchmark-') as raw:
+        os.environ['SONALORE_DATA_DIR'] = raw
+        os.environ['SONALORE_TESTING'] = '1'
+        for key in ('SONALORE_STORAGE_ROOT', 'SONALORE_SETTINGS_PATH', 'SONALORE_LEGACY_RECORDINGS_DIR'):
             os.environ.pop(key, None)
         sys.path.insert(0, str(args.source.resolve()))
         import app
-        from qwen_asr_app.storage import RecordingRecord
-        from qwen_asr_app.runtime_memory import rss_bytes
+        from sonalore_app.storage import RecordingRecord
+        from sonalore_app.runtime_memory import rss_bytes
         root = app.app_settings.storage_root / '未分类'
         for i in range(args.records):
             ident = f'idle-fixture-{i:06d}'

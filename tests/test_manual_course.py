@@ -1,8 +1,8 @@
 import unittest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from qwen_asr_app import upload_routes
-from qwen_asr_app.manual_course import check_manual_upload, course_time_for_upload, validated_course_time
+from sonalore_app import upload_routes
+from sonalore_app.manual_course import check_manual_upload, course_time_for_upload, validated_course_time
 
 T = {'start': '2026-11-27T08:00:00+08:00', 'end': '2026-11-27T09:35:00+08:00'}
 

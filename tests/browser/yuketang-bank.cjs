@@ -6,7 +6,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '../..');
-const out = path.resolve(process.env.QWEN_ASR_BROWSER_OUTPUT || 'output/playwright/yuketang-bank');
+const out = path.resolve(process.env.SONALORE_BROWSER_OUTPUT || 'output/playwright/yuketang-bank');
 const pageSource = fs.readFileSync(path.join(root, 'static/course-files.html'), 'utf8');
 const section = pageSource.match(/<section id="yuketangSection"[\s\S]*?<\/section>/)[0];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a7L0AAAAASUVORK5CYII=', 'base64');
@@ -22,7 +22,7 @@ function questions(category) {
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://localhost');
   if (u.pathname.startsWith('/api/yuketang/')) {
-    const record = {path: u.pathname, query: u.search, method: req.method, header: req.headers['x-qwenasr-client']};
+    const record = {path: u.pathname, query: u.search, method: req.method, header: req.headers['x-sonalore-client']};
     requests.push(record);
     if (record.header !== 'course-files') { forbidden.push(record); res.writeHead(403).end(); return; }
     const category = u.searchParams.get('category') || 'Alpha';
@@ -58,7 +58,7 @@ const server = http.createServer((req, res) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
-    browser = await chromium.launch({headless: true, executablePath: process.env.QWEN_ASR_BROWSER_EXECUTABLE || undefined});
+    browser = await chromium.launch({headless: true, executablePath: process.env.SONALORE_BROWSER_EXECUTABLE || undefined});
     const context = await browser.newContext();
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.addInitScript(() => {

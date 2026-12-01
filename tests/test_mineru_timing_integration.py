@@ -8,11 +8,11 @@ from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
-from qwen_asr_app.course_file_routes import CourseFileAPI
-from qwen_asr_app.course_files import digest_file
-from qwen_asr_app.mineru_settings import normalize_mineru_settings
-from qwen_asr_app.mineru_timing import MineruTiming, TimingHistory
-from qwen_asr_app.pdf_jobs import PDFJobs
+from sonalore_app.course_file_routes import CourseFileAPI
+from sonalore_app.course_files import digest_file
+from sonalore_app.mineru_settings import normalize_mineru_settings
+from sonalore_app.mineru_timing import MineruTiming, TimingHistory
+from sonalore_app.pdf_jobs import PDFJobs
 
 
 class TimingIntegrationTests(unittest.IsolatedAsyncioTestCase):
@@ -43,8 +43,8 @@ class TimingIntegrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_pdf_worker_persists_estimate_before_result_then_learns_once(self):
         jobs = PDFJobs(asyncio.Lock()); jobs.jobs.clear()
         with patch.object(jobs, 'save'), patch.object(jobs, 'schedule'), \
-             patch('qwen_asr_app.pdf_jobs.find_mineru_binary', return_value=Path('/fake/mineru')), \
-             patch('qwen_asr_app.pdf_jobs.mineru_settings.read', return_value=self.settings):
+             patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/fake/mineru')), \
+             patch('sonalore_app.pdf_jobs.mineru_settings.read', return_value=self.settings):
             task = jobs.start([str(self.source)], {'mineru_provider': 'local'})
         job = jobs.jobs[task['id']]
         snapshots = []
@@ -53,8 +53,8 @@ class TimingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             output = source.with_name('sample(AI).pdf'); output.write_bytes(b'%PDF-result')
             return output
         with patch.object(jobs, 'save', side_effect=lambda: snapshots.append(copy.deepcopy(job))), \
-             patch('qwen_asr_app.pdf_jobs.MineruTiming', side_effect=self.factory), \
-             patch('qwen_asr_app.pdf_jobs.conversion_worker', side_effect=worker):
+             patch('sonalore_app.pdf_jobs.MineruTiming', side_effect=self.factory), \
+             patch('sonalore_app.pdf_jobs.conversion_worker', side_effect=worker):
             await jobs.run(job, Event())
         running = [s for s in snapshots if s['status'] == 'running' and s.get('progress_estimate')]
         self.assertTrue(running)
@@ -76,9 +76,9 @@ class TimingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await self.emit(callback)
             output.parent.mkdir(parents=True,exist_ok=True); output.write_bytes(b'%PDF-result')
             return {'pages':9,'source_pages':8,'inference':{'provider':'local'}}
-        with patch('qwen_asr_app.course_file_routes.shared', return_value=False), \
-             patch('qwen_asr_app.course_file_routes.MineruTiming', side_effect=self.factory), \
-             patch('qwen_asr_app.course_file_routes.conversion_worker', side_effect=worker):
+        with patch('sonalore_app.course_file_routes.shared', return_value=False), \
+             patch('sonalore_app.course_file_routes.MineruTiming', side_effect=self.factory), \
+             patch('sonalore_app.course_file_routes.conversion_worker', side_effect=worker):
             await api.run_conversion('course','asset',self.source,Event())
         self.assertEqual(item['conversion']['status'],'completed')
         self.assertFalse(item['conversion']['progress_estimate']['estimated'])
@@ -103,12 +103,12 @@ class TimingIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(output.read_bytes(), b'%PDF-old-version')
             destination.write_bytes(b'%PDF-new-version')
             return {'pages': 8, 'source_pages': 8, 'inference': {'provider': 'local'}}
-        with patch('qwen_asr_app.course_file_routes.shared', return_value=False), \
-             patch('qwen_asr_app.course_file_routes.saved_config', return_value={'mineru_provider': 'local'}), \
-             patch('qwen_asr_app.course_file_routes.receipt', return_value={}), \
-             patch('qwen_asr_app.course_file_routes.MineruTiming', side_effect=self.factory), \
-             patch('qwen_asr_app.course_file_routes.conversion_worker', side_effect=worker), \
-             patch('qwen_asr_app.remote_operations.discard_completed_payloads'):
+        with patch('sonalore_app.course_file_routes.shared', return_value=False), \
+             patch('sonalore_app.course_file_routes.saved_config', return_value={'mineru_provider': 'local'}), \
+             patch('sonalore_app.course_file_routes.receipt', return_value={}), \
+             patch('sonalore_app.course_file_routes.MineruTiming', side_effect=self.factory), \
+             patch('sonalore_app.course_file_routes.conversion_worker', side_effect=worker), \
+             patch('sonalore_app.remote_operations.discard_completed_payloads'):
             await api.run_conversion('course', 'asset', self.source, Event())
         self.assertEqual(item['conversion']['status'], 'completed')
         self.assertEqual(item['conversion']['name'], 'sample(AI).pdf')

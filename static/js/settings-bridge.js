@@ -48,13 +48,13 @@ window.addEventListener('message', event => {
   if (event.origin !== location.origin || !bridgeDialog) return;
   const frame = bridgeDialog.querySelector('iframe');
   if (event.source !== frame?.contentWindow) return;
-  if (event.data?.type === 'qwenasr:settings-ready') {
+  if (event.data?.type === 'sonalore:settings-ready') {
     frame.style.visibility = 'visible';
     const loading = bridgeDialog.querySelector('.settings-bridge-loading');
     if (loading) loading.hidden = true;
     return;
   }
-  if (event.data?.type === 'qwenasr:settings-close') closeSettingsBridge();
+  if (event.data?.type === 'sonalore:settings-close') closeSettingsBridge();
 });
 
 document.querySelectorAll('[data-open-settings]').forEach(link => {

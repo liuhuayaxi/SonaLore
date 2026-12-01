@@ -7,9 +7,9 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from qwen_asr_app.vga_slides import extract_slides
-from qwen_asr_app.vga_filter import filter_slides, write_filtered_pdf
-from qwen_asr_app.vga_emphasis import apply_emphasis
+from sonalore_app.vga_slides import extract_slides
+from sonalore_app.vga_filter import filter_slides, write_filtered_pdf
+from sonalore_app.vga_emphasis import apply_emphasis
 
 
 def main():

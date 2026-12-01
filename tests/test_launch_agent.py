@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app import launch_agent
+from sonalore_app import launch_agent
 
 
 class LaunchAgentTests(unittest.TestCase):
@@ -17,8 +17,8 @@ class LaunchAgentTests(unittest.TestCase):
             with patch.object(launch_agent, '_inspect', side_effect=[(False, None), (True, 1234)]), \
                     patch.object(launch_agent.subprocess, 'run', return_value=CompletedProcess([], 0)), \
                     patch.object(launch_agent.os, 'getuid', return_value=501):
-                process = launch_agent.start(['/python', '-m', 'qwen_asr_app.server'], root=root,
-                    run=root/'private', env={'HOME': '/user', 'QWEN_ASR_INSTANCE': 'test',
+                process = launch_agent.start(['/python', '-m', 'sonalore_app.server'], root=root,
+                    run=root/'private', env={'HOME': '/user', 'SONALORE_INSTANCE': 'test',
                         'OPENAI_API_KEY': 'do-not-persist', 'CODEX_APP_TOOLS_PIPE_PATH': '/editor'}, port=8765)
                 self.assertEqual(process.pid, 1234)
                 launch_agent.subprocess.run.assert_called_once_with(
@@ -27,10 +27,10 @@ class LaunchAgentTests(unittest.TestCase):
             path = root/'private/workbench.plist'
             data = plistlib.loads(path.read_bytes())
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(data['EnvironmentVariables'], {'HOME': '/user', 'QWEN_ASR_INSTANCE': 'test'})
+            self.assertEqual(data['EnvironmentVariables'], {'HOME': '/user', 'SONALORE_INSTANCE': 'test'})
             self.assertFalse(data['KeepAlive'])
             self.assertEqual(data['LimitLoadToSessionType'], 'Aqua')
-            self.assertEqual(data['ProgramArguments'], ['/python', '-m', 'qwen_asr_app.server'])
+            self.assertEqual(data['ProgramArguments'], ['/python', '-m', 'sonalore_app.server'])
 
     def test_live_job_cannot_be_replaced_or_stopped_by_start(self):
         with patch.object(launch_agent, '_inspect', return_value=(True, 1234)), \

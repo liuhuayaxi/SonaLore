@@ -39,7 +39,7 @@ test('backup shows real progress and only enables download after completion', as
   f.responses.push({backup: {id:'one', status:'scanning', percent:null}});
   await f.elements.exportLibraryBackup.listeners.click();
   assert.equal(f.elements.exportLibraryBackup.disabled, true);
-  assert.equal(f.requests.at(-1).options.headers['X-QwenASR-Client'], 'library-backup');
+  assert.equal(f.requests.at(-1).options.headers['X-SonaLore-Client'], 'library-backup');
   assert.equal('value' in f.elements.libraryBackupProgress, false);
   f.responses.push({backup: {id:'one', status:'packing', percent:40, completed_files:2, file_count:5, processed_bytes:40, total_bytes:100}});
   await f.panel.refresh();

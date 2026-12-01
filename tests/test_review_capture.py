@@ -12,10 +12,10 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 import app
-from qwen_asr_app import storage
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.inference_providers import inference_settings
-from qwen_asr_app.settings_recovery import SettingsRecoveryError, backup_path, recover
+from sonalore_app import storage
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.inference_providers import inference_settings
+from sonalore_app.settings_recovery import SettingsRecoveryError, backup_path, recover
 
 
 class SettingsPreservationTests(unittest.TestCase):
@@ -57,7 +57,7 @@ class SettingsPreservationTests(unittest.TestCase):
             root=Path(tmp).resolve(); path=root/'settings.json'
             with patch.object(storage,'SETTINGS_PATH',path), patch.object(storage,'DEFAULT_STORAGE_ROOT',root/'library'):
                 settings=storage.AppSettings(); before=path.read_bytes()
-                from qwen_asr_app import durable
+                from sonalore_app import durable
                 real_replace=durable.os.replace
                 def fail(source, target):
                     if Path(target)==path: raise OSError('synthetic disk full')
@@ -76,7 +76,7 @@ class ProductionCaptureTests(unittest.TestCase):
     def setUp(self):
         self.stack=ExitStack(); self.addCleanup(self.stack.close)
         self.root=Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        self.stack.enter_context(patch.dict(os.environ, {'QWEN_ASR_TESTING':'0'}))
+        self.stack.enter_context(patch.dict(os.environ, {'SONALORE_TESTING':'0'}))
         self.stack.enter_context(patch.object(storage,'SETTINGS_PATH',self.root/'settings.json'))
         self.stack.enter_context(patch.object(storage,'DEFAULT_STORAGE_ROOT',self.root/'library'))
         settings=storage.AppSettings()
@@ -93,7 +93,7 @@ class ProductionCaptureTests(unittest.TestCase):
         # These capture lifecycle tests own an isolated recording store. A
         # knowledge service retained by another test belongs to a different
         # root and must not intercept the synthetic sentence-level AI call.
-        self.stack.enter_context(patch('qwen_asr_app.transcription_assist.service._knowledge',None))
+        self.stack.enter_context(patch('sonalore_app.transcription_assist.service._knowledge',None))
         # Audio encoding uses only the synthetic samples created below.
         @asynccontextmanager
         async def no_compute_lifespan(_app):
@@ -184,7 +184,7 @@ class ProductionCaptureTests(unittest.TestCase):
         record.append_audio(np.zeros(16000,dtype=np.float32))
         record.metadata['pending_segments']={'1':{'id':1,'start':0,'end':1}}
         record.metadata['next_segment_id']=2;record.save_all()
-        with patch('qwen_asr_app.live_session.polish_and_translate',side_effect=hung):
+        with patch('sonalore_app.live_session.polish_and_translate',side_effect=hung):
             with self.socket() as ws:
                 self.until(ws,'ready');self.start(ws)
                 self.assertTrue(entered.wait(1))

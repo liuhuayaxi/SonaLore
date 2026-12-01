@@ -16,11 +16,11 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app import sharingnotes_publish
-from qwen_asr_app.sharingnotes_export import export_note
-from qwen_asr_app.sharingnotes_mock_api import MockPublishAPI
-from qwen_asr_app.sharingnotes_publish import (
-    AutoPublisher, PublishConfig, PublishState, Publisher, build_upsert, session_ids_for_paths)
+from sonalore_app import sharingnotes_publish
+from sonalore_app.sharingnotes_export import export_note
+from sonalore_app.sharingnotes_mock_api import MockPublishAPI
+from sonalore_app.sharingnotes_publish import (
+    AutoPublisher, HttpTransport, PublishConfig, PublishError, PublishState, Publisher, build_upsert, session_ids_for_paths)
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTRACT = ROOT / 'tests' / 'fixtures' / 'sharingnotes-contract'
@@ -268,7 +268,7 @@ class IncrementalPublishTests(Harness):
         self.assertEqual(reloaded.pending, ['rec-1'])
 
     def test_each_server_has_its_own_checkpoints(self):
-        from qwen_asr_app.sharingnotes_publish import state_path
+        from sonalore_app.sharingnotes_publish import state_path
         self.assertNotEqual(state_path('https://a.example'), state_path('https://b.example'))
         self.assertEqual(state_path('https://a.example/'), state_path('https://a.example'))
 
@@ -458,7 +458,7 @@ class TriggerTests(Harness):
                 asyncio.run(scenario(token))
 
     def test_auto_publisher_publishes_after_a_save_notification(self):
-        from qwen_asr_app.background_wakeup import library_changes
+        from sonalore_app.background_wakeup import library_changes
         folder = self.tmp / 'rec'
         folder.mkdir()
         (folder / 'session.json').write_text(json.dumps({'id': 'rec-1'}))
@@ -476,7 +476,7 @@ class TriggerTests(Harness):
             def find(self, ident):
                 return Record() if ident == 'rec-1' else None
 
-        import qwen_asr_app.sharingnotes_export as export_module
+        import sonalore_app.sharingnotes_export as export_module
         original = export_module.read_note_asset
         export_module.read_note_asset = lambda directory, package, name: self.read(name)
         self.addCleanup(setattr, export_module, 'read_note_asset', original)
@@ -503,6 +503,82 @@ class TriggerTests(Harness):
             finally:
                 await auto.close()
         asyncio.run(scenario())
+
+
+class TransportAndConcurrencyTests(Harness):
+    def test_many_blobs_upload_concurrently_and_populate_state(self):
+        figures = {f'fig-{i:016x}.png': png(colour=bytes([i * 20 % 255, 100, 50])) for i in range(6)}
+        body = '\n'.join(f'![图{i}](assets/{name})' for i, name in enumerate(figures))
+        rec = session(ai_note_summary={
+            'summary': body, 'abstract': '并发图',
+            'review_package': '.review-notes/' + 'a' * 24, 'source_map': {},
+        })
+        active, peak, gate = 0, 0, threading.Lock()
+        barrier = threading.Barrier(2, timeout=2)
+        original = self.api.request
+
+        def tracking(method, path, body_bytes=b'', content_type='application/json'):
+            nonlocal active, peak
+            if method == 'PUT':
+                with gate:
+                    active += 1
+                    peak = max(peak, active)
+                try:
+                    barrier.wait()
+                except threading.BrokenBarrierError:
+                    pass
+                try:
+                    return original(method, path, body_bytes, content_type)
+                finally:
+                    with gate:
+                        active -= 1
+            return original(method, path, body_bytes, content_type)
+
+        self.api.request = tracking
+        result = self.publisher.publish_session(rec, lambda name: figures[name])
+        self.assertEqual(result['status'], 'accepted')
+        self.assertEqual(result['uploadedBlobs'], 6)
+        self.assertGreaterEqual(peak, 2)
+        self.assertEqual(len(self.state.blobs), 6)
+
+    def test_http_transport_pools_connections_and_blocks_redirects(self):
+        import httpx
+
+        calls = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append((request.method, str(request.url)))
+            if request.url.path == '/redirect':
+                return httpx.Response(302, headers={'Location': 'https://other.example/'})
+            if request.url.path == '/html-403':
+                return httpx.Response(403, headers={'Content-Type': 'text/html'}, content=b'<html>forbidden</html>')
+            if request.url.path == '/html-502':
+                return httpx.Response(502, headers={'Content-Type': 'text/html'}, content=b'bad gateway')
+            if request.url.path == '/connect-fail':
+                raise httpx.ConnectError('network down', request=request)
+            return httpx.Response(200, json={'contractVersion': 1, 'status': 'accepted'})
+
+        transport = HttpTransport('https://notes.example', 'tok', allow_redirects=False)
+        try:
+            self.assertFalse(transport._client.follow_redirects)
+            self.assertGreaterEqual(transport._client._transport._pool._max_connections, 16)
+            transport._client._transport = httpx.MockTransport(handler)
+            client_id = id(transport._client)
+            for _ in range(3):
+                status, data = transport.request('POST', '/ok', b'{}')
+                self.assertEqual((status, data['status']), (200, 'accepted'))
+            self.assertEqual(id(transport._client), client_id)
+            self.assertEqual(len(calls), 3)
+            self.assertEqual(transport.request('POST', '/redirect', b'{}'), (302, {}))
+            self.assertEqual(len(calls), 4)  # did not follow redirect to other.example
+            with self.assertRaisesRegex(PublishError, 'HTTP 403'):
+                transport.request('POST', '/html-403', b'{}')
+            with self.assertRaisesRegex(PublishError, 'HTTP 502'):
+                transport.request('POST', '/html-502', b'{}')
+            with self.assertRaisesRegex(PublishError, '发布接口不可达'):
+                transport.request('POST', '/connect-fail', b'{}')
+        finally:
+            transport.close()
 
 
 if __name__ == '__main__':

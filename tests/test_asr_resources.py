@@ -14,8 +14,8 @@ from unittest.mock import AsyncMock, Mock, patch
 from fastapi import FastAPI
 import httpx
 
-from qwen_asr_app import asr_resources as resources
-from qwen_asr_app.course_phase_status import lesson_phases
+from sonalore_app import asr_resources as resources
+from sonalore_app.course_phase_status import lesson_phases
 
 
 def recording(provider='remote_preferred', segments=None, **stream):

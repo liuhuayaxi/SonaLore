@@ -9,9 +9,9 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 
-from qwen_asr_app.inference_providers import RemoteASRProvider, classroom_clip_operation
-from qwen_asr_app.remote_classroom import ClassroomRemoteError, RemoteEmbedder, transcribe_clip
-from qwen_asr_app.remote_operations import ResultNeedsRepair
+from sonalore_app.inference_providers import RemoteASRProvider, classroom_clip_operation
+from sonalore_app.remote_classroom import ClassroomRemoteError, RemoteEmbedder, transcribe_clip
+from sonalore_app.remote_operations import ResultNeedsRepair
 
 
 class ClipRoutingTests(unittest.TestCase):
@@ -32,9 +32,9 @@ class ClipRoutingTests(unittest.TestCase):
 
     def test_saved_4096_budget_requires_upgraded_worker_and_is_not_reduced(self):
         request={**self.request,'max_new_tokens':4096,'config':{}}
-        with patch('qwen_asr_app.remote_classroom.capabilities',return_value={'asr_session':True}):
+        with patch('sonalore_app.remote_classroom.capabilities',return_value={'asr_session':True}):
             self.assertFalse(classroom_clip_operation(self.folder,request))
-        with patch('qwen_asr_app.remote_classroom.capabilities',return_value={
+        with patch('sonalore_app.remote_classroom.capabilities',return_value={
                 'asr_session':True,'classroom_asr_max_new_tokens':8192}):
             self.assertTrue(classroom_clip_operation(self.folder,request))
 
@@ -82,9 +82,9 @@ class DurableClipTests(unittest.TestCase):
                 raise httpx.ReadTimeout('response lost after inference')
             return {'text': '课堂内容', 'language': 'Chinese', 'seconds': 2.0,
                     'provider': 'remote', 'fallback': False}
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request', side_effect=request), \
-             patch('qwen_asr_app.remote_classroom.time.sleep'):
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request', side_effect=request), \
+             patch('sonalore_app.remote_classroom.time.sleep'):
             result = self.run_clip()
             # Saved result is reused without submitting a second inference.
             self.assertEqual(self.run_clip(), result)
@@ -98,38 +98,38 @@ class DurableClipTests(unittest.TestCase):
         self.assertNotIn('inference_seconds', result)  # Worker seconds includes cold loading.
 
     def test_permanent_worker_error_is_not_retried_or_locally_recomputed(self):
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request', side_effect=ClassroomRemoteError('ASR_TOKEN_LIMIT')) as send:
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request', side_effect=ClassroomRemoteError('ASR_TOKEN_LIMIT')) as send:
             with self.assertRaisesRegex(ClassroomRemoteError, 'ASR_TOKEN_LIMIT'):
                 self.run_clip()
         self.assertEqual(send.call_count, 1)
         self.assertEqual(json.loads((self.folder / 'classroom-receipt.json').read_text())['state'], 'submitting')
 
     def test_retry_exhaustion_retains_same_id_for_later_recovery(self):
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request', side_effect=ClassroomRemoteError('WINDOWS_BUSY_AUDIO_SAVED_RETRY')) as send, \
-             patch('qwen_asr_app.remote_classroom.time.sleep'):
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request', side_effect=ClassroomRemoteError('WINDOWS_BUSY_AUDIO_SAVED_RETRY')) as send, \
+             patch('sonalore_app.remote_classroom.time.sleep'):
             with self.assertRaises(ResultNeedsRepair):
                 self.run_clip()
         self.assertEqual(send.call_count, 12)
         saved = json.loads((self.folder / 'classroom-receipt.json').read_text())
         self.assertTrue(all(call.args[2]['operation_id'] == saved['operation_id'] for call in send.call_args_list))
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request', return_value={'text': 'recovered', 'seconds': .1}) as resumed:
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request', return_value={'text': 'recovered', 'seconds': .1}) as resumed:
             self.assertEqual(self.run_clip()['text'], 'recovered')
         self.assertEqual(resumed.call_args.args[2]['operation_id'], saved['operation_id'])
 
     def test_canceled_owner_does_not_submit_new_clip(self):
         stop = threading.Event(); stop.set()
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request') as send:
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request') as send:
             with self.assertRaises(ResultNeedsRepair):
                 self.run_clip(stop=stop)
         send.assert_not_called()
 
     def test_changed_source_cannot_reuse_a_durable_operation(self):
-        with patch('qwen_asr_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
-             patch('qwen_asr_app.remote_classroom.request', return_value={'text': 'done', 'seconds': .1}) as send:
+        with patch('sonalore_app.remote_classroom.capabilities', return_value={'asr_session': True}), \
+             patch('sonalore_app.remote_classroom.request', return_value={'text': 'done', 'seconds': .1}) as send:
             self.run_clip()
             self.source.write_bytes(b'different audio')
             with self.assertRaisesRegex(ValueError, '版本发生变化'):
@@ -137,19 +137,19 @@ class DurableClipTests(unittest.TestCase):
         self.assertEqual(send.call_count, 1)
 
     def test_fastapi_detail_error_preserves_retryable_code(self):
-        from qwen_asr_app.remote_classroom import request
+        from sonalore_app.remote_classroom import request
         response = httpx.Response(409, json={'detail': 'WINDOWS_QUEUE_BUDGET_AUDIO_SAVED'})
         client = MagicMock()
         session = client.session.return_value.__enter__.return_value
         session.post.return_value = response
-        with patch('qwen_asr_app.remote_classroom.remote_client', return_value=client):
+        with patch('sonalore_app.remote_classroom.remote_client', return_value=client):
             with self.assertRaises(ClassroomRemoteError) as found:
                 request({}, '/v1/classroom/compute', {})
         self.assertEqual(found.exception.code, 'WINDOWS_QUEUE_BUDGET_AUDIO_SAVED')
 
     def test_old_resident_worker_cannot_silently_clamp_saved_generation_budget(self):
-        with patch('qwen_asr_app.remote_classroom.capabilities',return_value={'asr_session':True}), \
-             patch('qwen_asr_app.remote_classroom.request') as send:
+        with patch('sonalore_app.remote_classroom.capabilities',return_value={'asr_session':True}), \
+             patch('sonalore_app.remote_classroom.request') as send:
             with self.assertRaisesRegex(ValueError,'生成上限'):
                 transcribe_clip(self.folder,{},self.source,'Chinese','',4096)
         send.assert_not_called()
@@ -164,8 +164,8 @@ class DurableClipTests(unittest.TestCase):
                 raise ClassroomRemoteError('WINDOWS_QUEUE_BUDGET_AUDIO_SAVED')
             return {'vectors':[[1.0] for _ in payload['texts']],
                     'contract':embedder.contract,'seconds':.2}
-        with patch('qwen_asr_app.remote_classroom.request',side_effect=request), \
-             patch('qwen_asr_app.remote_classroom.time.sleep'):
+        with patch('sonalore_app.remote_classroom.request',side_effect=request), \
+             patch('sonalore_app.remote_classroom.time.sleep'):
             self.assertEqual(embedder.encode_documents(['first','second','third']),[[1.0]]*3)
         self.assertEqual(seen[0],seen[1])
         self.assertNotEqual(seen[1]['operation_id'],seen[2]['operation_id'])
@@ -178,10 +178,10 @@ class ProviderIntegrationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             folder = Path(raw) / '.course-operations' / '00000-0-160'
             config = {'asr_provider': 'remote_only', 'base_url': 'http://example.invalid'}
-            with patch('qwen_asr_app.remote_classroom.transcribe_clip', return_value={
+            with patch('sonalore_app.remote_classroom.transcribe_clip', return_value={
                 'text': 'actual clip result', 'language': 'Chinese', 'provider': 'remote',
                 'protocol': 'classroom', 'seconds': .1,
-            }) as resident, patch('qwen_asr_app.inference_providers.remote_client') as file_client:
+            }) as resident, patch('sonalore_app.inference_providers.remote_client') as file_client:
                 value, metadata = await RemoteASRProvider().transcribe_segments(
                     [0.0] * 160, 'Chinese', 'context', 384, config, operation_dir=folder)
             file_client.assert_not_called()

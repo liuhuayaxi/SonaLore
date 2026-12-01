@@ -12,9 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import app
-from qwen_asr_app import fast_note, review_materials as rm, smartclass_service as sc
-from qwen_asr_app.course_files import CourseFiles
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app import fast_note, review_materials as rm, smartclass_service as sc
+from sonalore_app.course_files import CourseFiles
+from sonalore_app.storage import RecordingRecord, RecordingStore
 from tests.test_live_recovery import store_for
 
 
@@ -186,12 +186,12 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
                 (folder / 'materials.json').write_text(json.dumps(pkg), encoding='utf-8')
                 return pkg
 
-            with patch('qwen_asr_app.storage.app_settings', settings), \
-                 patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
+            with patch('sonalore_app.storage.app_settings', settings), \
+                 patch('sonalore_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])), \
                  patch.object(fast_note, 'collect', side_effect=fake_collect), \
                  patch.object(fast_note.review_scope, 'prepare', AsyncMock(return_value={'enabled': False})), \
                  patch.object(fast_note, 'request_ai_text', AsyncMock(return_value='## 8259A\n\n中断向量。')), \
-                 patch('qwen_asr_app.chapters.update_automatic_chapters'):
+                 patch('sonalore_app.chapters.update_automatic_chapters'):
                 await fast_note.generate_fast(rec, {})
 
             self.assertEqual(seen_selection, [None])
@@ -215,11 +215,11 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
             rec = self.make_record(root, with_note=False)
             with patch.object(rm, 'CourseFiles', return_value=files), \
                  patch.object(rm, 'native_page_cache', return_value=[{'page': 1, 'text': '8259A 中断控制器', 'visual_source': True, 'image_primary': False}]), \
-                 patch('qwen_asr_app.knowledge.ingest.ensure_course_id', return_value='cid'), \
-                 patch('qwen_asr_app.knowledge.store.KnowledgeStore'), \
+                 patch('sonalore_app.knowledge.ingest.ensure_course_id', return_value='cid'), \
+                 patch('sonalore_app.knowledge.store.KnowledgeStore'), \
                  patch.object(rm, 'transcript_blocks', return_value=[{'start': 0, 'end': 5, 'text': '8259A 中断控制器'}]), \
-                 patch('qwen_asr_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''), \
-                 patch('qwen_asr_app.material_scope.lesson_title_for', return_value=''):
+                 patch('sonalore_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''), \
+                 patch('sonalore_app.material_scope.lesson_title_for', return_value=''):
                 pkg = rm.collect(rec, root / 'out', settings=settings)
             self.assertEqual([s['source_id'] for s in pkg['sources']], ['e' * 32])
             self.assertEqual(pkg['sources'][0]['sha256'], hashlib.sha256(b'%PDF-finder').hexdigest())
@@ -233,7 +233,7 @@ class RegenerateMaterialTests(unittest.IsolatedAsyncioTestCase):
             rec = SimpleNamespace(metadata={}, save_metadata=Mock())
             with patch.object(sc.app.state, 'recording_store', SimpleNamespace(find=lambda _: rec), create=True), \
                  patch.object(sc.app.state, 'course_stream_manager', SimpleNamespace(jobs={}), create=True), \
-                 patch('qwen_asr_app.course_files.CourseFiles.file', side_effect=ValueError('文件已删除')), \
+                 patch('sonalore_app.course_files.CourseFiles.file', side_effect=ValueError('文件已删除')), \
                  patch.object(sc.client, 'vga_sources', return_value=[{'url': 'vga'}]), \
                  patch.object(sc, 'extract_courseware', AsyncMock(return_value=new_asset)) as extract:
                 await sc.import_vga({'id': 'g1'}, {'id': 'lesson', 'directory': str(root)}, '微机原理', {})

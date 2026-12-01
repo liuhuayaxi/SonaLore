@@ -12,9 +12,9 @@ import httpx
 from PIL import Image
 
 import app
-from qwen_asr_app.ideashell_note_assets import prepare_push_assets, restore_image_markdown
-from qwen_asr_app.note_content import compose_push, summary_from_archive
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.ideashell_note_assets import prepare_push_assets, restore_image_markdown
+from sonalore_app.note_content import compose_push, summary_from_archive
+from sonalore_app.storage import RecordingRecord
 
 
 ITEM = {'type': 'array', 'maxItems': 9, 'items': {'type': 'object',

@@ -19,7 +19,8 @@ import uvicorn  # noqa: E402
 from fastapi import FastAPI, HTTPException  # noqa: E402
 from fastapi.responses import HTMLResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
-from qwen_asr_app.section_page_routes import section_page_router  # noqa: E402
+from sonalore_app.library_layout import INDEX, metadata_path  # noqa: E402
+from sonalore_app.section_page_routes import section_page_router  # noqa: E402
 import section_page_links as cli  # noqa: E402
 
 STORAGE = cli.storage_root()
@@ -35,7 +36,7 @@ class Store:
 class Files:
     def file(self, category, asset_id, variant):
         folder = STORAGE / category
-        item = json.loads((folder / '.qwenasr-files' / 'index.json').read_text(encoding='utf-8')).get(asset_id) or {}
+        item = json.loads((metadata_path(folder, INDEX) / 'index.json').read_text(encoding='utf-8')).get(asset_id) or {}
         relative = (item.get('conversion') or {}).get('relative_path')
         if variant != 'pdf' or not relative: raise ValueError('文件版本尚未生成')
         path = (folder / relative).resolve()

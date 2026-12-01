@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 import pymupdf as fitz
 
-from qwen_asr_app.pdf_ai import (
+from sonalore_app.pdf_ai import (
     ai_pdf_output_path,
     convert_pdf_to_ai,
     validate_pdf_sources,
@@ -142,9 +142,9 @@ class PdfAiPackagingTests(unittest.TestCase):
                 return "ok"
 
             with patch(
-                "qwen_asr_app.pdf_ai.find_mineru_binary",
+                "sonalore_app.pdf_ai.find_mineru_binary",
                 return_value=binary,
-            ), patch('qwen_asr_app.pdf_ai.runtime_info', return_value={'compatible': True}), patch("qwen_asr_app.pdf_ai._run_mineru", side_effect=lambda command, log, progress_callback, *args: fake_run(command, log)), patch("qwen_asr_app.pdf_ai._run_checked", side_effect=fake_run):
+            ), patch('sonalore_app.pdf_ai.runtime_info', return_value={'compatible': True}), patch("sonalore_app.pdf_ai._run_mineru", side_effect=lambda command, log, progress_callback, *args: fake_run(command, log)), patch("sonalore_app.pdf_ai._run_checked", side_effect=fake_run):
                 result = convert_pdf_to_ai(
                     source,
                     builder_script=ROOT / "scripts" / "build_ai_friendly_pdf.py",

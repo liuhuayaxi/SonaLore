@@ -1,7 +1,7 @@
 // Discard always refers to the recording captured before either confirmation.
 // Polls may finish after another recording starts; callbacks keep that id.
 export function createRecordingDiscard({button, dialog, getSession, onAccepted, onDiscarded, onRestored, onFailed, onChange, toast}) {
-  const storageKey = 'qwen-asr-pending-discard-v1';
+  const storageKey = 'sonalore-pending-discard-v1';
   const pending = new Set(), accepted = new Set(), finished = new Set(), settled = new Set(), polling = new Map(), attempts = new Map();
   try { for (const id of JSON.parse(localStorage.getItem(storageKey) || '[]')) if (typeof id === 'string') pending.add(id); } catch {}
   for (const id of pending) attempts.set(id, Symbol(id));

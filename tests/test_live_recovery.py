@@ -14,11 +14,11 @@ import httpx
 import numpy as np
 
 import app
-from qwen_asr_app.ai import summary_instructions
-from qwen_asr_app.batch_ai import build_note_summary, note_summary_chunks
-from qwen_asr_app.context_budget import estimate_tokens
-from qwen_asr_app.live_session import TranscriptionSession
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.ai import summary_instructions
+from sonalore_app.batch_ai import build_note_summary, note_summary_chunks
+from sonalore_app.context_budget import estimate_tokens
+from sonalore_app.live_session import TranscriptionSession
+from sonalore_app.storage import RecordingRecord, RecordingStore
 
 
 def live_record(directory):
@@ -43,16 +43,16 @@ def store_for(record):
 
 class LivePauseTests(unittest.IsolatedAsyncioTestCase):
     async def test_resumed_live_uses_saved_windows_and_preserves_pending_snapshot(self):
-        from qwen_asr_app.inference_providers import DEFAULTS
+        from sonalore_app.inference_providers import DEFAULTS
         with tempfile.TemporaryDirectory() as directory:
             record = live_record(Path(directory))
             record.metadata['inference_settings'] = {'asr_provider': 'local'}
             manager = SimpleNamespace(load=AsyncMock(), transcribe=AsyncMock(return_value=('Windows 转写', 'Chinese', .1)))
             session = TranscriptionSession(SimpleNamespace(send_json=AsyncMock()), manager, store_for(record))
             session.recording, session.recovered = record, True
-            selected = {**DEFAULTS, 'asr_provider': 'remote_only'}
-            with patch('qwen_asr_app.inference_providers.inference_settings.for_task', return_value=selected), \
-                 patch('qwen_asr_app.live_session.PRIVATE_ROOT', Path(directory)/'private'):
+            selected = {**DEFAULTS, 'asr_provider': 'remote_only', 'base_url': 'http://127.0.0.1:19876'}
+            with patch('sonalore_app.inference_providers.inference_settings.for_task', return_value=selected), \
+                 patch('sonalore_app.live_session.PRIVATE_ROOT', Path(directory)/'private'):
                 await session.start_or_resume()
                 manager.load.assert_not_awaited()
                 samples = np.ones(16000, dtype=np.float32)*.2
@@ -66,13 +66,13 @@ class LivePauseTests(unittest.IsolatedAsyncioTestCase):
             manager.load.assert_not_awaited()
 
     async def test_remote_only_model_failure_does_not_load_local(self):
-        from qwen_asr_app.inference_providers import DEFAULTS
-        from qwen_asr_app.model_runtime import ModelManager
+        from sonalore_app.inference_providers import DEFAULTS
+        from sonalore_app.model_runtime import ModelManager
         manager = ModelManager(Path('/unused'))
         manager._transcribe_local = AsyncMock(side_effect=AssertionError('local inference'))
-        with patch('qwen_asr_app.inference_providers.RemoteASRProvider.transcribe', new=AsyncMock(side_effect=RuntimeError('offline'))):
+        with patch('sonalore_app.inference_providers.RemoteASRProvider.transcribe', new=AsyncMock(side_effect=RuntimeError('offline'))):
             with self.assertRaisesRegex(RuntimeError, 'offline'):
-                await manager.transcribe(np.zeros(16000), None, '', inference_config={**DEFAULTS, 'asr_provider': 'remote_only'}, operation_dir='/unused')
+                await manager.transcribe(np.zeros(16000), None, '', inference_config={**DEFAULTS, 'asr_provider': 'remote_only', 'base_url': 'http://127.0.0.1:19876'}, operation_dir='/unused')
         manager._transcribe_local.assert_not_awaited()
 
     async def test_pause_ack_does_not_wait_for_ai_and_resume_keeps_pending_work(self):
@@ -271,8 +271,8 @@ class FullContextTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(options['_detailed_chunk'])
                 for n in range(5): self.assertIn(f'第{n}节', text)
                 return {'summary': answer}
-            with patch('qwen_asr_app.batch_ai.summarize_transcript', side_effect=summarize) as mocked, \
-                 patch('qwen_asr_app.batch_ai.summarize_note_abstract', return_value='课堂摘要'):
+            with patch('sonalore_app.batch_ai.summarize_transcript', side_effect=summarize) as mocked, \
+                 patch('sonalore_app.batch_ai.summarize_note_abstract', return_value='课堂摘要'):
                 result = await build_note_summary(record, config)
             self.assertEqual(mocked.await_count, 1)
             self.assertEqual(result['input_mode'], 'full')

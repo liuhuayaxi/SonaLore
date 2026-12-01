@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from qwen_asr_app.ideashell_auto_push import AutoPushQueue
+from sonalore_app.ideashell_auto_push import AutoPushQueue
 
 
 class AutoPushTests(unittest.IsolatedAsyncioTestCase):
@@ -93,7 +93,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_generation_endpoint_enqueues_first_and_regenerated_notes(self):
         import app
-        from qwen_asr_app.storage import RecordingRecord
+        from sonalore_app.storage import RecordingRecord
         record = RecordingRecord(Path(self.temp.name), {
             'id': 'generated-class', 'status': 'completed', 'title': '考试复习', 'category': '合成课程',
             'ai_note_summary': {'summary': '已有笔记'},
@@ -121,7 +121,7 @@ class AutoPushTests(unittest.IsolatedAsyncioTestCase):
     async def test_saved_body_is_queued_even_if_a_later_step_fails(self):
         import app
         from fastapi import HTTPException
-        from qwen_asr_app.storage import RecordingRecord
+        from sonalore_app.storage import RecordingRecord
         record=RecordingRecord(Path(self.temp.name),{'id':'saved-before-failure','status':'completed',
             'title':'合成课堂','category':'合成课程','ai_note_summary':{'summary':'前一版'}})
         record.segments=[{'id':1,'raw':'原文','start':0,'end':1}]

@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 
-from qwen_asr_app.smartclass import (
+from sonalore_app.smartclass import (
     CAS, PORTAL, SERVICE, SmartClassClient, SmartClassError, LoginRequired,
     current_term, decrypt_platform, encrypt_cas, lesson_groups, media_url, parse_index, private_json,
 )
@@ -57,7 +57,7 @@ class ProtocolTests(unittest.TestCase):
             return httpx.Response(502 if len(seen) < 3 else 200, text='ready')
         client = SmartClassClient(transport=httpx.MockTransport(handle))
         self.addCleanup(client.close)
-        with patch('qwen_asr_app.smartclass.time.sleep'):
+        with patch('sonalore_app.smartclass.time.sleep'):
             result = client.request('GET', PORTAL + '/UserSpace/CourseCenter.aspx', params={'check': '1'})
         self.assertEqual(result.status_code, 200)
         self.assertEqual(len(seen), 3)
@@ -71,7 +71,7 @@ class ProtocolTests(unittest.TestCase):
                 return httpx.Response(code)
             client = SmartClassClient(transport=httpx.MockTransport(handle))
             try:
-                with patch('qwen_asr_app.smartclass.time.sleep'), self.assertRaises(SmartClassError):
+                with patch('sonalore_app.smartclass.time.sleep'), self.assertRaises(SmartClassError):
                     client.request(method, PORTAL + '/test')
                 self.assertEqual(len(seen), expected)
             finally:
@@ -87,7 +87,7 @@ class ProtocolTests(unittest.TestCase):
             parse_index('var Info=(function(){return {}})()')
 
     def test_vga_index_selection(self):
-        from qwen_asr_app.smartclass import vga_track
+        from sonalore_app.smartclass import vga_track
         for key in ('VGA', 'vga', 'Vga', 'ScreenVGA'):
             self.assertEqual(vga_track({'Video1': {'Src': 'Video1.mp4'}, key: {'Src': 'VGA.mp4'}}), {'Src': 'VGA.mp4'})
         for index in ({}, {'Video1': {'Src': 'Video1.mp4'}}, {'VGA': None}, {'VGA': {}}):
@@ -101,7 +101,7 @@ class ProtocolTests(unittest.TestCase):
         group = {'videos': [video('id', '2026-09-03 13:45:00', '2026-09-03 14:30:00', 6)]}
         response = Mock(status_code=200, text=json.dumps({'VgA': {'Src': 'VGA.mp4'}}))
         with patch.object(client, 'api', return_value={'VideoSegmentInfo': segments}), \
-             patch('qwen_asr_app.smartclass.httpx.get', return_value=response) as get:
+             patch('sonalore_app.smartclass.httpx.get', return_value=response) as get:
             sources = client.vga_sources(group)
             self.assertEqual([s['segment_id'] for s in sources], ['1', '2'])
             self.assertEqual(sources[0]['url'], 'https://njuptvod7.smartclass.cn/1/VGA.mp4')

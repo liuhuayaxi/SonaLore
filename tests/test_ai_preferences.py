@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.ai_secrets import AISecretStore
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.ai_secrets import AISecretStore
 
 
 class PreferencesTests(unittest.TestCase):
@@ -104,7 +104,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(secrets.get('summary', 'https://api.siliconflow.cn/v1'))
 
     async def test_course_defaults_seed_from_disk_and_never_replace_existing_choices(self):
-        from qwen_asr_app import smartclass_service as service
+        from sonalore_app import smartclass_service as service
         with tempfile.TemporaryDirectory() as raw:
             preferences = AIPreferences(Path(raw) / 'settings.json')
             preferences.save({'function_providers': {'summary': {
@@ -122,7 +122,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_lightweight_routing_ignores_removed_note_review_provider(self):
         from unittest.mock import AsyncMock, patch
-        from qwen_asr_app.ai import provider_for_mode, lightweight_mode_for, summarize_note_abstract, generate_recording_title
+        from sonalore_app.ai import provider_for_mode, lightweight_mode_for, summarize_note_abstract, generate_recording_title
         with tempfile.TemporaryDirectory() as raw:
             preferences = AIPreferences(Path(raw) / 'settings.json')
             secrets = AISecretStore(Path(raw) / 'keys.json')
@@ -145,7 +145,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(lightweight_mode_for(config, 'summary'), 'correction')
             mock_text = AsyncMock(return_value='短摘要')
             mock_json = AsyncMock(return_value={'title': '课堂标题'})
-            with patch('qwen_asr_app.ai.request_ai_text', mock_text), patch('qwen_asr_app.ai.request_ai_json', mock_json):
+            with patch('sonalore_app.ai.request_ai_text', mock_text), patch('sonalore_app.ai.request_ai_json', mock_json):
                 await summarize_note_abstract('笔记正文', config)
                 await generate_recording_title('摘要内容', '取名提示', config)
             self.assertEqual(mock_text.await_args.kwargs['mode'], 'correction')
@@ -196,7 +196,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_regenerate_task_action_preserves_saved_agy_model(self):
         import app
         from unittest.mock import patch
-        from qwen_asr_app.storage import RecordingRecord
+        from sonalore_app.storage import RecordingRecord
         with tempfile.TemporaryDirectory() as raw:
             preferences = AIPreferences(Path(raw) / 'settings.json')
             secrets = AISecretStore(Path(raw) / 'keys.json')

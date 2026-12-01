@@ -1,6 +1,6 @@
 from tests import isolation  # noqa: F401
 import unittest
-from qwen_asr_app.fast_note import _pages, generation_identity
+from sonalore_app.fast_note import _pages, generation_identity
 from types import SimpleNamespace
 
 

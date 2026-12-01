@@ -14,11 +14,11 @@ import httpx
 import numpy as np
 
 import app
-from qwen_asr_app.ai import extract_chat_text, extract_output_text, request_ai_text, test_ai_connection
-from qwen_asr_app.batch_ai import build_note_summary, global_rewrite_events, note_summary_chunks
-from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
-from qwen_asr_app.note_content import compose_push, summary_from_archive, transcript_blocks
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.ai import extract_chat_text, extract_output_text, request_ai_text, test_ai_connection
+from sonalore_app.batch_ai import build_note_summary, global_rewrite_events, note_summary_chunks
+from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
+from sonalore_app.note_content import compose_push, summary_from_archive, transcript_blocks
+from sonalore_app.storage import RecordingRecord, RecordingStore
 
 
 def record_at(path, **metadata):
@@ -97,7 +97,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             async def partial(segments,*args,**kwargs):
                 kwargs['on_checkpoint']([{'segment_ids':[1],'corrected':'已保存第一段'}])
                 raise RuntimeError('second range disconnected')
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient',side_effect=partial):
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient',side_effect=partial):
                 events=[event async for event in global_rewrite_events(record,config)]
             self.assertFalse(events[-1]['global_rewrite']['complete'])
             loaded=RecordingRecord.load(record.directory)
@@ -105,7 +105,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             async def finish(segments,*args,**kwargs):
                 self.assertEqual([s['id'] for s in segments],[2,3])
                 return [{'segment_ids':[s['id']],'corrected':f"完成{s['id']}"} for s in segments]
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient',side_effect=finish):
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient',side_effect=finish):
                 events=[event async for event in global_rewrite_events(loaded,config)]
             self.assertTrue(events[-1]['global_rewrite']['complete'])
             self.assertEqual([b['text'] for b in transcript_blocks(loaded)],['已保存第一段','完成2','完成3'])
@@ -119,7 +119,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 return [{'segment_ids':[s['id']],'corrected':f"精修{s['id']}",
                     'translation':f"Translation {s['id']}",'translation_target':'English'} for s in segments]
             config={'ai_correction':True,'translation':'en','ai':{'global_provider':{'context_window':256000,'concurrency':2}}}
-            with patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient',new=AsyncMock(side_effect=respond)) as request:
+            with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient',new=AsyncMock(side_effect=respond)) as request:
                 events=[event async for event in global_rewrite_events(record,config)]
             request.assert_awaited_once();self.assertTrue(events[-1]['global_rewrite']['complete'])
             loaded=RecordingRecord.load(record.directory);blocks=transcript_blocks(loaded)
@@ -157,7 +157,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                                       load=AsyncMock(), transcribe=transcribe)
             with patch.object(app, 'model_manager', manager), patch.object(app, 'decode_audio_file', return_value=np.zeros(48000)), \
                  patch.object(app, 'vad_split_ranges', return_value=[(0,16000),(16000,32000),(32000,48000)]), \
-                 patch('qwen_asr_app.batch_pipeline.correct_batch_segment', side_effect=correct), \
+                 patch('sonalore_app.batch_pipeline.correct_batch_segment', side_effect=correct), \
                  patch.object(app, 'global_rewrite_events', global_events):
                 async def collect():
                     return [json.loads(e) async for e in app.batch_transcription_stream(None, 'test.wav',
@@ -171,7 +171,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(record.id, app.running_batch_ids)
 
     async def test_consumer_error_does_not_deadlock_queue(self):
-        with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', side_effect=OSError('磁盘写入失败')):
+        with patch('sonalore_app.batch_pipeline.correct_batch_segment', side_effect=OSError('磁盘写入失败')):
             pipeline = SegmentCorrectionPipeline(None, {})
             try:
                 with self.assertRaisesRegex(OSError, '磁盘'):
@@ -191,8 +191,8 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 calls.append((chunk, previous, kwargs['provider_mode']))
                 n = len(calls)
                 return {'summary': f'## 知识点速览\n\n知识{n}\n\n## 公式速览\n\n公式{n}\n\n## 按时间展开\n\n详细推导{n}'}
-            with patch('qwen_asr_app.batch_ai.summarize_transcript', side_effect=summarize), \
-                 patch('qwen_asr_app.batch_ai.summarize_note_abstract', return_value='全部课程知识'):
+            with patch('sonalore_app.batch_ai.summarize_transcript', side_effect=summarize), \
+                 patch('sonalore_app.batch_ai.summarize_note_abstract', return_value='全部课程知识'):
                 result = await build_note_summary(record, {'ai': {'summary_provider': {'context_window': 32768}}})
             self.assertGreater(len(calls), 1)
             self.assertTrue(all(previous == '' and mode == 'summary' for _,previous,mode in calls))
@@ -240,7 +240,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             requests.append(request)
             return httpx.Response(200, json={'choices':[{'finish_reason':'stop','message':{'content':'{"ok": true}'}}]})
         client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-        with patch('qwen_asr_app.ai.httpx.AsyncClient', return_value=client):
+        with patch('sonalore_app.ai.httpx.AsyncClient', return_value=client):
             result = await test_ai_connection({'ai': {'review_provider': {
                 'base_url': 'http://localhost:8999/v1', 'api_key': 'test-private-key',
                 'model': 'test-model', 'api_mode':'chat_completions', 'context_window':32768}}}, 'review')
@@ -274,9 +274,9 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(.03 if n % 2 == 0 else .005)
                 active -= 1
                 return {'summary':f'## 知识点速览\n知识{n}\n## 公式速览\n公式{n}\n## 按时间展开\n细节{n}'}
-            with patch('qwen_asr_app.batch_ai.note_summary_chunks',return_value=[str(i) for i in range(6)]), \
-                 patch('qwen_asr_app.batch_ai.summarize_transcript',side_effect=summarize), \
-                 patch('qwen_asr_app.batch_ai.summarize_note_abstract',return_value='课程知识'):
+            with patch('sonalore_app.batch_ai.note_summary_chunks',return_value=[str(i) for i in range(6)]), \
+                 patch('sonalore_app.batch_ai.summarize_transcript',side_effect=summarize), \
+                 patch('sonalore_app.batch_ai.summarize_note_abstract',return_value='课程知识'):
                 result=await build_note_summary(record,{'ai':{'summary_provider':{'concurrency':3}}})
             self.assertEqual(peak,3)
             positions=[result['summary'].index(f'细节{i}') for i in range(6)]
@@ -301,9 +301,9 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
             config = {'ai_correction': True, 'translation': 'off',
                       'ai': {'global_provider': {'concurrency': 2, 'context_window': 32768}}}
-            with patch('qwen_asr_app.batch_ai.global_source_groups',
+            with patch('sonalore_app.batch_ai.global_source_groups',
                        return_value=[[segment] for segment in record.segments]), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=first_pass):
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=first_pass):
                 first_events = [event async for event in global_rewrite_events(record, config)]
             self.assertFalse(first_events[-1]['global_rewrite']['complete'])
             self.assertEqual(first_calls, [0, 1, 2])
@@ -315,9 +315,9 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 retry_calls.append(index)
                 return [{'segment_ids':[segments[0]['id']], 'corrected': f'edited-{index}'}]
 
-            with patch('qwen_asr_app.batch_ai.global_source_groups',
+            with patch('sonalore_app.batch_ai.global_source_groups',
                        return_value=[[segment] for segment in record.segments]), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient', side_effect=retry_pass):
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=retry_pass):
                 retry_events = [event async for event in global_rewrite_events(record, config)]
             result = retry_events[-1]['global_rewrite']
             self.assertEqual(retry_calls, [1])
@@ -346,11 +346,11 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
             config = {'ai_correction': True, 'translation': 'off',
                       'ai': {'global_provider': {'concurrency': 3, 'context_window': 32768}}}
-            with patch('qwen_asr_app.batch_ai.global_source_groups',
+            with patch('sonalore_app.batch_ai.global_source_groups',
                        return_value=[[segment] for segment in record.segments]), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient',
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient',
                        side_effect=finish_without_yielding), \
-                 patch('qwen_asr_app.batch_ai.asyncio.as_completed',
+                 patch('sonalore_app.batch_ai.asyncio.as_completed',
                        side_effect=lambda tasks: iter([stalled_result()])):
                 collecting = asyncio.create_task(
                     anext(global_rewrite_events(record, config))
@@ -366,9 +366,9 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(saved['text'], 'edited-0\n\nedited-1\n\nedited-2')
             self.assertEqual(len(saved['parts']), 3)
 
-            with patch('qwen_asr_app.batch_ai.global_source_groups',
+            with patch('sonalore_app.batch_ai.global_source_groups',
                        return_value=[[segment] for segment in record.segments]), \
-                 patch('qwen_asr_app.batch_ai.polish_timestamped_segments_resilient') as retry:
+                 patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient') as retry:
                 events = [event async for event in global_rewrite_events(record, config)]
             retry.assert_not_called()
             self.assertTrue(events[-1]['global_rewrite']['complete'])
@@ -386,7 +386,7 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
             })
 
         client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
-        with patch('qwen_asr_app.ai.httpx.AsyncClient', return_value=client):
+        with patch('sonalore_app.ai.httpx.AsyncClient', return_value=client):
             result = await request_ai_text(
                 instructions='test', payload={'value': 1}, mode='summary', max_output_tokens=128,
                 config={'ai': {'summary_provider': {
@@ -415,7 +415,7 @@ class FunctionConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse((await app.summary_status(record.id))['running'])
 
     def test_independent_refinement_and_global_model_and_redaction(self):
-        from qwen_asr_app.ai import provider_for_mode
+        from sonalore_app.ai import provider_for_mode
         ai={'model':'live','api_key':'live-key',
             'summary_provider':{'model':'notes','api_key':'notes-key'},
             'global_provider':{'model':'global','api_key':'global-key'},

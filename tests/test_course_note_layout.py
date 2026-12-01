@@ -7,10 +7,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qwen_asr_app.note_library import NoteLibrary
-from qwen_asr_app.storage import AppSettings
-from qwen_asr_app.categories import change_category
-from qwen_asr_app.shared_files import SharedCourseFiles
+from sonalore_app.note_library import NoteLibrary
+from sonalore_app.storage import AppSettings
+from sonalore_app.categories import change_category
+from sonalore_app.shared_files import SharedCourseFiles
 
 
 class CourseNoteLayoutTests(unittest.TestCase):
@@ -28,7 +28,7 @@ class CourseNoteLayoutTests(unittest.TestCase):
 
     def library(self, settings, state):
         recordings = SimpleNamespace(list_records=lambda: [], refresh=lambda: None)
-        with patch('qwen_asr_app.note_library.NOTE_STATE_PATH', state):
+        with patch('sonalore_app.note_library.NOTE_STATE_PATH', state):
             return NoteLibrary(settings, recordings)
 
     def test_migrates_catalog_and_uncataloged_files_and_is_repeatable(self):
@@ -40,7 +40,7 @@ class CourseNoteLayoutTests(unittest.TestCase):
             old = legacy / '物理光学/复习.pdf'
             old.write_bytes(b'%PDF-original')
             (legacy / '物理光学/附录/公式.txt').write_bytes(b'formula')
-            (legacy / '.qwenasr-note-library.json').write_text('{}')
+            (legacy / '.sonalore-note-library.json').write_text('{}')
             state = root / 'catalog.json'
             state.write_text(json.dumps({'storage_root':str(legacy), 'notes':[{'id':'stable-id', 'category':'物理光学','path':str(old)}]}))
             library = self.library(settings, state)
@@ -74,7 +74,7 @@ class CourseNoteLayoutTests(unittest.TestCase):
                         self.library(settings, state)
                     self.assertEqual(target.read_bytes(), b'keep target')
                 else:
-                    with patch('qwen_asr_app.note_library.atomic_json', side_effect=OSError('disk')):
+                    with patch('sonalore_app.note_library.atomic_json', side_effect=OSError('disk')):
                         with self.assertRaises(OSError):
                             self.library(settings, state)
                 self.assertEqual(old.read_bytes(), b'original')

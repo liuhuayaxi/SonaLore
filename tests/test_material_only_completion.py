@@ -1,7 +1,7 @@
 from tests import isolation  # noqa: F401
 import copy,hashlib,json,tempfile,unittest
 from pathlib import Path
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.storage import RecordingRecord
 
 
 class MaterialOnlyCompletionTests(unittest.TestCase):

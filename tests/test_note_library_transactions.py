@@ -14,15 +14,15 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app import durable
-from qwen_asr_app.note_library import NoteLibrary, note_library_router
-from qwen_asr_app.storage import RecordingStore
+from sonalore_app import durable
+from sonalore_app.note_library import NoteLibrary, note_library_router
+from sonalore_app.storage import RecordingStore
 
 
 def library_at(root):
     settings = SimpleNamespace(storage_root=root / 'library', categories=['未分类'])
     recordings = SimpleNamespace(list_records=lambda: [])
-    with patch('qwen_asr_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
+    with patch('sonalore_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
         return NoteLibrary(settings, recordings)
 
 
@@ -53,7 +53,7 @@ class NoteTransactionTests(unittest.IsolatedAsyncioTestCase):
             store._read_cache = {record.directory / 'session.json': ((None, None), record) for record in records}
             library.recordings = store
             with patch.object(store, '_metadata_paths', return_value=list(store._read_cache)), \
-                 patch('qwen_asr_app.storage.RecordingRecord.load', side_effect=AssertionError('lost cached snapshot')):
+                 patch('sonalore_app.storage.RecordingRecord.load', side_effect=AssertionError('lost cached snapshot')):
                 snapshot = asyncio.create_task(asyncio.to_thread(library.snapshot))
                 try:
                     self.assertTrue(await asyncio.to_thread(started.wait, 3))
@@ -104,10 +104,10 @@ class NoteTransactionTests(unittest.IsolatedAsyncioTestCase):
                     checkpoint()
                     return result
 
-                hook = patch('qwen_asr_app.durable.atomic_bytes', side_effect=write) if operation == 'upload' else \
-                    patch('qwen_asr_app.note_library.shutil.move', side_effect=move)
-                with hook, patch('qwen_asr_app.note_library.PRIVATE_ROOT', root / 'private'), \
-                        patch('qwen_asr_app.note_library.TRASH_ROOT', root / 'trash'):
+                hook = patch('sonalore_app.durable.atomic_bytes', side_effect=write) if operation == 'upload' else \
+                    patch('sonalore_app.note_library.shutil.move', side_effect=move)
+                with hook, patch('sonalore_app.note_library.PRIVATE_ROOT', root / 'private'), \
+                        patch('sonalore_app.note_library.TRASH_ROOT', root / 'trash'):
                     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
                         async def request(index):
                             if operation == 'delete':
@@ -158,8 +158,8 @@ class NoteTransactionTests(unittest.IsolatedAsyncioTestCase):
                         'template': lambda: library.set_template('new template'),
                         'reclassify': lambda: library.reclassify('未分类', '新课程'),
                     }
-                    with patch('qwen_asr_app.note_library.atomic_json', side_effect=fail), \
-                            patch('qwen_asr_app.note_library.TRASH_ROOT', root / 'trash'), self.assertRaises(OSError):
+                    with patch('sonalore_app.note_library.atomic_json', side_effect=fail), \
+                            patch('sonalore_app.note_library.TRASH_ROOT', root / 'trash'), self.assertRaises(OSError):
                         actions[operation]()
                     self.assertEqual(library.state, before)
                     self.assertEqual(library.state_path.read_bytes(), saved)
@@ -175,7 +175,7 @@ class NoteTransactionTests(unittest.IsolatedAsyncioTestCase):
             before = library.state_path.read_bytes()
             upload = root / 'input.pdf'
             upload.write_bytes(b'%PDF-input')
-            with patch('qwen_asr_app.note_library.Path.mkdir', side_effect=PermissionError('directory denied')), \
+            with patch('sonalore_app.note_library.Path.mkdir', side_effect=PermissionError('directory denied')), \
                     self.assertRaises(PermissionError):
                 library.add('未分类', 'input', 'input.pdf', [], upload)
             self.assertEqual(upload.read_bytes(), b'%PDF-input')
@@ -197,8 +197,8 @@ class NoteTransactionTests(unittest.IsolatedAsyncioTestCase):
                     raise TimeoutError('test did not release upload')
                 return original_move(*args, **kwargs)
 
-            with patch('qwen_asr_app.note_library.PRIVATE_ROOT', root / 'private'), \
-                    patch('qwen_asr_app.note_library.shutil.move', side_effect=move):
+            with patch('sonalore_app.note_library.PRIVATE_ROOT', root / 'private'), \
+                    patch('sonalore_app.note_library.shutil.move', side_effect=move):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
                     request = asyncio.create_task(client.post('/api/notes/upload', data={'category': '未分类'},
                                                 files={'file': ('note.pdf', b'%PDF-cancelled', 'application/pdf')}))

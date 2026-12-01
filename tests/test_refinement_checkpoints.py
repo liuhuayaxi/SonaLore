@@ -3,8 +3,8 @@ import asyncio,json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import AsyncMock,patch
 import app
-from qwen_asr_app import ai
-from qwen_asr_app.refinement import commit_blocks,restore_checkpoints,pending_ids,context_for,saved_progress
+from sonalore_app import ai
+from sonalore_app.refinement import commit_blocks,restore_checkpoints,pending_ids,context_for,saved_progress
 from tests.test_reader_pipeline import record_at
 
 CONFIG={'_parallel_refinement':True,'ai':{'correction_provider':{'transport':'agy_cli',
@@ -26,7 +26,7 @@ class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 if ids==[1,2,3,4]:raise ai.AIRequestError('bad mapping',kind='invalid_segment_mapping')
                 if ids==[3,4]:raise ai.AIRequestError('network',kind='network_transport')
                 return [{'segment_ids':[s['id']],'corrected':'校对'+str(s['id'])} for s in segments]
-            with patch('qwen_asr_app.ai.polish_timestamped_segments',side_effect=upstream):
+            with patch('sonalore_app.ai.polish_timestamped_segments',side_effect=upstream):
                 with self.assertRaises(ai.AIRequestError):await app._run_refinement_job_unlocked(record,CONFIG)
             self.assertEqual(pending_ids(record),{3,4})
             self.assertEqual(saved_progress(record)['saved_segments'],2)
@@ -85,7 +85,7 @@ class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 if segments[0]['id']==3:
                     waiting.set();await asyncio.Event().wait()
                 return [{'segment_ids':[s['id']],'corrected':'保存'+str(s['id'])} for s in segments]
-            with patch('qwen_asr_app.ai.polish_timestamped_segments',side_effect=upstream):
+            with patch('sonalore_app.ai.polish_timestamped_segments',side_effect=upstream):
                 task=asyncio.create_task(app._run_refinement_job_unlocked(record,CONFIG))
                 await asyncio.wait_for(waiting.wait(),1);task.cancel()
                 with self.assertRaises(asyncio.CancelledError):await task
@@ -102,7 +102,7 @@ class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
     def test_journal_recovers_crash_before_install_but_never_overwrites_changed_source(self):
         with tempfile.TemporaryDirectory() as raw:
             record=self.record(raw)
-            with patch('qwen_asr_app.refinement.install_blocks',side_effect=OSError('crash')):
+            with patch('sonalore_app.refinement.install_blocks',side_effect=OSError('crash')):
                 with self.assertRaises(OSError):commit_blocks(record,[{'segment_ids':[1],'corrected':'校对成功'}])
             restore_checkpoints(record);self.assertNotIn(1,pending_ids(record))
             record.metadata['ai_reviews']=[];record.segments[0]['raw']='人工修改原文'

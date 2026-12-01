@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 import weakref
 
-from qwen_asr_app.storage import RecordingStore,RecordingRecord
+from sonalore_app.storage import RecordingStore,RecordingRecord
 
 
 class RemoteBacklogIdleTests(unittest.TestCase):
@@ -34,11 +34,11 @@ class RemoteBacklogIdleTests(unittest.TestCase):
     def test_idle_recovery_does_not_load_audio_or_native_modules_or_all_recordings(self):
         code='''import asyncio,sys
 from types import SimpleNamespace
-from qwen_asr_app.remote_backlog import retry_once
+from sonalore_app.remote_backlog import retry_once
 def forbidden():raise AssertionError('full recording scan during idle')
 store=SimpleNamespace(remote_backlog_ids=lambda:[],list_records=forbidden)
 asyncio.run(retry_once(store,None,{},lambda _:False))
-assert not any(name in sys.modules for name in ['soundfile','numpy','pymupdf','fitz','qwen_asr_app.live_session'])
+assert not any(name in sys.modules for name in ['soundfile','numpy','pymupdf','fitz','sonalore_app.live_session'])
 '''
         subprocess.run([sys.executable,'-c',code],capture_output=True,text=True,timeout=10,check=True)
 

@@ -11,7 +11,7 @@ def install_stage_observer():
 
     @contextmanager
     def observed(stage):
-        print('QWENASR_STAGE ' + str(stage), flush=True)
+        print('SONALORE_STAGE ' + str(stage), flush=True)
         with original(stage):
             yield
 

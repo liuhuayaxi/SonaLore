@@ -15,7 +15,7 @@ import httpx
 from fastapi import FastAPI
 import pymupdf as fitz
 
-from qwen_asr_app.knowledge import (
+from sonalore_app.knowledge import (
     CHUNKER_VERSION,
     PARSER_VERSION,
     Chunk,
@@ -161,7 +161,7 @@ class KnowledgeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(cid1.startswith("c_"))
 
         # Verify sidecar file was written
-        sidecar = self.storage_root / "数学" / ".qwenasr-course-id.json"
+        sidecar = self.storage_root / "数学" / ".sonalore-course-id.json"
         self.assertTrue(sidecar.is_file())
         data = json.loads(sidecar.read_text(encoding="utf-8"))
         self.assertEqual(data["course_id"], cid1)
@@ -169,6 +169,13 @@ class KnowledgeIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Second call returns identical ID
         cid2 = self.service.course_id("数学")
         self.assertEqual(cid1, cid2)
+
+    async def test_legacy_course_sidecar_keeps_the_same_course_id(self):
+        folder = self.storage_root / "数学"
+        folder.mkdir(exist_ok=True)
+        (folder / ".qwenasr-course-id.json").write_text('{"course_id": "c_existing", "category": "数学"}')
+        self.assertEqual(self.service.course_id("数学"), "c_existing")
+        self.assertFalse((folder / ".sonalore-course-id.json").exists())
 
     async def test_ingest_and_search_with_rrf_and_deduplication(self):
         # 1. Create a course file for "数学"

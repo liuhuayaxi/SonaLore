@@ -2,8 +2,8 @@ from tests import isolation  # noqa: F401
 import json,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
-from qwen_asr_app.agy_activity import SessionActivity
-from qwen_asr_app.ai_activity import track_ai_activity,track_ai_request,bind_ai_session,task_ai_activity
+from sonalore_app.agy_activity import SessionActivity
+from sonalore_app.ai_activity import track_ai_activity,track_ai_request,bind_ai_session,task_ai_activity
 
 SID='12345678-1234-1234-1234-123456789abc'
 
@@ -58,7 +58,7 @@ class SessionActivityTests(unittest.TestCase):
     def test_request_exposes_bound_page_activity_and_cancelled_request_disappears(self):
         with track_ai_activity('test-live'):
             with track_ai_request(label='review',pages=[9,10]):
-                with patch('qwen_asr_app.agy_activity.SessionActivity.snapshot',return_value={
+                with patch('sonalore_app.agy_activity.SessionActivity.snapshot',return_value={
                     'phase':'thinking','last_event_at':time.time(),'thinking_chars':10,'opened_pages':[9]}):
                     bind_ai_session(SID)
                     state=task_ai_activity('test-live')

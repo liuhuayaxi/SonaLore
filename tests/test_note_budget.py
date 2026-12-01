@@ -2,9 +2,9 @@ from tests import isolation
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app.note_budget import pack_complete_items, require_budget, request_budget
-from qwen_asr_app.agy_cli import _request_arguments
-from qwen_asr_app.ai import AIRequestError
+from sonalore_app.note_budget import pack_complete_items, require_budget, request_budget
+from sonalore_app.agy_cli import _request_arguments
+from sonalore_app.ai import AIRequestError
 
 
 def config(window=1048576, transport='agy_cli'):
@@ -14,7 +14,7 @@ def config(window=1048576, transport='agy_cli'):
 
 class NoteBudgetTests(unittest.TestCase):
     def test_note_runtime_wait_policy_does_not_mutate_saved_settings_or_model(self):
-        from qwen_asr_app.note_runtime import note_runtime_config
+        from sonalore_app.note_runtime import note_runtime_config
         original=config();original['ai']['summary_provider']['cli_timeout_seconds']=1800
         runtime=note_runtime_config(original)
         self.assertEqual(original['ai']['summary_provider']['cli_timeout_seconds'],1800)
@@ -53,7 +53,7 @@ class NoteBudgetTests(unittest.TestCase):
     def test_cli_accepts_over_900000_characters_when_token_budget_fits(self):
         from tests.agy_fixtures import available_material_sandbox
         provider=config()['ai']['summary_provider']
-        with patch('qwen_asr_app.agy_cli.executable',return_value='/test/agy'), available_material_sandbox('qwen_asr_app.agy_cli'):
+        with patch('sonalore_app.agy_cli.executable',return_value='/test/agy'), available_material_sandbox('sonalore_app.agy_cli'):
             args=_request_arguments('只返回OK',{'source':'abc '*250000},provider)
             self.assertIsNotNone(args)
         provider['context_window']=256000

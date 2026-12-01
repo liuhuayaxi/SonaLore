@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from qwen_asr_app import review_scope as scope
+from sonalore_app import review_scope as scope
 
 
 def lesson_scope():
@@ -233,7 +233,7 @@ class ScopeCacheTests(unittest.IsolatedAsyncioTestCase):
             request.assert_not_awaited()
 
     def test_requirement_pages_in_other_wordings_are_candidates(self):
-        from qwen_asr_app.review_materials import learning_scope_candidates
+        from sonalore_app.review_materials import learning_scope_candidates
         pages=[{'page':1,'text':'课程简介'},{'page':2,'text':'第2章学习重点 1.了解X86'},{'page':3,'text':'Learning Goals'},
                {'page':4,'text':'AM原理要掌握的问题'},{'page':5,'text':'正文'}]
         found=learning_scope_candidates([{'source_id':'s','sha256':'a'*64,'pages':pages}])
@@ -281,7 +281,7 @@ if __name__=='__main__':unittest.main()
 
 class LightlyEditedQuoteTests(unittest.TestCase):
     def test_lightly_edited_quote_keeps_a_literal_span_and_paraphrase_still_fails(self):
-        from qwen_asr_app import review_scope as scope
+        from sonalore_app import review_scope as scope
         blocks=[{'source':'S1','text':'那么我们今天主要讲半导体激光器的阈值电流密度，它和有源区厚度成正比。'}]
         row={'objective_id':'o1','relevance':'relevant','sources':['S1'],
              'evidence_quote':'我们今天主要讲半导体激光器的阈值电流密度，它和有源区厚度成正比'}

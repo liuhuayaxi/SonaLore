@@ -47,7 +47,7 @@ module.exports=({test,assert,task,COURSE_A})=>{
  },discard);
  const continuation={component:'continuation',records:[{id:'r1',title:'Fixture lesson',started_at:'2026-10-16T00:00:00Z'}],tasks:[task('s1')]};
  test('80-continuation-click-meets-backend-request-contract',async t=>{
-  await t.p.locator('[data-task=s1]').click();await pause(t);const r=(await t.posts())[0];assert.equal(r.status,200);assert.equal(r.headers['x-qwenasr-client'],'task-center');assert.equal(r.body.id,'s1');assert.equal(r.body.use_saved_ai_settings,true);
+  await t.p.locator('[data-task=s1]').click();await pause(t);const r=(await t.posts())[0];assert.equal(r.status,200);assert.equal(r.headers['x-sonalore-client'],'task-center');assert.equal(r.body.id,'s1');assert.equal(r.body.use_saved_ai_settings,true);
  },continuation);
  test('81-continuation-open-recording-errors-are-visible',async t=>{
   await t.p.locator('[data-recording=r1]').click();await pause(t);assert.equal(await t.p.locator('#testToast').textContent(),'Fixture note unavailable');assert.deepEqual(t.errors,[]);

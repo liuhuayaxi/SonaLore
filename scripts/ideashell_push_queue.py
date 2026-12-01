@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Detached 闪念贝壳 re-push queue.
 
-Pushes recordings one by one through the running QwenASR server API (so it
+Pushes recordings one by one through the running SonaLore server API (so it
 shares the server's single 闪念贝壳 session): text + images only
 (include_audio=false), a fresh single-memo note, old note retired to 「待删除」.
 Resumable: finished ids are skipped, interrupted pushes resume without a second
@@ -223,14 +223,14 @@ def push_one(state, rid):
 def _courseware_hook_in_sync(sharing):
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from qwen_asr_app.courseware_publish import sync_site_publishes_courseware
+    from sonalore_app.courseware_publish import sync_site_publishes_courseware
     return sync_site_publishes_courseware(sharing)
 
 
 def _incremental_publish_configured():
     if str(ROOT) not in sys.path:
         sys.path.insert(0, str(ROOT))
-    from qwen_asr_app.sharingnotes_publish import PublishConfig
+    from sonalore_app.sharingnotes_publish import PublishConfig
     try:
         return PublishConfig.load().configured
     except ValueError:
@@ -274,7 +274,7 @@ def finish(state):
 
 
 def drive_backup(state):
-    headers = {'X-QwenASR-Client': 'drive-backup', 'Origin': API}
+    headers = {'X-SonaLore-Client': 'drive-backup', 'Origin': API}
     for _ in range(120):
         code, body, _ = call('POST', '/api/library/drive/start', {}, timeout=60, headers=headers)
         if code == 200:

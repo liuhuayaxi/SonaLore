@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import HTTPException
 
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.course_stream import CourseStreamJob, CourseStreamManager
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.course_stream import CourseStreamJob, CourseStreamManager
+from sonalore_app.storage import RecordingRecord
 
 
 def model(transcribe):
@@ -95,8 +95,8 @@ class CourseResumeIntegrityTests(unittest.IsolatedAsyncioTestCase):
             manager = CourseStreamManager(model(AsyncMock()), store, settings, set())
             data = {'key': 'asr-only', 'duration': 5, 'sources': [], 'config': {
                 'ai_correction': False, 'generate_summary': False, 'summary_enabled': False, 'translation': 'off'}}
-            with patch.dict(os.environ, {'QWEN_ASR_TESTING': '0'}), \
-                    patch('qwen_asr_app.course_stream.ai_preferences', preferences):
+            with patch.dict(os.environ, {'SONALORE_TESTING': '0'}), \
+                    patch('sonalore_app.course_stream.ai_preferences', preferences):
                 result = await manager.create(data)
                 await manager.jobs[result['id']].stop()
                 self.assertTrue(RecordingRecord.load(Path(result['directory'])).directory.exists())

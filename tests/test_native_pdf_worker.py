@@ -8,13 +8,13 @@ import sys
 import tempfile
 import unittest
 
-from qwen_asr_app.native_pdf import pdf_operation
+from sonalore_app.native_pdf import pdf_operation
 
 
 class NativePdfWorkerTests(unittest.TestCase):
     def test_knowledge_transactions_close_native_connections_and_rollback_on_error(self):
         import sqlite3
-        from qwen_asr_app.knowledge.store import KnowledgeStore
+        from sonalore_app.knowledge.store import KnowledgeStore
         with tempfile.TemporaryDirectory() as raw:
             store=KnowledgeStore(Path(raw)/'index.sqlite')
             with store._connect() as connection:connection.execute('CREATE TABLE synthetic(value INTEGER)')
@@ -27,7 +27,7 @@ class NativePdfWorkerTests(unittest.TestCase):
     def test_index_vector_roundtrip_keeps_float32_bytes_without_loading_numpy(self):
         with tempfile.TemporaryDirectory() as raw:
             code='''import struct,sys
-from qwen_asr_app.knowledge.store import KnowledgeStore
+from sonalore_app.knowledge.store import KnowledgeStore
 store=KnowledgeStore(sys.argv[1]);store.upsert_course('course','synthetic','/synthetic')
 source={'source_id':'source','course_id':'course','category':'synthetic','title':'test','kind':'material','origin':'original','source_type':'file','open_url':'/synthetic'}
 store.commit_source_revision(source_meta=source,revision='revision',content_hash='hash',parser_version='parser',chunker_version='chunker',embedding_contract={'dimension':3},chunks_data=[{'chunk_id':'chunk','content_hash':'chunk-hash','text':'synthetic'}],vectors=[[0.1,-2.0,3.5]])
@@ -43,7 +43,7 @@ assert 'numpy' not in sys.modules
             subprocess.run([sys.executable,'-c',code,str(Path(raw)/'index.sqlite')],capture_output=True,text=True,timeout=10,check=True)
 
     def test_vector_ranking_threshold_dimensions_and_top_k_match_exact_cosine(self):
-        from qwen_asr_app.knowledge.store import KnowledgeStore
+        from sonalore_app.knowledge.store import KnowledgeStore
         with tempfile.TemporaryDirectory() as raw:
             store=KnowledgeStore(Path(raw)/'index.sqlite');store.upsert_course('course','synthetic','/synthetic')
             vectors=[[1,0],[.8,.6],[0,1],[-1,0],[0,0]]
@@ -74,7 +74,7 @@ assert 'numpy' not in sys.modules
         with tempfile.TemporaryDirectory() as raw:
             folder=Path(raw);pdf=self.fixture(folder)
             code='''import json,sys
-from qwen_asr_app.native_pdf import pdf_operation
+from sonalore_app.native_pdf import pdf_operation
 pages=pdf_operation('text',path=sys.argv[1],sort=True)
 assert pages[0]['text'].strip()=='First original page'
 render=pdf_operation('render',path=sys.argv[1],pages=[{'page':2,'output':sys.argv[2],'scale':1.25}])

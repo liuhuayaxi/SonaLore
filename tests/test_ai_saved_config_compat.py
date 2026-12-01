@@ -7,8 +7,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app.ai_preferences import AIPreferences
-from qwen_asr_app.ai_secrets import AISecretStore
+from sonalore_app.ai_preferences import AIPreferences
+from sonalore_app.ai_secrets import AISecretStore
 
 
 class SavedConfigCompatibilityTests(unittest.TestCase):

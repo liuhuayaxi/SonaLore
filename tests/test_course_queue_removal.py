@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch, AsyncMock, Mock
 
 from fastapi import HTTPException
-from qwen_asr_app import smartclass_service as service
+from sonalore_app import smartclass_service as service
 
 
 class CourseQueueRemovalTests(unittest.IsolatedAsyncioTestCase):

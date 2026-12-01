@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from qwen_asr_app.course_dates import apply_course_dates, platform_time
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.course_dates import apply_course_dates, platform_time
+from sonalore_app.storage import RecordingRecord
 from tests.test_phase1 import manager_for, model_stub, request, source
 
 
@@ -50,7 +50,7 @@ class CourseDatesTests(unittest.TestCase):
             self.assertEqual(metadata['imported_at'],'2026-10-07T12:00:00+08:00')
 
     def test_legacy_upload_creation_uses_provided_platform_time(self):
-        with tempfile.TemporaryDirectory() as raw, patch('qwen_asr_app.storage.convert_audio_to_aac'):
+        with tempfile.TemporaryDirectory() as raw, patch('sonalore_app.storage.convert_audio_to_aac'):
             record = RecordingRecord.create_upload(Path(raw)/'unused.flac', 'smartclass_test.flac', 20,
                 '课程', '测试', Path(raw), course_time={'start':'2026-09-01 08:00:00', 'end':'2026-09-01 09:35:00'})
             self.assertEqual(record.metadata['started_at'],'2026-09-01T08:00:00+08:00')

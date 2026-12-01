@@ -23,27 +23,28 @@ from dotenv import load_dotenv
 from fastapi import Request, Body, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from sonalore_app.homework import homework_router
 
-from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
-from qwen_asr_app.ai_secrets import ai_secret_store
-from qwen_asr_app.ai_preferences import ai_preferences
-from qwen_asr_app.audio import (convert_audio_to_aac, decode_audio_file,
+from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
+from sonalore_app.ai_secrets import ai_secret_store
+from sonalore_app.ai_preferences import ai_preferences
+from sonalore_app.audio import (convert_audio_to_aac, decode_audio_file,
                                  split_audio_to_aac, split_audio_to_aac_lossless,
                                  vad_split_ranges)
-from qwen_asr_app.batch_ai import (
+from sonalore_app.batch_ai import (
     build_note_summary,
     correct_batch_segment,
     global_rewrite_events,
     regenerate_note_abstract,
     segment_ai_complete,
 )
-from qwen_asr_app.context_budget import (
+from sonalore_app.context_budget import (
     DEFAULT_CONTEXT_WINDOW,
     chunk_text_blocks,
     context_safe_source_budget,
     estimate_tokens,
 )
-from qwen_asr_app.ai import (
+from sonalore_app.ai import (
     AIRequestError,
     concurrency_for,
     close_ai_clients,
@@ -61,38 +62,40 @@ from qwen_asr_app.ai import (
     summarize_transcript,
     test_ai_connection,
 )
-from qwen_asr_app.note_content import compose_push, compose_push_part, summary_from_archive, transcript_blocks
-from qwen_asr_app.live_session import TranscriptionSession
-from qwen_asr_app.ideashell_sync import ideashell_manager
-from qwen_asr_app.ideashell_attachments import MAX_AUDIO_BYTES, audio_attachment_arguments_many, audio_file_metadata
-from qwen_asr_app.ideashell_attachments import image_attachment_batches, document_attachment_arguments
+from sonalore_app.note_content import compose_push, compose_push_part, summary_from_archive, transcript_blocks
+from sonalore_app.live_session import TranscriptionSession
+from sonalore_app.ideashell_sync import ideashell_manager
+from sonalore_app.ideashell_attachments import MAX_AUDIO_BYTES, audio_attachment_arguments_many, audio_file_metadata
+from sonalore_app.ideashell_attachments import image_attachment_batches, document_attachment_arguments
 # Image-only note_update calls over a few MB time out on the IdeaShell side.
 IDEASHELL_APPEND_BATCH_BYTES = 1_500_000
-from qwen_asr_app.ideashell_note_assets import prepare_push_assets, restore_image_markdown
-from qwen_asr_app.paths import PRIVATE_ROOT
-from qwen_asr_app.model_runtime import ModelManager
-from qwen_asr_app.ai_activity import track_ai_activity, task_ai_activity
-from qwen_asr_app.request_security import websocket_origin_allowed, http_request_allowed
-from qwen_asr_app.pdf_ai import find_mineru_binary
-from qwen_asr_app.mineru_settings import mineru_settings, runtime_info, DEFAULT_MINERU_SETTINGS, CHOICES
-from qwen_asr_app.pdf_jobs import PDFJobs
-from qwen_asr_app.task_center import task_center_router
-from qwen_asr_app.course_file_routes import CourseFileAPI
-from qwen_asr_app.categories import change_category
-from qwen_asr_app.shared_library import LibraryWatch, discover_courses
-from qwen_asr_app.sharingnotes_publish import AutoPublisher
-from qwen_asr_app.sharingnotes_courseware import CoursewareSource
-from qwen_asr_app.course_files import CourseFiles
-from qwen_asr_app.library_backup import BackupManager, backup_router, backup_sources
-from qwen_asr_app.drive_backup import DriveBackup, drive_backup_router
-from qwen_asr_app.library_layout import shared
-from qwen_asr_app.review import (
+from sonalore_app.ideashell_note_assets import prepare_push_assets, restore_image_markdown
+from sonalore_app.paths import PRIVATE_ROOT
+from sonalore_app.environment import adopt_legacy_environment
+from sonalore_app.model_runtime import ModelManager
+from sonalore_app.ai_activity import track_ai_activity, task_ai_activity
+from sonalore_app.request_security import websocket_origin_allowed, http_request_allowed, service_header
+from sonalore_app.pdf_ai import find_mineru_binary
+from sonalore_app.mineru_settings import mineru_settings, runtime_info, DEFAULT_MINERU_SETTINGS, CHOICES
+from sonalore_app.pdf_jobs import PDFJobs
+from sonalore_app.task_center import task_center_router
+from sonalore_app.course_file_routes import CourseFileAPI
+from sonalore_app.categories import change_category
+from sonalore_app.shared_library import LibraryWatch, discover_courses
+from sonalore_app.sharingnotes_publish import AutoPublisher
+from sonalore_app.sharingnotes_courseware import CoursewareSource
+from sonalore_app.course_files import CourseFiles
+from sonalore_app.courseware_publish import sharingnotes_state
+from sonalore_app.library_backup import BackupManager, backup_router, backup_sources
+from sonalore_app.drive_backup import DriveBackup, drive_backup_router
+from sonalore_app.library_layout import INDEX, metadata_path, shared
+from sonalore_app.review import (
     bisect_audio_range,
     due_summary_windows,
     has_repetitive_tail,
     trim_repetitive_tail,
 )
-from qwen_asr_app.settings import (
+from sonalore_app.settings import (
     DEFAULT_AI_TITLE_PROMPT,
     DEFAULT_AI_SYSTEM_PROMPT,
     DEFAULT_NOTE_ABSTRACT_PROMPT,
@@ -103,8 +106,8 @@ from qwen_asr_app.settings import (
     normalize_asr_params,
     normalize_live_params,
 )
-from qwen_asr_app.manual_course import course_time_for_upload
-from qwen_asr_app.storage import (
+from sonalore_app.manual_course import course_time_for_upload
+from sonalore_app.storage import (
     RecordingRecord,
     app_settings,
     format_clock,
@@ -112,20 +115,21 @@ from qwen_asr_app.storage import (
     recording_store,
     safe_component,
 )
-from qwen_asr_app.terminology import (
+from sonalore_app.terminology import (
     asr_params_with_terminology,
     asr_terminology_context,
     normalize_terminology,
 )
-from qwen_asr_app.lazy import lazy_module
-from qwen_asr_app import smartclass_service
+from sonalore_app.lazy import lazy_module
+from sonalore_app import smartclass_service
 
 np = lazy_module("numpy")
 
 ROOT = Path(__file__).resolve().parent
-if not os.getenv("QWEN_ASR_DATA_DIR"):
+if not os.getenv("SONALORE_DATA_DIR"):
     load_dotenv(ROOT / ".env")
-from qwen_asr_app.model_setup import model_path
+    adopt_legacy_environment()
+from sonalore_app.model_setup import model_path
 MODEL_PATH = model_path()
 model_manager = ModelManager(MODEL_PATH)
 
@@ -143,7 +147,7 @@ async def lifespan(_: FastAPI):
             course_file_api.auto.schedule_scan()
             await sharingnotes_publisher.start()
             yuketang_service.loop = asyncio.get_running_loop()
-            from qwen_asr_app.standby_state import restore_deadlines
+            from sonalore_app.standby_state import restore_deadlines
             restore_deadlines(drive_backup_manager)
             await drive_backup_manager.start_loop()
             await knowledge_service.start()
@@ -151,16 +155,16 @@ async def lifespan(_: FastAPI):
             intelligence_service = getattr(intelligence_router, 'intelligence_service', None)
             if intelligence_service and hasattr(intelligence_service, 'start'):
                 await intelligence_service.start()
-            from qwen_asr_app.remote_backlog import recovery_loop
+            from sonalore_app.remote_backlog import recovery_loop
             backlog=asyncio.create_task(recovery_loop(recording_store,model_manager,live_sessions,
                 lambda ident: ident in record_operations or ident in finalization_tasks or ident in running_batch_ids or recording_discard.busy(ident),
                 claim=backlog_record_claim,on_completed=backlog_completed,on_idle=schedule_memory_cleanup))
             correction_recovery=asyncio.create_task(resume_correction_verifications())
-            from qwen_asr_app.auto_resume import AutoResume, realtime_lease_active
+            from sonalore_app.auto_resume import AutoResume, realtime_lease_active
             auto_resume=asyncio.create_task(AutoResume(lambda: task_center.snapshot(), lambda p,t: task_center.perform(p,t),
                 lambda: bool(live_sessions or record_operations or model_manager.active_jobs or realtime_lease_active()
                              or (recording_store.active and recording_store.active.metadata.get('status')=='active'))).run())
-            if os.getenv('QWEN_ASR_PREVIEW') != '1':
+            if os.getenv('SONALORE_PREVIEW') != '1':
                 await ideashell_auto_push.start()
             try:
                 yield
@@ -176,7 +180,7 @@ async def lifespan(_: FastAPI):
                     await intelligence_service.close()
                 await knowledge_coordinator.close()
                 await knowledge_service.close()
-                from qwen_asr_app.knowledge.embeddings import close_embedder
+                from sonalore_app.knowledge.embeddings import close_embedder
                 await asyncio.to_thread(close_embedder)
                 await backup_manager.close()
                 await sharingnotes_publisher.close()
@@ -220,28 +224,29 @@ library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
 sharingnotes_publisher = AutoPublisher(recording_store, courseware=CoursewareSource(CourseFiles(app_settings)))
 backup_manager = BackupManager()
 app.include_router(course_file_api.router)
-from qwen_asr_app.knowledge.service import KnowledgeService
-from qwen_asr_app.knowledge.routes import knowledge_router
-from qwen_asr_app.knowledge.config_routes import knowledge_config_router
-from qwen_asr_app.classroom_intelligence.routes import classroom_intelligence_router
-from qwen_asr_app.transcription_assist.service import configure_knowledge
+app.include_router(homework_router(app_settings, course_file_api.guard, course_file_api.lock))
+from sonalore_app.knowledge.service import KnowledgeService
+from sonalore_app.knowledge.routes import knowledge_router
+from sonalore_app.knowledge.config_routes import knowledge_config_router
+from sonalore_app.classroom_intelligence.routes import classroom_intelligence_router
+from sonalore_app.transcription_assist.service import configure_knowledge
 knowledge_service = KnowledgeService(app_settings, recording_store, course_file_api.store)
 configure_knowledge(knowledge_service)
-from qwen_asr_app.knowledge.coordinator import KnowledgeCoordinator
+from sonalore_app.knowledge.coordinator import KnowledgeCoordinator
 knowledge_coordinator = KnowledgeCoordinator(knowledge_service)
 app.include_router(knowledge_router(knowledge_service))
 app.include_router(knowledge_config_router(knowledge_service))
-from qwen_asr_app.transcription_assist.routes import transcription_assist_router
+from sonalore_app.transcription_assist.routes import transcription_assist_router
 app.include_router(transcription_assist_router(recording_store,
     require_available=lambda ident:require_recording_available(ident)))
 intelligence_router = classroom_intelligence_router(recording_store, knowledge_service, ai_preferences, ai_secret_store, live_sessions)
 app.include_router(intelligence_router)
-from qwen_asr_app.classroom_intelligence.service import configure_intelligence
+from sonalore_app.classroom_intelligence.service import configure_intelligence
 configure_intelligence(intelligence_router.intelligence_service)
-from qwen_asr_app.classroom_chat import classroom_chat_router
+from sonalore_app.classroom_chat import classroom_chat_router
 app.include_router(classroom_chat_router(recording_store, ai_preferences, ai_secret_store, live_sessions, classroom_chat_running, knowledge_service))
-from qwen_asr_app.yuketang.service import YuketangService
-from qwen_asr_app.yuketang.routes import yuketang_router
+from sonalore_app.yuketang.service import YuketangService
+from sonalore_app.yuketang.routes import yuketang_router
 yuketang_service = YuketangService()
 smartclass_service.import_completed_hooks.append(lambda entry: yuketang_service.auto_sync.on_import_completed(entry.get('category')))
 app.include_router(yuketang_router(yuketang_service, course_file_api.guard, lambda: list(app_settings.categories)))
@@ -327,9 +332,10 @@ def standby_blockers():
         'ideashell_push':any(item['status']=='running' or (item['status']=='queued' and item.get('next_attempt',0)<=time.time())
                             for item in ideashell_auto_push.items),
     }
-    from qwen_asr_app.standby_state import companion_ready
-    if (Path.home()/'Library/LaunchAgents/cn.liuhuayaxi.sharingnotes.sync.plist').is_file():
-        checks['publication']=not companion_ready(Path.home()/'.local/state/sharingnotes/companion.json',
+    from sonalore_app.standby_state import companion_ready
+    companion = os.getenv('SHARINGNOTES_COMPANION_PLIST')
+    if companion and Path(companion).expanduser().is_file():
+        checks['publication']=not companion_ready(sharingnotes_state()/'companion.json',
                                                   PRIVATE_ROOT/'services/mode.json',os.getpid())
     return [name for name,busy in checks.items() if busy]
 
@@ -344,7 +350,7 @@ def standby_context():
     if root.is_dir():
         for course in root.iterdir():
             if not course.is_dir() or course.name.startswith('.'):continue
-            watch.extend([course,course/'AI友好型',course/'.qwenasr-files',course/'上课录音'])
+            watch.extend([course,course/'AI友好型',metadata_path(course, INDEX),course/'上课录音'])
             if (course/'上课录音').is_dir():
                 watch.extend(path for path in (course/'上课录音').iterdir() if path.is_dir())
     deadlines={}
@@ -378,7 +384,7 @@ def restore_standby_context(metadata):
 
 
 def schedule_memory_cleanup():
-    from qwen_asr_app.runtime_memory import schedule_idle_reclaim
+    from sonalore_app.runtime_memory import schedule_idle_reclaim
     def is_idle():
         tasks=[*background_summary_tasks.values(),*background_ai_tasks.values(),*finalization_tasks.values()]
         return (not record_operations and not running_batch_ids and not model_manager.active_jobs
@@ -426,11 +432,11 @@ def recording_operation(function):
 
 
 def _remember_ai_keys(config: Any) -> None:
-    if os.getenv("QWEN_ASR_TESTING") == "1":
+    if os.getenv("SONALORE_TESTING") == "1":
         # Test fixtures exercise the legacy callback contract without a real
         # durable settings file; production never takes this branch.
         if isinstance(config, dict):
-            from qwen_asr_app.ai import provider_for_mode
+            from sonalore_app.ai import provider_for_mode
             ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
             values = {mode: str((ai.get(mode + "_provider") or {}).get("api_key") or "") for mode in ("sentence", "review", "summary", "correction", "global")}
             if any(values.values()):
@@ -488,7 +494,7 @@ async def get_mineru_settings():
 
 @app.get('/api/inference/settings')
 async def get_inference_settings():
-    from qwen_asr_app.inference_providers import inference_settings, DEFAULTS
+    from sonalore_app.inference_providers import inference_settings, DEFAULTS
     try:
         return {"settings": inference_settings.read(), "defaults": DEFAULTS}
     except (OSError, ValueError) as exc:
@@ -497,14 +503,14 @@ async def get_inference_settings():
 
 @app.put('/api/inference/settings')
 async def save_inference_settings(payload: dict[str, Any] = Body(...)):
-    from qwen_asr_app.inference_providers import inference_settings
+    from sonalore_app.inference_providers import inference_settings
     try:
         cfg=inference_settings.save(payload.get('settings'))
         for session in list(live_sessions.values()):
             session.update_config({'inference_settings':cfg})
         if cfg['asr_provider']=='remote_only':await model_manager.release_if_idle()
         if cfg['knowledge_provider']!='local':
-            from qwen_asr_app.knowledge.embeddings import close_embedder
+            from sonalore_app.knowledge.embeddings import close_embedder
             await asyncio.to_thread(close_embedder)
         return {"settings":cfg,'message':'设置已保存；新音频从下一段生效，已提交任务沿用其快照'}
     except (OSError, ValueError) as exc:
@@ -514,11 +520,11 @@ async def save_inference_settings(payload: dict[str, Any] = Body(...)):
 @app.post('/api/inference/test')
 async def test_inference_connection(payload: dict[str, Any] = Body(...)):
     import httpx
-    from qwen_asr_app.inference_providers import normalize, remote_client
+    from sonalore_app.inference_providers import normalize, remote_client
     try:
         cfg = normalize(payload.get('settings'))
         health = await asyncio.to_thread(lambda: remote_client(cfg).health())
-        from qwen_asr_app.remote_classroom import capabilities
+        from sonalore_app.remote_classroom import capabilities
         try:
             caps=await asyncio.to_thread(capabilities,cfg)
         except RuntimeError:
@@ -608,7 +614,7 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
             if not isinstance(params, dict):
                 raise ValueError(f"{required_mode} AI 参数必须是 JSON 对象")
             if transport == "api":
-                from qwen_asr_app.ai_secrets import endpoint_identity
+                from sonalore_app.ai_secrets import endpoint_identity
                 endpoint_identity(candidate.get("base_url"))
         else:
             config = ai_preferences.task_config(config, required_modes=(required_mode,))
@@ -618,7 +624,7 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
         selected_provider = provider_for_mode(config.get("ai", {}), required_mode)
         test_timeout = 45
         if provider_transport(selected_provider) == "agy_cli":
-            from qwen_asr_app.agy_cli import timeout_seconds
+            from sonalore_app.agy_cli import timeout_seconds
             test_timeout = min(180, timeout_seconds(selected_provider))
         return await asyncio.wait_for(test_ai_connection(config, mode), timeout=test_timeout)
     except asyncio.TimeoutError as exc:
@@ -654,8 +660,8 @@ async def summary_status(session_id: str) -> dict[str, Any]:
 
 @app.get('/api/recordings/{session_id}/review-materials')
 async def review_material_choices(session_id: str):
-    from qwen_asr_app.course_files import CourseFiles
-    from qwen_asr_app.review_materials import active_file_ids, sanitize_selection
+    from sonalore_app.course_files import CourseFiles
+    from sonalore_app.review_materials import active_file_ids, sanitize_selection
     record=recording_store.find(session_id)
     if record is None:raise HTTPException(404,'没有找到这次录音')
     items=CourseFiles(app_settings).list(record.metadata['category'])
@@ -684,14 +690,14 @@ async def review_material_choices(session_id: str):
 
 @app.get('/api/recordings/{session_id}/note-proposal')
 async def get_note_proposal(session_id: str):
-    from qwen_asr_app.review_materials import safe_path
+    from sonalore_app.review_materials import safe_path
     record=recording_store.find(session_id)
     if record is None:raise HTTPException(404,'没有找到这次录音')
     ident=(record.metadata.get('ai_note_proposal') or {}).get('task_id','')
     if not re.fullmatch(r'[a-f0-9]{24}',ident):raise HTTPException(404,'没有待采用的候选版本')
     path=safe_path(record.directory,f'.review-notes/{ident}/proposed-note.json')
     if not path.is_file():raise HTTPException(404,'候选版本不存在')
-    from qwen_asr_app.note_legacy import without_pdf_fields
+    from sonalore_app.note_legacy import without_pdf_fields
     note=json.loads(path.read_text())
     if isinstance(note,dict):note=without_pdf_fields(note)  # candidates saved before PDF export was removed
     return {'note':note,'task_id':ident,'current_summary':_saved_note_summary(record).get('summary','')}
@@ -720,8 +726,8 @@ async def adopt_note_proposal(session_id: str,payload:dict=Body(...)):
 @app.put('/api/recordings/{session_id}/review-materials')
 @recording_operation
 async def save_review_material_choices(session_id: str,payload:dict=Body(...)):
-    from qwen_asr_app.course_files import CourseFiles
-    from qwen_asr_app.review_materials import active_file_ids
+    from sonalore_app.course_files import CourseFiles
+    from sonalore_app.review_materials import active_file_ids
     record=recording_store.find(session_id)
     if record is None:raise HTTPException(404,'没有找到这次录音')
     ids=payload.get('material_ids')
@@ -740,7 +746,7 @@ async def save_review_material_choices(session_id: str,payload:dict=Body(...)):
 
 @app.get('/api/recordings/{session_id}/note-assets/{task_id}/{asset}')
 async def note_asset(session_id: str, task_id: str, asset: str):
-    from qwen_asr_app.review_materials import safe_path
+    from sonalore_app.review_materials import safe_path
     record=recording_store.find(session_id)
     if record is None or not re.fullmatch(r'(?:legacy-)?[a-f0-9]{24}',task_id) or not re.fullmatch(r'fig-[a-f0-9]{16}\.png',asset):
         raise HTTPException(404,'笔记图片不存在')
@@ -751,7 +757,7 @@ async def note_asset(session_id: str, task_id: str, asset: str):
 
 @app.get('/api/recordings/{session_id}/note-pdfs/{ident}')
 async def download_saved_lesson_pdf(session_id: str, ident: str):
-    from qwen_asr_app.lesson_pdfs import lesson_pdfs, lesson_pdf_path
+    from sonalore_app.lesson_pdfs import lesson_pdfs, lesson_pdf_path
     record = recording_store.find(session_id)
     if record is None:
         raise HTTPException(404, '课堂笔记不存在')
@@ -833,7 +839,7 @@ def _task_error_kind(error: str) -> str:
     if "网络出口地区" in value or "服务地区不可用" in value:
         return "provider_region"
     if "agy cli" in value:
-        from qwen_asr_app.agy_cli import _error_kind as agy_error_kind
+        from sonalore_app.agy_cli import _error_kind as agy_error_kind
         kind, _ = agy_error_kind(value)
         if kind != "agy_cli_error":
             return kind
@@ -858,7 +864,7 @@ def _task_error_kind(error: str) -> str:
 
 def _summary_phase_progress(record, draft):
     """Show the actual current writing phase, never an earlier plan's 6/6."""
-    from qwen_asr_app.note_checkpoints import checkpoint_draft
+    from sonalore_app.note_checkpoints import checkpoint_draft
     if (record.metadata.get('summary_job') or {}).get('status') != 'completed':
         draft = checkpoint_draft(record) or draft
     value = {'phase': str(draft.get('phase') or ''),
@@ -985,7 +991,7 @@ def compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any]]:
     if signature is None or busy:
         _idle_ai_task_cache.clear()
         return _build_compact_ai_tasks(include_history)
-    from qwen_asr_app.recording_catalog import file_stamp
+    from sonalore_app.recording_catalog import file_stamp
     active = recording_store.active
     live_version = ((active.id, active.metadata.get('updated_at'), active.metadata.get('status'),
                      active.metadata.get('sample_count'), len(active.segments)) if active is not None else None)
@@ -1167,7 +1173,7 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
         missing_blocks = [block for block in transcript_blocks(record) if not block["refined"]]
         review_blocks = sum(bool(block.get("correction_review")) for block in missing_blocks)
         unprocessed_blocks = len(missing_blocks) - review_blocks
-        from qwen_asr_app.refinement import saved_progress
+        from sonalore_app.refinement import saved_progress
         refinement_progress=saved_progress(record)
         refinement_running = f"refinement:{record.id}" in background_ai_tasks
         stream_job = globals().get('course_stream_manager')
@@ -1420,7 +1426,7 @@ def _start_aux_ai_job(record: RecordingRecord, kind: str, runner: Any) -> bool:
 
 
 def _unrefined_segments(record: RecordingRecord) -> list[dict[str, Any]]:
-    from qwen_asr_app.refinement import pending_ids
+    from sonalore_app.refinement import pending_ids
     ids=pending_ids(record)
     return [segment for segment in record.segments if int(segment.get("id", 0)) in ids]
 
@@ -1433,7 +1439,7 @@ REFINEMENT_MAX_REQUEST_SECONDS = 420
 
 
 async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str, Any]) -> None:
-    from qwen_asr_app.refinement import restore_checkpoints, commit_blocks, saved_progress, context_for
+    from sonalore_app.refinement import restore_checkpoints, commit_blocks, saved_progress, context_for
     if not config.get('_force_refinement'):restore_checkpoints(record)
     targets = _unrefined_segments(record)
     suppressed = [
@@ -1504,7 +1510,7 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
                         configured_timeout or REFINEMENT_MAX_REQUEST_SECONDS,
                         REFINEMENT_MAX_REQUEST_SECONDS,
                     )
-            from qwen_asr_app.transcription_assist.service import evidence_config
+            from sonalore_app.transcription_assist.service import evidence_config
             group_config = await evidence_config(record,group_config,'\n'.join(str(s.get('raw') or '') for s in group),limit=12)
             installed=set()
             def checkpoint(blocks):
@@ -1574,13 +1580,13 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
 
 
 async def _finalize_refinement_candidates(record,config):
-    from qwen_asr_app.refinement import finalize_corrections
+    from sonalore_app.refinement import finalize_corrections
     finalize_corrections(record)
 
 
 async def resume_correction_verifications():
     """Finalize legacy saved corrections locally, respecting explicit stops."""
-    from qwen_asr_app.transcription_assist.routes import active_candidates
+    from sonalore_app.transcription_assist.routes import active_candidates
     ids=[r.id for r in getattr(recording_store,'iter_records',recording_store.list_records)()
          if r.metadata.get('status')=='completed' and active_candidates(r)]
     for ident in ids:
@@ -1590,7 +1596,7 @@ async def resume_correction_verifications():
 async def queue_correction_verification(ident):
     record=recording_store.find(ident)
     if record is None:return
-    from qwen_asr_app.transcription_assist.routes import active_candidates
+    from sonalore_app.transcription_assist.routes import active_candidates
     if not active_candidates(record):return
     if _saved_ai_job(record,'refinement').get('status') in {'paused','cancelled'}:return
     # Summary generation checks the same candidates while owning the record.
@@ -1877,7 +1883,7 @@ async def ai_task_action(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
                 # Maintenance regeneration must actually use the selected
                 # provider for every segment. Keep raw ASR text and discard
                 # only derived correction/global-review outputs.
-                from qwen_asr_app.durable import atomic_json
+                from sonalore_app.durable import atomic_json
                 atomic_json(record.directory/'.refinement-history'/('before-regenerate-'+str(time.time_ns())+'.json'),
                     {'metadata':record.metadata,'segments':record.segments})
                 config['_force_refinement']=True
@@ -1963,9 +1969,9 @@ service_mutations = 0
 @app.middleware("http")
 async def service_guard(request: Request, call_next):
     global service_mutations
-    if os.getenv('QWEN_ASR_PREVIEW') == '1' and '/ideashell/' in request.url.path and request.method not in {'GET','HEAD','OPTIONS'} and request.url.path.rsplit('/',1)[-1] in {'push','pull','reconcile'}:
+    if os.getenv('SONALORE_PREVIEW') == '1' and '/ideashell/' in request.url.path and request.method not in {'GET','HEAD','OPTIONS'} and request.url.path.rsplit('/',1)[-1] in {'push','pull','reconcile'}:
         return JSONResponse({'detail':'这是隔离测试页，外部笔记同步已停用。请使用原来的 http://127.0.0.1:8765/ 正式页面。'},status_code=409)
-    if not http_request_allowed(request, os.getenv("QWEN_ASR_ALLOWED_ORIGINS", ""), testing=bool(os.getenv("QWEN_ASR_DATA_DIR"))):
+    if not http_request_allowed(request, os.getenv("SONALORE_ALLOWED_ORIGINS", ""), testing=bool(os.getenv("SONALORE_DATA_DIR"))):
         return JSONResponse({"detail": "请求来源不受信任，请从本机工作台操作"}, status_code=403)
     if service_draining and request.method not in {"GET", "HEAD"} and not request.url.path.startswith("/api/service/"):
         return JSONResponse({"detail": "服务正在安全退出，请重新启动后继续"}, status_code=503)
@@ -1993,8 +1999,8 @@ async def service_guard(request: Request, call_next):
 @app.post("/api/service/{action}")
 async def service_stop_guard(action: str, request: Request):
     global service_draining
-    token = os.getenv("QWEN_ASR_INSTANCE")
-    if not token or request.headers.get("X-QwenASR-Control") != token:
+    token = os.getenv("SONALORE_INSTANCE")
+    if not token or service_header(request.headers, "control") != token:
         raise HTTPException(403, "请使用本机停止服务启动器")
     if action == "cancel-stop":
         service_draining = False
@@ -2034,8 +2040,8 @@ async def service_stop_guard(action: str, request: Request):
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    from qwen_asr_app.inference_providers import inference_settings
-    from qwen_asr_app.runtime_memory import rss_bytes,last_reclaim
+    from sonalore_app.inference_providers import inference_settings
+    from sonalore_app.runtime_memory import rss_bytes,last_reclaim
     try:
         mode = inference_settings.for_task('asr')['asr_provider']
     except (OSError, ValueError):
@@ -2043,7 +2049,7 @@ async def health() -> dict[str, Any]:
     worker = model_manager.worker
     worker_pid = worker.pid if worker is not None and worker.is_alive() else None
     return {
-        "service": "workbench", "pid": os.getpid(), "instance": os.getenv("QWEN_ASR_INSTANCE", ""),
+        "service": "workbench", "pid": os.getpid(), "instance": os.getenv("SONALORE_INSTANCE", ""),
         "cpu_seconds": time.process_time(),
         "standby": {"mode":"active", "blockers":standby_blockers()},
         "status": model_manager.status,
@@ -2068,7 +2074,7 @@ async def public_config() -> dict[str, Any]:
     return {
         "feature_version": "library-upgrade-v15-classroom-chat",
         "knowledge_feature_version": "course-knowledge-v1",
-        "preview": os.getenv("QWEN_ASR_PREVIEW") == "1",
+        "preview": os.getenv("SONALORE_PREVIEW") == "1",
         "ai_base_url": os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1",
         "ai_model": os.getenv("AI_MODEL", "gpt-5-mini"),
         "ai_review_base_url": os.getenv("AI_REVIEW_BASE_URL") or os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1",
@@ -2092,7 +2098,7 @@ async def public_config() -> dict[str, Any]:
 @app.get("/api/library")
 async def recording_library(request: Request = None, category: str = '', date: str = '',
                             offset: int = 0, limit: int = 0, include_settings: bool = True, ids: str = '', chapter: str = ''):
-    from qwen_asr_app.library_query import listing, conditional
+    from sonalore_app.library_query import listing, conditional
     if offset < 0 or not 0 <= limit <= 100 or len(chapter) > 120 or (date and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date)):
         raise HTTPException(400, '分页或日期参数无效')
     discover_courses(app_settings)
@@ -2348,7 +2354,7 @@ async def update_recording(session_id: str, payload: dict[str, Any] = Body(...))
     title = str(payload.get("title") or record.metadata.get("title") or "").strip()
     category = str(payload.get("category") or record.metadata.get("category") or "未分类")
     try:
-        from qwen_asr_app.chapter_routes import manual_chapter_fields, save_chapter_fields
+        from sonalore_app.chapter_routes import manual_chapter_fields, save_chapter_fields
         chapter = (manual_chapter_fields(record, payload.get('chapters', payload.get('chapter')),
                                          payload.get('chapter_sections'))
                    if 'chapters' in payload or 'chapter' in payload else None)
@@ -2541,7 +2547,7 @@ async def generate_library_summary(
         delivery_queued=True
         return {"summary": summary, "session": record.public(include_segments=False)}
     except ValueError as exc:
-        from qwen_asr_app.fast_note import ProposalKept
+        from sonalore_app.fast_note import ProposalKept
         if isinstance(exc, ProposalKept):
             # The user's edited body stays; the new version waits as a proposal.
             record = recording_store.find(session_id) or record
@@ -2567,7 +2573,7 @@ async def generate_library_summary(
 
 # Each note owns one AGY conversation, so several notes can run side by side.
 # Bounded (default 6, at most 12) to stay within the AGY account rate and local memory.
-SUMMARY_QUEUE_CONCURRENCY = max(1, min(12, int(os.getenv("QWEN_ASR_SUMMARY_CONCURRENCY") or 6)))
+SUMMARY_QUEUE_CONCURRENCY = max(1, min(12, int(os.getenv("SONALORE_SUMMARY_CONCURRENCY") or 6)))
 _summary_queue_semaphore: asyncio.Semaphore | None = None
 summary_queue_order: list[str] = []
 
@@ -2627,7 +2633,7 @@ def start_summary_job(record: RecordingRecord, payload: dict[str, Any], *, autom
             required_modes=("summary",),
         )}
     except (OSError, ValueError) as exc:
-        if os.getenv("QWEN_ASR_TESTING") != "1":
+        if os.getenv("SONALORE_TESTING") != "1":
             record.metadata.setdefault('summary_job', {}).update(
                 status='failed', error=str(exc), error_kind='configuration', updated_at=local_now())
             record.save_metadata()
@@ -3089,7 +3095,7 @@ async def ideashell_recording_audio_parts(record: RecordingRecord) -> list[dict[
     """Prepare attachments in a temporary directory, returning only bytes."""
     if record.metadata.get('material_only_note') and not record.segments:
         raise ValueError('本次按课件整理，录音附件已略过')
-    from qwen_asr_app.media_retention import file_worker
+    from sonalore_app.media_retention import file_worker
     try:
         source = Path(await file_worker(record.ensure_aac))
     except (FileNotFoundError, OSError) as exc:
@@ -3104,7 +3110,7 @@ async def ideashell_recording_audio_parts(record: RecordingRecord) -> list[dict[
             if "超过闪念贝壳单个录音附件" not in str(exc):
                 raise
         source_bytes = source.stat().st_size
-        with tempfile.TemporaryDirectory(prefix="qwenasr-ideashell-audio-") as raw:
+        with tempfile.TemporaryDirectory(prefix="sonalore-ideashell-audio-") as raw:
             destinations = [Path(raw) / f"part-{index}.aac" for index in (1, 2)]
             def read_parts(**encoding):
                 return [{**audio_file_metadata(path, filename=f"{title}（第{index}段）.aac"),
@@ -3216,7 +3222,7 @@ async def ideashell_oauth_callback(
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f"<title>{html.escape(title)} · SonaLore</title>"
             '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">'
-            '<script src="/static/js/theme.js?v=20261119-paper"></script>'
+            '<script src="/static/js/theme.js?v=sonalore-rename-1"></script>'
             '<link rel="stylesheet" href="/static/ui.css?v=20261119-paper">'
             '<link rel="stylesheet" href="/static/appearance.css?v=20261119-paper">'
             '<link rel="stylesheet" href="/static/status.css?v=20261119-paper">'
@@ -3266,7 +3272,7 @@ async def preview_ideashell_push(session_id: str, payload: dict[str, Any] = Body
 
 
 async def auto_push_generated_note(session_id: str, generation_id: str = '') -> dict[str, Any]:
-    from qwen_asr_app.ideashell_sync import FileTokenStorage, IDEASHELL_SERVERS
+    from sonalore_app.ideashell_sync import FileTokenStorage, IDEASHELL_SERVERS
     record = recording_store.find(session_id)
     if record is None:
         raise ValueError('没有找到这条录音')
@@ -3307,10 +3313,10 @@ async def auto_push_generated_note(session_id: str, generation_id: str = '') -> 
     })
 
 
-from qwen_asr_app.ideashell_auto_push import AutoPushQueue, PermanentPushError
+from sonalore_app.ideashell_auto_push import AutoPushQueue, PermanentPushError
 ideashell_auto_push = AutoPushQueue(PRIVATE_ROOT / 'ideashell-auto-push.json',
                                   recording_store.find, recording_is_busy, auto_push_generated_note)
-from qwen_asr_app import ideashell_edit_push
+from sonalore_app import ideashell_edit_push
 app.include_router(ideashell_edit_push.edit_push_router(ideashell_auto_push))
 
 
@@ -3411,7 +3417,7 @@ async def push_recording_summary_to_ideashell(
         max_title = schema.get("properties", {}).get("title", {}).get("maxLength", 30)
         title = ideashell_note_title(record, int(max_title or 30))
         arguments = {"title": title, "content": archive["content"], "summary": excerpt}
-        from qwen_asr_app.ideashell_sync import same_server
+        from sonalore_app.ideashell_sync import same_server
         previous_audio = sync.get('audio_sha256') or []
         if isinstance(previous_audio, str):previous_audio = [previous_audio]
         reuse_audio = (payload.get('reuse_confirmed_audio') is True and bool(audio_parts)
@@ -3442,7 +3448,7 @@ async def push_recording_summary_to_ideashell(
             result = await connection.call_tool("note_update", arguments)
         else:
             created_note = True
-            arguments.update({"tag": "QwenASR", "folder_id": folder_id})
+            arguments.update({"tag": "SonaLore", "folder_id": folder_id})
             if operation:
                 sync.setdefault('create_history', []).append(dict(operation))
             operation = {'version': 1, 'id': uuid.uuid4().hex, 'status': 'sending',
@@ -3739,7 +3745,7 @@ async def delete_recording(session_id: str) -> dict[str, Any]:
 
 async def _quiesce_discarded_recording(record, session):
     """Drain target writers; never cancel an AAC or accepted inference thread."""
-    from qwen_asr_app.recording_discard import finish_owned
+    from sonalore_app.recording_discard import finish_owned
     if session is not None:
         session.reset_audio()  # All accepted microphone samples are already in WAV.
         if session.remote_lease_task:
@@ -3770,7 +3776,7 @@ async def _quiesce_discarded_recording(record, session):
                 if not task.done():raise
             except Exception:
                 pass  # Its finished failure is retained in the recording.
-    from qwen_asr_app.classroom_intelligence.store import read_notes_doc
+    from sonalore_app.classroom_intelligence.store import read_notes_doc
     intelligence = intelligence_router.intelligence_service
     for note in read_notes_doc(record).get('notes', []):
         await intelligence.cancel_task(note['id'])
@@ -3780,7 +3786,7 @@ async def _quiesce_discarded_recording(record, session):
         await asyncio.sleep(.05)
 
 
-from qwen_asr_app.recording_discard import RecordingDiscard
+from sonalore_app.recording_discard import RecordingDiscard
 recording_discard = RecordingDiscard(recording_store, live_sessions, _quiesce_discarded_recording)
 
 
@@ -3788,7 +3794,7 @@ recording_discard = RecordingDiscard(recording_store, live_sessions, _quiesce_di
 async def discard_recording(session_id: str, payload: dict[str, Any] = Body(...)):
     if payload.get('confirmed') is not True or payload.get('expected_session_id') != session_id:
         raise HTTPException(400, '请再次确认要丢弃的具体录音')
-    from qwen_asr_app.live_ownership import control_lock
+    from sonalore_app.live_ownership import control_lock
     async with control_lock():
         try:
             result = recording_discard.start(session_id)
@@ -4012,7 +4018,7 @@ async def prepare_course_resume(session_id):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-from qwen_asr_app.course_stream import CourseStreamManager, course_stream_router
+from sonalore_app.course_stream import CourseStreamManager, course_stream_router
 course_stream_manager = CourseStreamManager(
     model_manager, recording_store, app_settings, running_batch_ids,
     is_record_busy=recording_is_busy,
@@ -4039,7 +4045,7 @@ async def batch_transcription_stream(
     existing_record: RecordingRecord | None = None,
     preserve_source: bool = False,
 ):
-    from qwen_asr_app.remote_operations import saved_config
+    from sonalore_app.remote_operations import saved_config
     config = dict(config)
     if 'inference_settings' not in config:
         # Older queued/uploaded work has no provider snapshot. Treat it as a
@@ -4202,7 +4208,7 @@ async def batch_transcription_stream(
 
         # An offline recording is one remote job: load Qwen once, process every
         # remote segment, then reuse the existing storage/AI correction pipeline.
-        from qwen_asr_app.inference_providers import inference_settings, RemoteASRProvider
+        from sonalore_app.inference_providers import inference_settings, RemoteASRProvider
         remote_segments = None
         remote_batch_fallback = None
         remote_batch_metadata = {}
@@ -4230,7 +4236,7 @@ async def batch_transcription_stream(
             except Exception as exc:
                 if remote_cfg["asr_provider"] == "remote_only" or not getattr(exc, 'proven_not_accepted', False):
                     raise
-                from qwen_asr_app.remote_operations import mark_local_fallback
+                from sonalore_app.remote_operations import mark_local_fallback
                 mark_local_fallback(Path(config['_remote_operation_dir'])/'receipt.json')
                 remote_segments = None
                 remote_batch_fallback = type(exc).__name__
@@ -4507,19 +4513,19 @@ async def batch_transcription_stream(
             temp_path.unlink(missing_ok=True)
 
 
-from qwen_asr_app.upload_jobs import UploadJobs
+from sonalore_app.upload_jobs import UploadJobs
 upload_jobs = UploadJobs(batch_transcription_stream, recording_store.find, redacted_batch_config, _remember_ai_keys,
                          require_available=require_recording_available)
 
 
-from qwen_asr_app.upload_routes import upload_router
+from sonalore_app.upload_routes import upload_router
 app.include_router(upload_router(upload_jobs, recording_store, require_recording_available))
 
 
 @app.websocket("/ws/transcribe")
 async def transcribe_socket(websocket: WebSocket) -> None:
     if not websocket_origin_allowed(
-        websocket.headers.get("origin"), str(websocket.url), os.getenv("QWEN_ASR_ALLOWED_ORIGINS", ""),
+        websocket.headers.get("origin"), str(websocket.url), os.getenv("SONALORE_ALLOWED_ORIGINS", ""),
     ):
         await websocket.close(code=1008)
         return
@@ -4528,7 +4534,7 @@ async def transcribe_socket(websocket: WebSocket) -> None:
         return
     await websocket.accept()
     model_manager.client_connected()
-    from qwen_asr_app.live_ownership import control_lock
+    from sonalore_app.live_ownership import control_lock
     # Connecting is read-only. Ownership is acquired only by start/end, under
     # one lock, after re-reading the active recording (including preopened tabs).
     session = TranscriptionSession(websocket, model_manager, recording_store)
@@ -4642,18 +4648,18 @@ async def notes_page(request: Request) -> RedirectResponse:
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
-from qwen_asr_app.knowledge.task_adapter import IntelligenceTasks
+from sonalore_app.knowledge.task_adapter import IntelligenceTasks
 intelligence_tasks = IntelligenceTasks(knowledge_service, intelligence_router.intelligence_service, recording_store)
 task_center = task_center_router(compact_ai_tasks, ai_task_action, course_file_api, pdf_jobs, upload_jobs, intelligence_tasks)
 app.include_router(task_center)
 
 
-from qwen_asr_app.note_routes import note_router
-from qwen_asr_app.note_library import NoteLibrary, note_library_router
+from sonalore_app.note_routes import note_router
+from sonalore_app.note_library import NoteLibrary, note_library_router
 app.include_router(note_router(recording_store, recording_operation))
-from qwen_asr_app.section_page_routes import section_page_router
+from sonalore_app.section_page_routes import section_page_router
 app.include_router(section_page_router(recording_store, course_file_api))
-from qwen_asr_app.chapter_routes import chapter_router
+from sonalore_app.chapter_routes import chapter_router
 app.include_router(chapter_router(recording_store, recording_operation))
 review_library = NoteLibrary(app_settings, recording_store)
 app.include_router(note_library_router(app_settings, recording_store, library=review_library))

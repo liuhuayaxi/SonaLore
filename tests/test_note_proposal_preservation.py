@@ -5,7 +5,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from qwen_asr_app.note_history import read_version,version_id
+from sonalore_app.note_history import read_version,version_id
 
 
 class ProposalPreservationTests(unittest.TestCase):

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.drive_backup import (API, UPLOAD, TOKEN, SCOPE, CHUNK, DEFAULTS,
+from sonalore_app.drive_backup import (API, UPLOAD, TOKEN, SCOPE, CHUNK, DEFAULTS,
     DriveBackup, DriveError, drive_backup_router, inventory, snapshot)
 
 
@@ -165,7 +165,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b'{}')
         (bank / 'classrooms/123/questions/linked.json').symlink_to(self.root / 'outside.json')
-        with patch.dict(os.environ, {'QWEN_ASR_YUKETANG_DIR': str(bank)}):
+        with patch.dict(os.environ, {'SONALORE_YUKETANG_DIR': str(bank)}):
             found = {x['relative'] for x in inventory(self.settings, self.records, self.notes, DEFAULTS)}
             self.assertEqual(found, {'雨课堂题库/' + name for name in keep})
             off = inventory(self.settings, self.records, self.notes, {**DEFAULTS, 'yuketang': False})
@@ -214,7 +214,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         self.connect()
         self.file('big.pdf', b'x' * (CHUNK + 11))
         self.fake.lose_chunk = self.fake.lose_final = True
-        with patch('qwen_asr_app.drive_backup.asyncio.sleep', new=AsyncMock()):
+        with patch('sonalore_app.drive_backup.asyncio.sleep', new=AsyncMock()):
             job = await self.run_job()
         self.assertEqual(job['status'], 'completed', job)
         self.assertEqual(self.fake.uploads, 1)
@@ -259,7 +259,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
                 raise httpx.ReadError('synthetic network loss')
             return result
         self.manager.transport = httpx.MockTransport(interrupted)
-        with patch('qwen_asr_app.drive_backup.asyncio.sleep', new=AsyncMock()):
+        with patch('sonalore_app.drive_backup.asyncio.sleep', new=AsyncMock()):
             job = await self.run_job()
         self.assertEqual(job['status'], 'stopped')
         entry = next(iter(self.manager.state['accounts']['account1']['files'].values()))
@@ -306,7 +306,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         self.manager.configure({'credentials': {'installed': {'client_id': 'test.apps.googleusercontent.com', 'client_secret': 'synthetic-secret'}}})
         server = SimpleNamespace(sockets=[SimpleNamespace(getsockname=lambda: ('127.0.0.1', 12345))], close=lambda: None,
                                  wait_closed=AsyncMock())
-        with patch('qwen_asr_app.drive_backup.asyncio.start_server', new=AsyncMock(return_value=server)):
+        with patch('sonalore_app.drive_backup.asyncio.start_server', new=AsyncMock(return_value=server)):
             url = await self.manager.begin_auth()
         params = parse_qs(urlsplit(url).query)
         self.assertEqual(params['code_challenge_method'], ['S256'])
@@ -341,7 +341,7 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         service.include_router(drive_backup_router(self.manager))
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
             self.assertEqual((await client.post('/api/library/drive/start')).status_code, 403)
-            headers = {'X-QwenASR-Client': 'drive-backup'}
+            headers = {'X-SonaLore-Client': 'drive-backup'}
             self.assertEqual((await client.post('/api/library/drive/preview', headers={**headers, 'Origin':'https://evil.invalid'})).status_code, 403)
             response = await client.post('/api/library/drive/configure', headers=headers, json={'options':{'pdf':False, 'transcripts':False}})
             self.assertEqual(response.status_code, 400)

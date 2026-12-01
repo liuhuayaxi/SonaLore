@@ -2,7 +2,7 @@ from tests import isolation  # noqa: F401
 
 import unittest
 
-from qwen_asr_app import material_scope as ms
+from sonalore_app import material_scope as ms
 
 TEXT = [{"page": 1, "text": "x" * 600}]
 
@@ -25,6 +25,7 @@ class ChapterParsingTests(unittest.TestCase):
         self.assertEqual(ms.chapters("第四章 半导体激光器的性能 1"), {4})
         self.assertEqual(ms.chapters("第十二章"), {12})
         self.assertEqual(ms.chapters("光电子学-第03章-课件.pdf"), {3})
+        self.assertEqual(ms.chapters("激光原理_Ch3_光学谐振腔.pdf"), {3})
         self.assertEqual(ms.chapters("9月5日授课"), set())
 
 
@@ -89,7 +90,7 @@ class AIFriendlyTextTests(unittest.TestCase):
         from pathlib import Path
         from types import SimpleNamespace
         from unittest.mock import patch
-        from qwen_asr_app import review_materials as rm
+        from sonalore_app import review_materials as rm
         tmp = Path(tempfile.mkdtemp())
         original = tmp / 'orig.pdf'; original.write_bytes(b'%PDF original')
         derived = tmp / 'ai.pdf'; derived.write_bytes(b'%PDF ai')
@@ -101,12 +102,12 @@ class AIFriendlyTextTests(unittest.TestCase):
         blocks = [{'start': 0, 'end': 1, 'text': '麦克斯韦方程组'}]
         with patch.object(rm, 'CourseFiles', return_value=files), \
              patch.object(rm, 'native_page_cache', return_value=[{'page': 1, 'text': '原件文字' * 20, 'visual_source': True, 'image_primary': False}]), \
-             patch('qwen_asr_app.native_pdf.pdf_operation', return_value=[{'text': '[[AI_TRANSCRIPT_PAGE:1]] # 麦克斯韦方程组'}]), \
-             patch('qwen_asr_app.knowledge.ingest.ensure_course_id', return_value='cid'), \
-             patch('qwen_asr_app.knowledge.store.KnowledgeStore'), \
+             patch('sonalore_app.native_pdf.pdf_operation', return_value=[{'text': '[[AI_TRANSCRIPT_PAGE:1]] # 麦克斯韦方程组'}]), \
+             patch('sonalore_app.knowledge.ingest.ensure_course_id', return_value='cid'), \
+             patch('sonalore_app.knowledge.store.KnowledgeStore'), \
              patch.object(rm, 'transcript_blocks', return_value=blocks), \
-             patch('qwen_asr_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''), \
-             patch('qwen_asr_app.material_scope.lesson_title_for', return_value=''):
+             patch('sonalore_app.classroom_intelligence.integrations.saved_notes_markdown', return_value=''), \
+             patch('sonalore_app.material_scope.lesson_title_for', return_value=''):
             return rm.collect(record, tmp / 'out', settings=settings)
 
     def test_up_to_date_ai_friendly_text_is_used_for_text_pages(self):

@@ -1,7 +1,7 @@
 from tests import isolation
 import asyncio,sys,unittest
 from unittest.mock import Mock,patch
-from qwen_asr_app import runtime_memory as memory
+from sonalore_app import runtime_memory as memory
 
 class RuntimeMemoryTests(unittest.IsolatedAsyncioTestCase):
     def test_reclaim_clears_only_transient_cache_and_records_live_rss(self):

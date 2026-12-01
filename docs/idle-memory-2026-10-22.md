@@ -29,7 +29,7 @@ are not included. Model memory during active inference is not an idle target.
   `PYTHONMALLOC=malloc`, `MallocAggressiveMadvise=1`, `MallocLargeCache=0`.
   This lets native idle reclamation address small Python allocations as well
   as large freed blocks. Existing operator values are preserved. Other
-  platforms are unchanged. `QWEN_ASR_MALLOC_TUNING=0` disables this policy.
+  platforms are unchanged. `SONALORE_MALLOC_TUNING=0` disables this policy.
   No global shell, OS security setting, model weights or user data is changed.
 
 ## Measurements
@@ -88,7 +88,7 @@ process measurements do not count as a successful acceptance result. Do not
 compare RSS to the physical-footprint target or count startup/indexing as idle.
 
 To compare allocator behavior, stop and start the service normally with
-`QWEN_ASR_MALLOC_TUNING=0` in the launch environment, then remove that variable
+`SONALORE_MALLOC_TUNING=0` in the launch environment, then remove that variable
 and restart to restore the optimized default. There is no global `purge` or
 memory-pressure simulation in this implementation.
 

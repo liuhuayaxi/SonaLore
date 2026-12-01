@@ -5,16 +5,16 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from qwen_asr_app.context_budget import (
+from sonalore_app.context_budget import (
     DEFAULT_CONTEXT_WINDOW, chunk_text_blocks, estimate_tokens,
     fit_previous_context, normalize_context_window, truncate_tail_to_tokens,
 )
-from qwen_asr_app.terminology import (
+from sonalore_app.terminology import (
     ai_terminology_context, asr_params_with_terminology,
     asr_terminology_context, normalize_terminology, terminology_stats,
 )
-from qwen_asr_app.transcription_assist import service
-from qwen_asr_app.transcription_assist.validation import (
+from sonalore_app.transcription_assist import service
+from sonalore_app.transcription_assist.validation import (
     correction_risks, protect_correction, sensitive_signature,
 )
 

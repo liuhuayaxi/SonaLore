@@ -1,11 +1,11 @@
 from tests import isolation  # noqa: F401
 import unittest
-from qwen_asr_app import note_prompts as np
+from sonalore_app import note_prompts as np
 
 
 class NotePromptTests(unittest.TestCase):
     def test_note_writers_share_explanatory_prose(self):
-        from qwen_asr_app.ai import summary_instructions
+        from sonalore_app.ai import summary_instructions
 
         found = np.features({'sources': []}, {}, [])
         for instructions in (np.compose(found), summary_instructions({})):
@@ -48,7 +48,7 @@ class NotePromptTests(unittest.TestCase):
         self.assertEqual(np.bold_cjk_safe('受**俄歇复合（Auger）**几率'), '受<strong>俄歇复合（Auger）</strong>几率')
         self.assertEqual(np.bold_cjk_safe('**定义**：x'), '**定义**：x')
         self.assertEqual(np.human_date('2026-10-14T08:00:00+08:00'), '2026年10月14日 08:00')
-        from qwen_asr_app.note_content import _date
+        from sonalore_app.note_content import _date
         self.assertEqual(_date('2026-10-12T09:50:00+08:00'), '2026年10月12日 09:50'); self.assertEqual(_date(None), '未知')
 
     def test_clean_preserves_instruction_tree_as_nested_list(self):
@@ -60,7 +60,7 @@ class NotePromptTests(unittest.TestCase):
 
 
     def test_exercise_section_layout_is_normalized(self):
-        from qwen_asr_app.yuketang.retrieval import normalize_section
+        from sonalore_app.yuketang.retrieval import normalize_section
         md = '## 课上习题\n### 第1题\n<!-- yuketang:Y1 -->\n题干\nA. m>1\nB. m<1\n**答案**：B\n**解析**：因为 $m<1$\n\n## 其他\n正文'
         out = normalize_section(md)
         self.assertIn('题干\n\n- A. m>1\n- B. m<1\n\n**答案**：B\n\n**解析**', out)

@@ -11,15 +11,15 @@ from pathlib import Path
 from unittest.mock import patch, AsyncMock, Mock
 from types import SimpleNamespace
 
-from qwen_asr_app.agy_cli import _decode_output, executable, run_sync, request_text
-from qwen_asr_app.ai import AIRequestError
+from sonalore_app.agy_cli import _decode_output, executable, run_sync, request_text
+from sonalore_app.ai import AIRequestError
 
 
 class AGYCLITests(unittest.TestCase):
     def test_background_keychain_failure_is_local_and_private_log_is_removed(self):
         from pathlib import Path
         from tempfile import TemporaryDirectory
-        from qwen_asr_app.agy_cli import consume_startup_auth_failure
+        from sonalore_app.agy_cli import consume_startup_auth_failure
         with TemporaryDirectory() as directory:
             log=Path(directory)/'startup.log'
             log.write_text('Failed to load stored token from keyring, falling back to file: exit status 36')
@@ -38,8 +38,8 @@ class AGYCLITests(unittest.TestCase):
                 'private-auth-data\nFailed to load stored token from keyring: exit status 36')
             return subprocess.CompletedProcess(command,1,json.dumps({
                 'event':'result','result':{'status':'FAILED','error':'authentication failed or timed out'}}),'')
-        with patch('qwen_asr_app.agy_cli.executable',return_value='/test/agy'), \
-                patch('qwen_asr_app.agy_cli.subprocess.run',side_effect=launch) as run:
+        with patch('sonalore_app.agy_cli.executable',return_value='/test/agy'), \
+                patch('sonalore_app.agy_cli.subprocess.run',side_effect=launch) as run:
             with self.assertRaises(AIRequestError) as caught:
                 run_sync('test',{}, {'cli_model':'gemini-3.8-flash-high'})
             self.assertEqual(caught.exception.kind,'provider_keychain_context')
@@ -52,10 +52,10 @@ class AGYCLITests(unittest.TestCase):
         for error, kind in [(OSError('private credential'), 'agy_cli_unavailable'),
                             (subprocess.TimeoutExpired('agy', 30), 'network_read_timeout')]:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as raw, \
-                 patch('qwen_asr_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
-                 patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy'), \
-                 patch('qwen_asr_app.agy_cli.subprocess.run', side_effect=error), \
-                 self.assertLogs('qwen_asr_app.agy_cli', level='WARNING') as logs:
+                 patch('sonalore_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
+                 patch('sonalore_app.agy_cli.executable', return_value='/test/agy'), \
+                 patch('sonalore_app.agy_cli.subprocess.run', side_effect=error), \
+                 self.assertLogs('sonalore_app.agy_cli', level='WARNING') as logs:
                 with self.assertRaises(AIRequestError):
                     run_sync('secret prompt', {}, {'cli_model': 'gemini-3.8-flash-high'})
                 files = list(Path(raw).glob('agy-cli/diagnostics/failed-*.json'))
@@ -76,7 +76,7 @@ class AGYCLITests(unittest.TestCase):
 
     def test_saved_cli_proxy_is_shared_by_text_and_materials_without_changing_parent_environment(self):
         import os
-        from qwen_asr_app.agy_cli import subprocess_environment
+        from sonalore_app.agy_cli import subprocess_environment
         with patch.dict(os.environ, {'HTTPS_PROXY':'http://old.invalid:8000'}):
             env=subprocess_environment({'cli_proxy_url':'http://127.0.0.1:7897'})
             self.assertEqual(env['HTTPS_PROXY'],'http://127.0.0.1:7897')
@@ -86,11 +86,11 @@ class AGYCLITests(unittest.TestCase):
             with self.assertRaises(AIRequestError):subprocess_environment({'cli_proxy_url':proxy})
 
     def test_zero_timeout_waits_for_completion_without_a_wall_clock_deadline(self):
-        from qwen_asr_app.agy_cli import timeout_seconds
+        from sonalore_app.agy_cli import timeout_seconds
         self.assertIsNone(timeout_seconds({'cli_timeout_seconds':0}))
         self.assertEqual(timeout_seconds({'cli_timeout_seconds':7200}),7200)
         completed=subprocess.CompletedProcess([],0,json.dumps({'event':'result','result':{'status':'SUCCESS','response':'OK'}}),'')
-        with patch('qwen_asr_app.agy_cli.executable',return_value='/test/agy'),patch('qwen_asr_app.agy_cli.subprocess.run',return_value=completed) as run:
+        with patch('sonalore_app.agy_cli.executable',return_value='/test/agy'),patch('sonalore_app.agy_cli.subprocess.run',return_value=completed) as run:
             self.assertEqual(run_sync('test',{}, {'cli_timeout_seconds':0,'cli_model':'gemini-3.8-flash-high'}), 'OK')
             self.assertIsNone(run.call_args.kwargs['timeout'])
 
@@ -98,14 +98,14 @@ class AGYCLITests(unittest.TestCase):
         failure=subprocess.CompletedProcess([],1,'','model gemini-3.8-flash-high is not recognized as a known model or custom model in settings')
         success=subprocess.CompletedProcess([],0,json.dumps({'event':'result','result':{'status':'SUCCESS','response':'OK'}}),'')
         provider={'cli_model':'gemini-3.8-flash-high'}
-        with patch('qwen_asr_app.agy_cli.executable',return_value='/test/agy'),patch('qwen_asr_app.agy_cli.time.sleep') as sleep:
-            with patch('qwen_asr_app.agy_cli.subprocess.run',side_effect=[failure,success]) as run:
+        with patch('sonalore_app.agy_cli.executable',return_value='/test/agy'),patch('sonalore_app.agy_cli.time.sleep') as sleep:
+            with patch('sonalore_app.agy_cli.subprocess.run',side_effect=[failure,success]) as run:
                 self.assertEqual(run_sync('test',{},provider),'OK')
                 self.assertEqual(run.call_count,2)
                 for call in run.call_args_list:
                     command=call.args[0]
                     self.assertEqual(command[command.index('--model')+1],provider['cli_model'])
-            with patch('qwen_asr_app.agy_cli.subprocess.run',return_value=failure) as run:
+            with patch('sonalore_app.agy_cli.subprocess.run',return_value=failure) as run:
                 with self.assertRaises(AIRequestError) as caught:run_sync('test',{},provider)
                 self.assertEqual(run.call_count,3)
                 self.assertEqual(caught.exception.kind,'agy_model_unavailable')
@@ -114,9 +114,9 @@ class AGYCLITests(unittest.TestCase):
 
     def test_gui_service_path_finds_user_local_installation(self):
         # Model the actual GUI launcher PATH rather than our login-shell PATH.
-        with patch("qwen_asr_app.agy_cli.shutil.which", return_value=None), \
-                patch("qwen_asr_app.agy_cli.Path.is_file", return_value=True), \
-                patch("qwen_asr_app.agy_cli.os.access", return_value=True):
+        with patch("sonalore_app.agy_cli.shutil.which", return_value=None), \
+                patch("sonalore_app.agy_cli.Path.is_file", return_value=True), \
+                patch("sonalore_app.agy_cli.os.access", return_value=True):
             resolved = executable({})
         self.assertTrue(resolved.endswith("/.local/bin/agy"))
 
@@ -131,7 +131,7 @@ class AGYCLITests(unittest.TestCase):
         completed = subprocess.CompletedProcess([], 0, json.dumps({
             "event": "result", "result": {"status": "SUCCESS", "response": "OK"}
         }) + "\n", "")
-        with patch("qwen_asr_app.agy_cli.executable", return_value='/test/agy'), patch("qwen_asr_app.agy_cli.subprocess.run", return_value=completed) as run:
+        with patch("sonalore_app.agy_cli.executable", return_value='/test/agy'), patch("sonalore_app.agy_cli.subprocess.run", return_value=completed) as run:
             self.assertEqual(run_sync("只输出 OK", {"text": "短文本"}, {
                 "transport": "agy_cli", "cli_model": "gemini-3.8-flash-low", "cli_effort": "low",
             }), "OK")
@@ -146,7 +146,7 @@ class AGYCLITests(unittest.TestCase):
         completed = subprocess.CompletedProcess([], 0, json.dumps({
             "event": "result", "result": {"status": "SUCCESS", "response": "OK"}
         }) + "\n", "")
-        with patch("qwen_asr_app.agy_cli.executable", return_value='/test/agy'), patch("qwen_asr_app.agy_cli.subprocess.run", return_value=completed) as run:
+        with patch("sonalore_app.agy_cli.executable", return_value='/test/agy'), patch("sonalore_app.agy_cli.subprocess.run", return_value=completed) as run:
             run_sync("只输出 OK", {"text": "短文本"}, {
                 "transport": "agy_cli", "cli_model": "gemini-3.8-flash-high", "cli_effort": "high",
             })
@@ -196,7 +196,7 @@ class AGYCLITests(unittest.TestCase):
         self.assertFalse(caught.exception.retriable)
 
     def test_terminated_child_without_result_remains_retryable(self):
-        with patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy'), patch('qwen_asr_app.agy_cli.subprocess.run', return_value=subprocess.CompletedProcess([], -15, '', '')):
+        with patch('sonalore_app.agy_cli.executable', return_value='/test/agy'), patch('sonalore_app.agy_cli.subprocess.run', return_value=subprocess.CompletedProcess([], -15, '', '')):
             with self.assertRaises(AIRequestError) as caught:
                 run_sync('test', {}, {'cli_model': 'gemini-3.8-flash-high'})
         self.assertEqual(caught.exception.kind, 'network_transport')
@@ -247,8 +247,8 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
             log=Path(command[command.index('--log-file')+1]);logs.append(log)
             log.write_text('Failed to load stored token from keyring: exit status 36')
             return process
-        with patch('qwen_asr_app.agy_cli.executable',return_value='/test/agy'), \
-                patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec',side_effect=launch) as call:
+        with patch('sonalore_app.agy_cli.executable',return_value='/test/agy'), \
+                patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec',side_effect=launch) as call:
             with self.assertRaises(AIRequestError) as caught:
                 await request_text('test',{}, {'cli_model':'gemini-3.8-flash-high'})
             self.assertEqual(caught.exception.kind,'provider_keychain_context')
@@ -260,10 +260,10 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
         for error, kind in [(OSError('secret'), 'agy_cli_unavailable'),
                             (asyncio.CancelledError(), 'cancelled')]:
             with self.subTest(kind=kind), tempfile.TemporaryDirectory() as raw, \
-                 patch('qwen_asr_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
-                 patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy'), \
-                 patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(side_effect=error)), \
-                 self.assertLogs('qwen_asr_app.agy_cli', level='WARNING') as logs:
+                 patch('sonalore_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
+                 patch('sonalore_app.agy_cli.executable', return_value='/test/agy'), \
+                 patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(side_effect=error)), \
+                 self.assertLogs('sonalore_app.agy_cli', level='WARNING') as logs:
                 with self.assertRaises(type(error) if kind == 'cancelled' else AIRequestError):
                     await request_text('secret prompt', {}, {'cli_model': 'gemini-3.8-flash-high'})
                 files = list(Path(raw).glob('agy-cli/diagnostics/failed-*.json'))
@@ -281,11 +281,11 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
             awaitable.close()
             raise asyncio.TimeoutError()
         with tempfile.TemporaryDirectory() as raw, \
-             patch('qwen_asr_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
-             patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy'), \
-             patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(return_value=process)), \
-             patch('qwen_asr_app.agy_cli.asyncio.wait_for', side_effect=timeout), \
-             self.assertLogs('qwen_asr_app.agy_cli', level='WARNING'):
+             patch('sonalore_app.agy_cli.PRIVATE_ROOT', Path(raw)), \
+             patch('sonalore_app.agy_cli.executable', return_value='/test/agy'), \
+             patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(return_value=process)), \
+             patch('sonalore_app.agy_cli.asyncio.wait_for', side_effect=timeout), \
+             self.assertLogs('sonalore_app.agy_cli', level='WARNING'):
             with self.assertRaises(AIRequestError) as raised:
                 await request_text('test', {}, {'cli_model': 'gemini-3.8-flash-high'})
             self.assertEqual(raised.exception.kind, 'network_read_timeout')
@@ -295,8 +295,8 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_protocol_retry_exhaustion_and_cancellation_preserve_failure(self):
         error = AIRequestError('unauthorized read_file', kind='material_tool_violation', retriable=False)
-        with patch('qwen_asr_app.agy_cli._request_text_once', new=AsyncMock(side_effect=error)) as call, \
-             patch('qwen_asr_app.agy_cli.asyncio.sleep', new=AsyncMock()):
+        with patch('sonalore_app.agy_cli._request_text_once', new=AsyncMock(side_effect=error)) as call, \
+             patch('sonalore_app.agy_cli.asyncio.sleep', new=AsyncMock()):
             with self.assertRaises(AIRequestError):
                 await request_text('test', {}, {'cli_model': 'gemini-3.8-flash-high'})
             self.assertEqual(call.await_count, 3)
@@ -304,8 +304,8 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
         async def sleep(_):
             waiting.set()
             await asyncio.Event().wait()
-        with patch('qwen_asr_app.agy_cli._request_text_once', new=AsyncMock(side_effect=error)) as call, \
-             patch('qwen_asr_app.agy_cli.asyncio.sleep', side_effect=sleep):
+        with patch('sonalore_app.agy_cli._request_text_once', new=AsyncMock(side_effect=error)) as call, \
+             patch('sonalore_app.agy_cli.asyncio.sleep', side_effect=sleep):
             task = asyncio.create_task(request_text('test', {}, {'cli_model': 'gemini-3.8-flash-high'}))
             await asyncio.wait_for(waiting.wait(), 1)
             task.cancel()
@@ -314,23 +314,23 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(call.await_count, 1)
 
     async def test_legacy_read_file_protocol_violation_retries_fresh_turn_twice(self):
-        from qwen_asr_app.agy_cli import request_text
+        from sonalore_app.agy_cli import request_text
         error=AIRequestError('AGY 文本会话尝试调用未授权工具：read_file',
                              kind='material_tool_violation', retriable=False)
-        with patch('qwen_asr_app.agy_cli._request_text_once', new=AsyncMock(side_effect=[error, '完成'])) as call, \
-             patch('qwen_asr_app.agy_cli.asyncio.sleep', new=AsyncMock()) as wait:
+        with patch('sonalore_app.agy_cli._request_text_once', new=AsyncMock(side_effect=[error, '完成'])) as call, \
+             patch('sonalore_app.agy_cli.asyncio.sleep', new=AsyncMock()) as wait:
             result=await request_text('测试', {}, {'cli_model':'gemini-3.8-flash-high'})
         self.assertEqual(result, '完成')
         self.assertEqual(call.await_count, 2)
         wait.assert_awaited_once_with(2)
 
     async def test_model_retry_is_cancellable_and_does_not_retry_a_started_conversation(self):
-        from qwen_asr_app.agy_cli import retry_model_start
+        from sonalore_app.agy_cli import retry_model_start
         entered=asyncio.Event()
         async def wait(_):entered.set();await asyncio.Event().wait()
         error=AIRequestError('model pending',kind='agy_model_unavailable')
         operation=AsyncMock(side_effect=error)
-        with patch('qwen_asr_app.agy_cli.asyncio.sleep',side_effect=wait):
+        with patch('sonalore_app.agy_cli.asyncio.sleep',side_effect=wait):
             task=asyncio.create_task(retry_model_start(operation))
             await asyncio.wait_for(entered.wait(),1);task.cancel()
             with self.assertRaises(asyncio.CancelledError):await task
@@ -349,7 +349,7 @@ class AGYCancellationTests(unittest.IsolatedAsyncioTestCase):
                                   stdout=SimpleNamespace(readline=readline),
                                   stderr=SimpleNamespace(read=AsyncMock(return_value=b'')),
                                   kill=Mock(), wait=AsyncMock())
-        with patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy'), patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(return_value=process)):
+        with patch('sonalore_app.agy_cli.executable', return_value='/test/agy'), patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', new=AsyncMock(return_value=process)):
             task = asyncio.create_task(request_text('测试', {}, {'cli_model': 'gemini-3.8-flash-high'}))
             await asyncio.wait_for(entered.wait(), 1)
             task.cancel()

@@ -1,8 +1,8 @@
 // 雨课堂习题 panel on the course page: bind via dropdown, one-click sync,
 // optional question browser. Talks only to /api/yuketang.
-import {notifier} from './notifications.js?v=20261129-notify';
+import {notifier} from './notifications.js?v=sonalore-rename-1';
 import {createVisiblePoll} from './visible-poll.js';
-import {esc, countsText, questionHtml, headerLine, bindView, currentCategory, hydrateImages, releaseImages} from './yuketang-render.js?v=20261028-ykt-5';
+import {esc, countsText, questionHtml, headerLine, bindView, currentCategory, hydrateImages, releaseImages} from './yuketang-render.js?v=sonalore-rename-1';
 
 const $ = id => document.getElementById(id);
 const STATUS = {running: '进行中', completed: '已完成', failed: '失败', login_required: '需要登录', interrupted: '已中断', partial: '部分完成'};
@@ -11,7 +11,7 @@ const state = {category: '', status: null, courses: {courses: []}, rebinding: fa
 let bindRender = {category: '', mode: '', markup: ''};
 
 async function api(path, body) {
-  const options = body === undefined ? {cache: 'no-store', headers: {'X-QwenASR-Client': 'course-files'}} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-QwenASR-Client': 'course-files'}, body: JSON.stringify(body)};
+  const options = body === undefined ? {cache: 'no-store', headers: {'X-SonaLore-Client': 'course-files'}} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-SonaLore-Client': 'course-files'}, body: JSON.stringify(body)};
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `请求失败（${response.status}）`);

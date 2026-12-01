@@ -1,5 +1,5 @@
 import { renderMarkdown } from "./markdown-reader.js?v=20261119-paper";
-import { createClassroomIntelligence } from "./classroom-intelligence.js?v=20261031-browser-fixes-1";
+import { createClassroomIntelligence } from "./classroom-intelligence.js?v=sonalore-rename-1";
 import {createVisiblePoll, classroomPanelVisible} from './visible-poll.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -364,7 +364,7 @@ export function createClassroomChat({ openSettings, toast }) {
   const conversationPoll = createVisiblePoll({run: refreshConversation,
     enabled: () => sessionId && classroomPanelVisible($('#chatPanel')),
     delay: () => loadedId !== sessionId || sessionActive || submitting.has(sessionId) || docFor(sessionId).running ? 4000 : 60000,
-    events: ['qwenasr:viewchange']});
+    events: ['sonalore:viewchange']});
   const refreshModelCatalog = () => {
     if (!document.hidden && settings?.provider.transport === "agy_cli" && Date.now() - modelsUpdatedAt >= 300000 &&
         (classroomPanelVisible($('#chatPanel')) || $('#settingsDialog')?.open)) void loadModels();

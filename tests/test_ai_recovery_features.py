@@ -11,20 +11,20 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import app
-from qwen_asr_app.ai import (
+from sonalore_app.ai import (
     AIRequestError,
     normalize_markdown_math,
     polish_timestamped_segments,
     polish_timestamped_segments_resilient,
     request_ai_json,
 )
-from qwen_asr_app.ai_secrets import AISecretStore
-from qwen_asr_app.batch_ai import build_note_summary
-from qwen_asr_app.live_session import TranscriptionSession
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
-from qwen_asr_app.context_budget import DEFAULT_CONTEXT_WINDOW, estimate_tokens
-from qwen_asr_app.review import due_summary_windows
-from qwen_asr_app.terminology import (
+from sonalore_app.ai_secrets import AISecretStore
+from sonalore_app.batch_ai import build_note_summary
+from sonalore_app.live_session import TranscriptionSession
+from sonalore_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.context_budget import DEFAULT_CONTEXT_WINDOW, estimate_tokens
+from sonalore_app.review import due_summary_windows
+from sonalore_app.terminology import (
     MAX_AI_GLOSSARY_TOKENS,
     asr_params_with_terminology,
     ai_terminology_context,
@@ -56,7 +56,7 @@ class RetryStormTests(unittest.TestCase):
             })
             record.save_metadata()
             with patch.object(app.recording_store, 'find', return_value=record), \
-                 patch('qwen_asr_app.transcription_assist.routes.active_candidates', return_value=[{'candidate_id': 'x'}]), \
+                 patch('sonalore_app.transcription_assist.routes.active_candidates', return_value=[{'candidate_id': 'x'}]), \
                  patch.object(app, 'ai_task_action', new=AsyncMock()) as action:
                 asyncio.run(app.queue_correction_verification(record.id))
             action.assert_not_awaited()
@@ -107,7 +107,7 @@ class CumulativeChainTests(unittest.IsolatedAsyncioTestCase):
             session = TranscriptionSession(
                 SimpleNamespace(send_json=AsyncMock()), SimpleNamespace(), store
             )
-            with patch("qwen_asr_app.live_session.summarize_transcript", new=AsyncMock()) as summarize:
+            with patch("sonalore_app.live_session.summarize_transcript", new=AsyncMock()) as summarize:
                 await session.run_periodic_summaries(
                     record,
                     {"summary_interval_minutes": 10, "ai": {"review_provider": {"context_window": 32768}}},
@@ -140,8 +140,8 @@ class SummaryFallbackTests(unittest.IsolatedAsyncioTestCase):
                 return {"summary": "## 知识点速览\n\n完整\n\n## 公式速览\n\n完整\n\n## 按时间展开\n\n完整"}
 
             with (
-                patch("qwen_asr_app.batch_ai.summarize_transcript", side_effect=summarize),
-                patch("qwen_asr_app.batch_ai.summarize_note_abstract", new=AsyncMock(return_value="短摘要")),
+                patch("sonalore_app.batch_ai.summarize_transcript", side_effect=summarize),
+                patch("sonalore_app.batch_ai.summarize_note_abstract", new=AsyncMock(return_value="短摘要")),
             ):
                 result = await build_note_summary(
                     record, {"ai": {"summary_provider": {"context_window": 131072}}}
@@ -157,13 +157,13 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
         segments=[{'id':1,'raw':'甲'},{'id':2,'raw':'乙'}]
         response={'blocks':[{'segment_ids':[1],'corrected':'甲','translation':'A'},
                             {'segment_ids':[2],'corrected':'乙','translation':'B'}]}
-        with patch('qwen_asr_app.ai.request_ai_json',new=AsyncMock(return_value=response)) as request:
+        with patch('sonalore_app.ai.request_ai_json',new=AsyncMock(return_value=response)) as request:
             result=await polish_timestamped_segments(segments,'Chinese',{'translation':'en','ai':{}},mode='global')
         self.assertEqual([b['translation'] for b in result],['A','B'])
         self.assertTrue(all(b['translation_target']=='English' for b in result))
         self.assertIn('translation',request.await_args.kwargs['instructions'])
         response['blocks'][1].pop('translation')
-        with patch('qwen_asr_app.ai.request_ai_json',new=AsyncMock(return_value=response)):
+        with patch('sonalore_app.ai.request_ai_json',new=AsyncMock(return_value=response)):
             with self.assertRaisesRegex(AIRequestError,'译文'):
                 await polish_timestamped_segments(segments,'Chinese',{'translation':'en','ai':{}},mode='global')
 
@@ -179,7 +179,7 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
             {"segment_ids": [13], "corrected": "无码间串扰"},
         ]}
         config = {"ai": {"review_provider": {"context_window": 32768}}}
-        with patch("qwen_asr_app.ai.request_ai_json", new=AsyncMock(return_value=response)):
+        with patch("sonalore_app.ai.request_ai_json", new=AsyncMock(return_value=response)):
             result = await polish_timestamped_segments(segments, "zh", config)
         self.assertEqual([item["segment_ids"] for item in result], [[11], [12], [13]])
 
@@ -187,7 +187,7 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
         segments = [{"id": 1, "raw": "甲"}, {"id": 2, "raw": "乙"}]
         response = {"blocks": [{"segment_ids": [1], "corrected": "甲"}]}
         config = {"ai": {"review_provider": {"context_window": 32768}}}
-        with patch("qwen_asr_app.ai.request_ai_json", new=AsyncMock(return_value=response)):
+        with patch("sonalore_app.ai.request_ai_json", new=AsyncMock(return_value=response)):
             with self.assertRaisesRegex(AIRequestError, "遗漏或重复"):
                 await polish_timestamped_segments(segments, "zh", config)
 
@@ -199,7 +199,7 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
                 raise AIRequestError("映射错误", kind="invalid_segment_mapping")
             return [{"segment_ids": [items[0]["id"]], "corrected": items[0]["raw"] + "。"}]
 
-        with patch("qwen_asr_app.ai.polish_timestamped_segments", side_effect=refine):
+        with patch("sonalore_app.ai.polish_timestamped_segments", side_effect=refine):
             result = await polish_timestamped_segments_resilient(
                 segments, "zh", {"ai_correction": True, "ai": {}}, mode="correction"
             )
@@ -214,10 +214,10 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
             return {"corrected": text}
 
         with (
-            patch("qwen_asr_app.ai.polish_timestamped_segments", new=AsyncMock(
+            patch("sonalore_app.ai.polish_timestamped_segments", new=AsyncMock(
                 side_effect=AIRequestError("片段长度太长", kind="input_too_long")
             )),
-            patch("qwen_asr_app.ai.polish_and_translate", side_effect=direct) as refine,
+            patch("sonalore_app.ai.polish_and_translate", side_effect=direct) as refine,
         ):
             result = await polish_timestamped_segments_resilient(
                 [segment], "zh", {"ai_correction": True, "ai": {}}, mode="correction"
@@ -230,7 +230,7 @@ class TimestampMappingTests(unittest.IsolatedAsyncioTestCase):
 class StructuredOutputRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def test_malformed_json_is_regenerated_once(self) -> None:
         with patch(
-            "qwen_asr_app.ai.request_ai_text",
+            "sonalore_app.ai.request_ai_text",
             new=AsyncMock(side_effect=['{"blocks":[{"segment_ids":[1] "corrected":"甲"}]}',
                                        '{"blocks":[{"segment_ids":[1],"corrected":"甲"}]}']),
         ) as request:
@@ -395,8 +395,8 @@ class RegionRetryTests(unittest.IsolatedAsyncioTestCase):
     """Google's 'User location is not supported' is retried every 3 min for 30 min."""
 
     async def run_job(self, outcomes):
-        from qwen_asr_app.agy_materials import _material_failure
-        from qwen_asr_app.storage import RecordingStore
+        from sonalore_app.agy_materials import _material_failure
+        from sonalore_app.storage import RecordingStore
         raw = tempfile.TemporaryDirectory()
         self.addCleanup(raw.cleanup)
         record = RecordingRecord(Path(raw.name), {
@@ -452,7 +452,7 @@ class RegionRetryTests(unittest.IsolatedAsyncioTestCase):
 class SummaryQueueTests(unittest.IsolatedAsyncioTestCase):
     async def test_summary_jobs_run_in_parallel_up_to_the_limit(self):
         import app
-        from qwen_asr_app.storage import RecordingStore
+        from sonalore_app.storage import RecordingStore
         raw = tempfile.TemporaryDirectory()
         self.addCleanup(raw.cleanup)
         store = RecordingStore.__new__(RecordingStore)
@@ -490,7 +490,7 @@ class SummaryQueueTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_summary_jobs_run_one_at_a_time_and_report_queue_position(self):
         import app
-        from qwen_asr_app.storage import RecordingStore
+        from sonalore_app.storage import RecordingStore
         raw = tempfile.TemporaryDirectory()
         self.addCleanup(raw.cleanup)
         store = RecordingStore.__new__(RecordingStore)

@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 import pymupdf as fitz
 
-from qwen_asr_app import review_scope
-from qwen_asr_app.review_materials import learning_scope_candidates, native_pages
+from sonalore_app import review_scope
+from sonalore_app.review_materials import learning_scope_candidates, native_pages
 from scripts.build_ai_friendly_pdf import add_cover
 
 

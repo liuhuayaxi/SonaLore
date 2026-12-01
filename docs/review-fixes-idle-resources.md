@@ -74,7 +74,7 @@
 
 ## Mac 上机验收
 
-先用 `stop_qwen_asr.command` 正常停止旧服务，再切换到 PR 分支，用 `start_qwen_asr.command` 启动并重新加载页面。存在未完成录音或任务时，先在页面暂停或完成相关操作。
+先用 `stop_sonalore.command` 正常停止旧服务，再切换到 PR 分支，用 `start_sonalore.command` 启动并重新加载页面。存在未完成录音或任务时，先在页面暂停或完成相关操作。
 
 1. **空闲与恢复。** 录制并转写一小段后暂停收音，保留页面打开，等待所有后台工作结束。在项目目录运行下面的采样命令。超过 30 秒空闲后应看到 `local_model_loaded=false`、`asr_worker_pid=null`；再次恢复转写应自动启动模型并正常出字。
 

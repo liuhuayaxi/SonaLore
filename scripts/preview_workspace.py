@@ -25,22 +25,22 @@ def main():
     # Paths and credentials from a shell must not select the formal installation.
     for name in tuple(os.environ):
         if ((name.startswith('AI_') or name.startswith('OPENAI_')) and ('KEY' in name or 'TOKEN' in name)) or name in {
-            'QWEN_ASR_STORAGE_ROOT', 'QWEN_ASR_SETTINGS_PATH', 'QWEN_ASR_LEGACY_RECORDINGS_DIR',
+            'SONALORE_STORAGE_ROOT', 'SONALORE_SETTINGS_PATH', 'SONALORE_LEGACY_RECORDINGS_DIR',
         }:
             os.environ.pop(name, None)
-    os.environ['QWEN_ASR_DATA_DIR'] = str(preview)
-    os.environ['QWEN_ASR_PREVIEW'] = '1'
-    os.environ['QWEN_ASR_CLASSROOM_EDITION'] = '1'
-    os.environ['QWEN_ASR_PORT'] = str(args.port)
-    os.environ['QWEN_ASR_INSTANCE'] = 'course-workspace-preview'
+    os.environ['SONALORE_DATA_DIR'] = str(preview)
+    os.environ['SONALORE_PREVIEW'] = '1'
+    os.environ['SONALORE_CLASSROOM_EDITION'] = '1'
+    os.environ['SONALORE_PORT'] = str(args.port)
+    os.environ['SONALORE_INSTANCE'] = 'course-workspace-preview'
     if args.model_path:
-        os.environ['QWEN_ASR_MODEL_PATH'] = str(Path(args.model_path).expanduser().resolve())
-    elif not os.getenv('QWEN_ASR_MODEL_PATH'):
+        os.environ['SONALORE_MODEL_PATH'] = str(Path(args.model_path).expanduser().resolve())
+    elif not os.getenv('SONALORE_MODEL_PATH'):
         try:
             common = Path(subprocess.check_output(['git','rev-parse','--git-common-dir'],cwd=root,text=True).strip())
             if not common.is_absolute(): common=root/common
             model=common.resolve().parent/'models/Qwen3-ASR-1.7B-MLX-bf16'
-            if model.is_dir(): os.environ['QWEN_ASR_MODEL_PATH']=str(model)
+            if model.is_dir(): os.environ['SONALORE_MODEL_PATH']=str(model)
         except (OSError,subprocess.CalledProcessError):
             pass
     os.chdir(root)

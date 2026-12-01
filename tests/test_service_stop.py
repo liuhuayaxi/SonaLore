@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from qwen_asr_app import service_control as control
+from sonalore_app import service_control as control
 
 
 class ProcessStopTests(unittest.TestCase):
@@ -32,7 +32,7 @@ time.sleep(60)
 ''')
             token = 'synthetic-stop-instance'
             process = subprocess.Popen([sys.executable, '-m', 'uvicorn', 'app:app', '--host',
-                '127.0.0.1', '--port', str(control.PORT)], cwd=raw, env={**os.environ, 'QWEN_ASR_INSTANCE': token},
+                '127.0.0.1', '--port', str(control.PORT)], cwd=raw, env={**os.environ, 'SONALORE_INSTANCE': token},
                 stdout=subprocess.PIPE, text=True, start_new_session=True)
             child = int(process.stdout.readline())
             try:
@@ -106,7 +106,7 @@ class RequestStopTests(unittest.IsolatedAsyncioTestCase):
         import app
         service = app.smartclass_service
         queue = {'paused': False, 'items': [{'group': {'id': 'A'}, 'state': 'running'}]}
-        with patch.dict(os.environ, {'QWEN_ASR_INSTANCE': 'test-stop'}), \
+        with patch.dict(os.environ, {'SONALORE_INSTANCE': 'test-stop'}), \
                 patch.object(app.model_manager, 'active_jobs', 1), \
                 patch.object(app, 'service_draining', False), \
                 patch.object(app.library_watch, 'draining', False), \
@@ -116,7 +116,7 @@ class RequestStopTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url=control.BASE_URL) as client:
                 denied = await client.post('/api/service/request-stop')
                 self.assertEqual(denied.status_code, 403)
-                response = await client.post('/api/service/request-stop', headers={'X-QwenASR-Control': 'test-stop'})
+                response = await client.post('/api/service/request-stop', headers={'X-SonaLore-Control': 'test-stop'})
             self.assertEqual(response.status_code, 200)
             self.assertTrue(app.service_draining)
             self.assertTrue(service.service_draining)

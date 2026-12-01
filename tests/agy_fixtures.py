@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 
 @contextmanager
-def available_material_sandbox(module='qwen_asr_app.agy_materials'):
+def available_material_sandbox(module='sonalore_app.agy_materials'):
     # Replacing the module's sys/shutil references does not change the host
     # interpreter platform or subprocess behavior for unrelated tests.
     with patch(module + '.sys', SimpleNamespace(platform='darwin')), \

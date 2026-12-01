@@ -4,9 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from fastapi import FastAPI,HTTPException
 from fastapi.testclient import TestClient
-from qwen_asr_app.transcription_assist.routes import transcription_assist_router,active_candidates
-from qwen_asr_app.note_content import transcript_blocks
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.transcription_assist.routes import transcription_assist_router,active_candidates
+from sonalore_app.note_content import transcript_blocks
+from sonalore_app.storage import RecordingRecord
 
 
 class CorrectionDecisionTests(unittest.TestCase):

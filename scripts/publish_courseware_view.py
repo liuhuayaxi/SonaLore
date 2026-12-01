@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from qwen_asr_app.courseware_publish import publish_courseware_view  # noqa: E402
+from sonalore_app.courseware_publish import publish_courseware_view  # noqa: E402
 
 
 def main():
@@ -32,7 +32,7 @@ def main():
     parser.add_argument('--sharingnotes', default=os.environ.get('SHARINGNOTES_DIR') or str(ROOT.parent / 'sharingnotes'))
     parser.add_argument('--stage', default='', help='sync_site snapshot directory; skips the git commit')
     parser.add_argument('--assets', default='', help='prepared-assets.json from sync_site')
-    parser.add_argument('--links', default='', help='section-page-links directory; defaults to QwenASR private data')
+    parser.add_argument('--links', default='', help='section-page-links directory; defaults to SonaLore private data')
     parser.add_argument('--no-commit', action='store_true')
     parser.add_argument('--no-push', action='store_true')
     parser.add_argument('--dry-run', action='store_true')
@@ -42,8 +42,8 @@ def main():
     if not (sharing / 'docs' / 'data').is_dir():
         raise SystemExit(f'没有找到 sharingnotes 数据目录：{sharing / "docs" / "data"}')
     if args.dry_run:
-        from qwen_asr_app import section_pages as sp
-        from qwen_asr_app.courseware_publish import export_page_links
+        from sonalore_app import section_pages as sp
+        from sonalore_app.courseware_publish import export_page_links
         data = Path(args.stage) if args.stage else sharing / 'docs' / 'data'
         result, report = export_page_links(links_dir or sp.LINKS, data, sp.enabled())
         for row in report:

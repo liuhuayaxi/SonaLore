@@ -12,9 +12,9 @@ from unittest.mock import AsyncMock, patch
 import numpy as np
 
 import app
-from qwen_asr_app.model_runtime import ModelManager
-from qwen_asr_app.note_content import transcript_blocks
-from qwen_asr_app.course_stream import CourseStreamJob
+from sonalore_app.model_runtime import ModelManager
+from sonalore_app.note_content import transcript_blocks
+from sonalore_app.course_stream import CourseStreamJob
 from tests.test_course_stream import make_record, until
 from tests.test_live_recovery import live_record, store_for
 from tests.test_reader_pipeline import record_at
@@ -40,7 +40,7 @@ class ModelLifetimeTests(unittest.IsolatedAsyncioTestCase):
                 with patch.object(app, 'model_manager', manager), \
                      patch.object(app, 'decode_audio_file', return_value=np.zeros(16000)), \
                      patch.object(app, 'vad_split_ranges', return_value=[(0, 16000)]), \
-                     patch('qwen_asr_app.batch_pipeline.correct_batch_segment', correct), \
+                     patch('sonalore_app.batch_pipeline.correct_batch_segment', correct), \
                      patch.object(app, 'global_rewrite_events', rewrite):
                     async def collect():
                         return [json.loads(event) async for event in app.batch_transcription_stream(
@@ -85,7 +85,7 @@ class ModelLifetimeTests(unittest.IsolatedAsyncioTestCase):
                 segment.update(corrected='精修文字', ai_pending=False)
                 return segment
             busy = set()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', correct):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', correct):
                 job = CourseStreamJob(record, {'ai_correction': True}, manager, busy)
                 job.start()
                 try:
@@ -118,7 +118,7 @@ class ModelLifetimeTests(unittest.IsolatedAsyncioTestCase):
             async def correct(*args):
                 started.set()
                 await asyncio.Event().wait()
-            with patch('qwen_asr_app.batch_pipeline.correct_batch_segment', correct):
+            with patch('sonalore_app.batch_pipeline.correct_batch_segment', correct):
                 job = CourseStreamJob(record, {'ai_correction': True}, manager, set())
                 job.start()
                 await job.accept(0, bytes(3 * 16000 * 2), {})

@@ -10,9 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import app
-from qwen_asr_app.ai import AIRequestError, request_ai_text
-from qwen_asr_app.ai_activity import track_ai_activity, track_ai_request, task_ai_activity, report_ai_activity
-from qwen_asr_app.agy_cli import request_text
+from sonalore_app.ai import AIRequestError, request_ai_text
+from sonalore_app.ai_activity import track_ai_activity, track_ai_request, task_ai_activity, report_ai_activity
+from sonalore_app.agy_cli import request_text
 from tests.test_reader_pipeline import record_at
 from tests.test_live_recovery import store_for
 
@@ -39,7 +39,7 @@ def event(child, data):
 
 class ActivityTests(unittest.IsolatedAsyncioTestCase):
     def test_finished_output_is_not_counted_as_current_request_output(self):
-        with patch('qwen_asr_app.ai_activity.time.monotonic',return_value=100) as clock,track_ai_activity('stages'):
+        with patch('sonalore_app.ai_activity.time.monotonic',return_value=100) as clock,track_ai_activity('stages'):
             with track_ai_request():report_ai_activity('receiving',output_chars=90000)
             clock.return_value=200
             with track_ai_request():
@@ -52,12 +52,12 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(task_ai_activity('stages')['current_output_chars'],50)
 
     def setUp(self):
-        fixture = patch('qwen_asr_app.agy_cli.executable', return_value='/test/agy')
+        fixture = patch('sonalore_app.agy_cli.executable', return_value='/test/agy')
         fixture.start()
         self.addCleanup(fixture.stop)
 
     def test_a_new_connection_does_not_reset_a_silent_output_streams_age(self):
-        with patch('qwen_asr_app.ai_activity.time.monotonic', return_value=100) as clock, \
+        with patch('sonalore_app.ai_activity.time.monotonic', return_value=100) as clock, \
              track_ai_activity('ages'), track_ai_request():
             report_ai_activity('receiving', output_chars=10)
             clock.return_value = 120
@@ -70,7 +70,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stream_updates_are_visible_before_result_and_counts_do_not_double(self):
         child = process()
-        with patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', return_value=child), \
+        with patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', return_value=child), \
              track_ai_activity('synthetic'):
             request = asyncio.create_task(request_ai_text(instructions='synthetic', payload={},
                 config=CONFIG, mode='correction', max_output_tokens=100))
@@ -101,7 +101,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_parallel_requests_share_counts_and_queued_work_does_not_hide_output(self):
         first, second = process(), process()
-        with patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', side_effect=[first, second]), \
+        with patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', side_effect=[first, second]), \
              track_ai_activity('parallel'):
             def request():
                 return asyncio.create_task(request_ai_text(instructions='synthetic', payload={},
@@ -130,7 +130,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         child.stdin.drain = AsyncMock(side_effect=BrokenPipeError)
         event(child, {'event': 'result', 'result': {'status': 'FAILED', 'error': 'not logged in'}})
         child.stdout.feed_eof()
-        with patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', return_value=child):
+        with patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', return_value=child):
             with self.assertRaises(AIRequestError) as caught:
                 await request_text('synthetic', {}, PROVIDER)
         self.assertEqual(caught.exception.kind, 'provider_auth')
@@ -140,7 +140,7 @@ class ActivityTests(unittest.IsolatedAsyncioTestCase):
         child = process()
         child.stdout.feed_data(b'diagnostic\n[]\n{"event":"unknown","text":"secret"}\n')
         child.stdout.set_exception(ValueError('stream read failed'))
-        with patch('qwen_asr_app.agy_cli.asyncio.create_subprocess_exec', return_value=child), \
+        with patch('sonalore_app.agy_cli.asyncio.create_subprocess_exec', return_value=child), \
              track_ai_activity('failure'), track_ai_request():
             with self.assertRaisesRegex(ValueError, 'stream read failed'):
                 await request_text('synthetic', {}, PROVIDER)

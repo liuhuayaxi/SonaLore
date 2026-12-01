@@ -6,8 +6,8 @@ from unittest.mock import patch
 import pymupdf
 from PIL import Image, ImageDraw
 
-from qwen_asr_app.vga_filter import classify_page, filter_slides, write_filtered_pdf
-from qwen_asr_app.vga_slides import ExtractionCancelled, Slide
+from sonalore_app.vga_filter import classify_page, filter_slides, write_filtered_pdf
+from sonalore_app.vga_slides import ExtractionCancelled, Slide
 
 
 def fixture(kind='slide'):
@@ -88,12 +88,12 @@ class VGAFilterTests(unittest.TestCase):
 
     def test_smoothing_sections_and_overlay(self):
         slides = self.slides([fixture('document'), fixture(), fixture(), fixture('document'), fixture('junk')])
-        with patch('qwen_asr_app.vga_filter.comparison_metrics', return_value=(1, 1, 1)):
+        with patch('sonalore_app.vga_filter.comparison_metrics', return_value=(1, 1, 1)):
             result = filter_slides(slides)
         self.assertEqual([p.kind for p in result.pages], ['document'] * 4)
         self.assertEqual(result.decisions[-1]['reason'], 'junk')
         slide = Slide(10, 20, 22, 22, slides[1].image_path)
-        with patch('qwen_asr_app.vga_filter.comparison_metrics', return_value=(1, 1, 1)):
+        with patch('sonalore_app.vga_filter.comparison_metrics', return_value=(1, 1, 1)):
             result = filter_slides([*slides, slide])
         self.assertEqual(result.pages[0].kind, 'slide')
         output = self.root / 'sections.pdf'

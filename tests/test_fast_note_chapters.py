@@ -8,11 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from qwen_asr_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
+from sonalore_app.note_legacy import LEGACY_NOTE_PDF_FIELDS
 
-from qwen_asr_app import fast_note
-from qwen_asr_app.chapter_routes import apply_manual_chapter
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app import fast_note
+from sonalore_app.chapter_routes import apply_manual_chapter
+from sonalore_app.storage import RecordingRecord
 
 
 class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
@@ -41,13 +41,13 @@ class FastNoteChapterTests(unittest.IsolatedAsyncioTestCase):
         self.writer = AsyncMock(return_value='## 光吸收与探测\n\n半导体吸收入射光并产生光生载流子。')
         self.collect = Mock(side_effect=collect)
         for context in (
-            patch('qwen_asr_app.course_files.CourseFiles.list', return_value=[
+            patch('sonalore_app.course_files.CourseFiles.list', return_value=[
                 {'id': 'slides', 'name': '课件.pdf', 'sha256': 'original'}]),
-            patch('qwen_asr_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])),
+            patch('sonalore_app.batch_ai._yuketang_questions', AsyncMock(return_value=[])),
             patch.object(fast_note, 'collect', self.collect),
             patch.object(fast_note.review_scope, 'prepare', AsyncMock(return_value={'enabled': False})),
             patch.object(fast_note, 'request_ai_text', self.writer),
-            patch('qwen_asr_app.chapters._course_originals', side_effect=AssertionError('must reuse lesson package')),
+            patch('sonalore_app.chapters._course_originals', side_effect=AssertionError('must reuse lesson package')),
         ):
             context.start()
             self.addCleanup(context.stop)

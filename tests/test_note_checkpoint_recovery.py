@@ -9,11 +9,11 @@ import unittest
 from unittest.mock import AsyncMock, patch
 
 import app
-from qwen_asr_app import storage
-from qwen_asr_app.durable import atomic_json
-from qwen_asr_app.note_checkpoints import checkpoint_draft
-from qwen_asr_app.note_runtime import stage
-from qwen_asr_app.storage import RecordingRecord, RecordingStore
+from sonalore_app import storage
+from sonalore_app.durable import atomic_json
+from sonalore_app.note_checkpoints import checkpoint_draft
+from sonalore_app.note_runtime import stage
+from sonalore_app.storage import RecordingRecord, RecordingStore
 from tests.test_live_recovery import store_for
 
 

@@ -1,8 +1,8 @@
 import tests.isolation  # noqa: F401: prevents private-library/network access
 import unittest
 
-from qwen_asr_app.transcription_assist.validation import correction_risks, protect_correction
-from qwen_asr_app.transcription_assist.service import select_terms
+from sonalore_app.transcription_assist.validation import correction_risks, protect_correction
+from sonalore_app.transcription_assist.service import select_terms
 
 
 class EvidenceAssistanceTests(unittest.TestCase):

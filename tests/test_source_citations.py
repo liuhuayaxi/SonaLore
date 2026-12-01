@@ -1,6 +1,6 @@
 import unittest
 
-from qwen_asr_app.note_runtime import timestamp_references
+from sonalore_app.note_runtime import timestamp_references
 
 BLOCKS = [{'start': i * 60.0, 'end': i * 60.0 + 59} for i in range(20)]
 

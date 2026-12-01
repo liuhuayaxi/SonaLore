@@ -101,20 +101,22 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 **主服务：** macOS（Apple Silicon） · **远程推理节点：** Windows / Linux
 
-从源码启动：
+安装 [uv](https://docs.astral.sh/uv/)，然后在任意检出目录从源码启动：
 
 ```bash
 git clone https://github.com/liuhuayaxi/SonaLore.git
 cd SonaLore
-./start_qwen_asr.command
+./start_sonalore.command
 ```
 
 打开 **[http://127.0.0.1:8765](http://127.0.0.1:8765)**，即可进入工作台。也可以直接双击启动脚本。
 
+应用默认将配置、模型和私有状态保存在检出目录中。资料库可在设置中选择；远程推理默认关闭，如需启用，请填写自己的网关地址。
+
 启动器检查所需依赖。首次使用本地 ASR 时，按需准备模型：
 
 ```bash
-.venv/bin/python -m qwen_asr_app.model_setup prepare
+.venv/bin/python -m sonalore_app.model_setup prepare
 ```
 
 基础录音和本地语音转写不需要 AI API Key。在设置中配置文本 AI 服务即可启用精修、总结和课堂问答；文档识别所需的 MinerU 4 可通过 `scripts/install_mineru4.command` 安装。
@@ -122,11 +124,13 @@ cd SonaLore
 <details>
 <summary><b>停止服务、远程推理与高级配置</b></summary>
 
-- 停止服务：`./stop_qwen_asr.command`。
+- 停止服务：`./stop_sonalore.command`。
 - 工作台、课程回放与任务 API 共用 8765 端口。
 - 在设置中选择本地 ASR 或可选 Windows / Linux 推理节点。远程节点不是完整的 Windows 桌面客户端。
 - 本地 ASR 使用 MLX 和 Apple Silicon GPU，目前不支持 Apple Neural Engine 推理或自动说话人分离。
 - AI 支持 OpenAI Responses / Chat Completions 兼容接口及可选 AGY CLI。详情见[智能课堂使用与恢复](docs/智能课堂-使用与恢复.md)。
+
+从旧版升级时，先用旧版停止脚本关闭服务，保留原检出中的 `local-data/`、`app-settings.json`、`models/` 和录音目录，再用新脚本启动。如果移动了检出目录，请同步更新配置中指向该目录的绝对路径和启动快捷方式。新配置使用 `SONALORE_*` 和 `X-SonaLore-Client`；旧环境变量、请求头和课程资料元数据仍可读取。浏览器在同一个服务地址上会保留原来的草稿和偏好。
 
 </details>
 
@@ -171,7 +175,7 @@ flowchart LR
 ```text
 SonaLore/
 ├── app.py             # 应用入口与任务编排
-├── qwen_asr_app/      # ASR、AI、知识检索与数据管理
+├── sonalore_app/      # ASR、AI、知识检索与数据管理
 ├── ai-infer-node/     # 远程推理节点
 ├── static/            # Web 工作台
 ├── scripts/           # 启动、模型和维护工具

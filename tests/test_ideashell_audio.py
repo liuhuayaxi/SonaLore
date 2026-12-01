@@ -12,9 +12,9 @@ import httpx
 from tests import isolation  # noqa: F401  # Must precede application imports.
 
 import app
-from qwen_asr_app.ideashell_attachments import audio_attachment_arguments, audio_attachment_arguments_many, audio_file_metadata
-from qwen_asr_app.note_content import compose_push, compose_push_part
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.ideashell_attachments import audio_attachment_arguments, audio_attachment_arguments_many, audio_file_metadata
+from sonalore_app.note_content import compose_push, compose_push_part
+from sonalore_app.storage import RecordingRecord
 
 
 AUDIO_SCHEMA = {

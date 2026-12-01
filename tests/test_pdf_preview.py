@@ -11,9 +11,9 @@ from unittest.mock import AsyncMock, patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.course_file_routes import CourseFileAPI
-from qwen_asr_app.note_library import NoteLibrary, note_library_router
-from qwen_asr_app.pdf_preview import open_pdf_in_chrome
+from sonalore_app.course_file_routes import CourseFileAPI
+from sonalore_app.note_library import NoteLibrary, note_library_router
+from sonalore_app.pdf_preview import open_pdf_in_chrome
 
 
 class ChromePdfTests(unittest.TestCase):
@@ -21,8 +21,8 @@ class ChromePdfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / '课程 名称 $(literal).pdf'
             path.write_bytes(b'%PDF-fixture')
-            with patch('qwen_asr_app.pdf_preview.sys.platform', 'darwin'), \
-                 patch('qwen_asr_app.pdf_preview.subprocess.run') as run:
+            with patch('sonalore_app.pdf_preview.sys.platform', 'darwin'), \
+                 patch('sonalore_app.pdf_preview.subprocess.run') as run:
                 result = open_pdf_in_chrome(path)
             self.assertTrue(result['opened'])
             self.assertEqual(run.call_args.args[0], ['/usr/bin/open', '-a', 'Google Chrome', str(path.resolve())])
@@ -32,14 +32,14 @@ class ChromePdfTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw) / 'note.txt'
             path.write_text('fixture')
-            with patch('qwen_asr_app.pdf_preview.subprocess.run') as run:
+            with patch('sonalore_app.pdf_preview.subprocess.run') as run:
                 with self.assertRaises(ValueError): open_pdf_in_chrome(path)
                 with self.assertRaises(OSError): open_pdf_in_chrome(Path(raw) / 'absent.pdf')
                 run.assert_not_called()
             pdf = path.with_suffix('.pdf')
             pdf.write_bytes(b'%PDF-fixture')
-            with patch('qwen_asr_app.pdf_preview.sys.platform', 'darwin'), \
-                 patch('qwen_asr_app.pdf_preview.subprocess.run', side_effect=subprocess.CalledProcessError(1, 'open')):
+            with patch('sonalore_app.pdf_preview.sys.platform', 'darwin'), \
+                 patch('sonalore_app.pdf_preview.subprocess.run', side_effect=subprocess.CalledProcessError(1, 'open')):
                 with self.assertRaisesRegex(ValueError, 'Chrome'):
                     open_pdf_in_chrome(pdf)
 
@@ -60,8 +60,8 @@ class PdfPreviewRoutes(unittest.IsolatedAsyncioTestCase):
             api.store.shared_store.cache.clear()
             service = FastAPI()
             service.include_router(api.router)
-            headers = {'X-QwenASR-Client': 'course-files', 'Origin': 'http://test'}
-            with patch('qwen_asr_app.pdf_preview.open_pdf_in_chrome', return_value={'opened': True, 'browser': 'chrome'}) as opened:
+            headers = {'X-SonaLore-Client': 'course-files', 'Origin': 'http://test'}
+            with patch('sonalore_app.pdf_preview.open_pdf_in_chrome', return_value={'opened': True, 'browser': 'chrome'}) as opened:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
                     denied = await client.post(f'/api/course-files/{item["id"]}/open-pdf', json={'category': '课程'})
                     self.assertEqual(denied.status_code, 403)
@@ -77,14 +77,14 @@ class PdfPreviewRoutes(unittest.IsolatedAsyncioTestCase):
             root = Path(raw).resolve()
             settings = SimpleNamespace(storage_root=root / 'library', categories=['课程'])
             recordings = SimpleNamespace(list_records=lambda: [])
-            with patch('qwen_asr_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
+            with patch('sonalore_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
                 library = NoteLibrary(settings, recordings)
             upload = root / 'review.pdf'
             upload.write_bytes(b'%PDF-review')
             note = library.add('课程', '外部复习', upload.name, [], upload)
             service = FastAPI()
             service.include_router(note_library_router(settings, recordings, library=library))
-            with patch('qwen_asr_app.pdf_preview.open_pdf_in_chrome', return_value={'opened': True, 'browser': 'chrome'}) as opened:
+            with patch('sonalore_app.pdf_preview.open_pdf_in_chrome', return_value={'opened': True, 'browser': 'chrome'}) as opened:
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
                     response = await client.post(f'/api/notes/{note["id"]}/open-pdf')
                     self.assertEqual(response.status_code, 200, response.text)

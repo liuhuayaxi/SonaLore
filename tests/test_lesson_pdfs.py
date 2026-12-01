@@ -9,10 +9,10 @@ import unittest
 from unittest.mock import patch
 
 import app
-from qwen_asr_app.lesson_pdfs import lesson_pdfs
-from qwen_asr_app.drive_backup import inventory, DEFAULTS
-from qwen_asr_app.note_library import NoteLibrary
-from qwen_asr_app.storage import RecordingRecord
+from sonalore_app.lesson_pdfs import lesson_pdfs
+from sonalore_app.drive_backup import inventory, DEFAULTS
+from sonalore_app.note_library import NoteLibrary
+from sonalore_app.storage import RecordingRecord
 
 
 class LessonPdfTests(unittest.IsolatedAsyncioTestCase):
@@ -23,7 +23,7 @@ class LessonPdfTests(unittest.IsolatedAsyncioTestCase):
         settings = SimpleNamespace(storage_root=root / 'library', categories=['课程'])
         recordings = SimpleNamespace(list_records=lambda: [record])
         self.record = record
-        with patch('qwen_asr_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
+        with patch('sonalore_app.note_library.NOTE_STATE_PATH', root / 'catalog.json'):
             return NoteLibrary(settings, recordings)
 
     async def test_linked_pdf_lives_in_lesson_and_downloads_without_material_catalog_entry(self):

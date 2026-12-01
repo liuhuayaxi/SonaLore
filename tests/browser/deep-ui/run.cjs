@@ -56,7 +56,7 @@ test('03-retry-failed-honors-course',async t=>{await t.filter('',COURSE_A);await
 require('./task-cases.cjs')({test,assert,task,data,COURSE_A,COURSE_B});
 require('./component-cases.cjs')({test,assert,task,data,COURSE_A,COURSE_B});
 require('./lifecycle-cases.cjs')({test,assert,task,COURSE_A});
-async function main(){browser=await chromium.launch({headless:true,executablePath:process.env.QWEN_ASR_BROWSER_EXECUTABLE||undefined,args:['--no-sandbox']});const results=[];
+async function main(){browser=await chromium.launch({headless:true,executablePath:process.env.SONALORE_BROWSER_EXECUTABLE||undefined,args:['--no-sandbox']});const results=[];
  for(const item of tests.filter(t=>!select||new RegExp(select).test(t.name))){let t,error;const started=Date.now();try{t=await setup(item.options);await item.fn(t);assert.deepEqual(t.errors,[],'browser script errors');assert.deepEqual(t.network,[],'offline acceptance made a network request');}catch(e){error=e.stack||String(e)}
   const result={name:item.name,surface:item.options.component?'isolated-native-'+item.options.component+'-panel':'complete-task-page',passed:!error,duration_ms:Date.now()-started,...(error?{error}:{})};results.push(result);console.log((error?'FAIL ':'PASS ')+item.name+' '+result.duration_ms+'ms');if(error)console.log(error.split('\n').slice(0,5).join('\n'));fs.writeFileSync(path.join(out,'cases-progress.json'),JSON.stringify(results,null,2));
   if(t){await t.p.screenshot({path:path.join(out,item.name+'.png'),fullPage:false});fs.writeFileSync(path.join(out,item.name+'.requests.json'),JSON.stringify({requests:await t.requests(),steps:t.steps,errors:t.errors,network:t.network},null,2));await t.context.tracing.stop({path:path.join(out,item.name+'.trace.zip')});await t.context.close();}

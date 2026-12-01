@@ -11,8 +11,8 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI
 
-from qwen_asr_app.course_file_routes import CourseFileAPI
-from qwen_asr_app.courseware_auto import AutoSettings, CoursewareAuto, suggest_lessons
+from sonalore_app.course_file_routes import CourseFileAPI
+from sonalore_app.courseware_auto import AutoSettings, CoursewareAuto, suggest_lessons
 
 PDF = b'%PDF-1.4\n%%EOF\n'
 
@@ -52,9 +52,9 @@ class AutoTests(unittest.IsolatedAsyncioTestCase):
         service = FastAPI()
         service.include_router(self.api.router)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test',
-                                       headers={'X-QwenASR-Client': 'course-files', 'Origin': 'http://test'})
+                                       headers={'X-SonaLore-Client': 'course-files', 'Origin': 'http://test'})
         self.addAsyncCleanup(self.client.aclose)
-        env = patch.dict('os.environ', {'QWEN_ASR_AUTO_CONVERT': '1'})
+        env = patch.dict('os.environ', {'SONALORE_AUTO_CONVERT': '1'})
         env.start(); self.addCleanup(env.stop)
         local = patch.object(CoursewareAuto, 'local_provider', lambda self: True)
         local.start(); self.addCleanup(local.stop)
@@ -89,7 +89,7 @@ class AutoTests(unittest.IsolatedAsyncioTestCase):
         await self.upload('b.pdf', PDF + b'b'); await self.settle()
         self.assertEqual(self.started, [])
         await self.client.post('/api/course-files/auto-settings', json={'auto_convert_new_materials': True})
-        with patch.dict('os.environ', {'QWEN_ASR_AUTO_CONVERT': '0'}):
+        with patch.dict('os.environ', {'SONALORE_AUTO_CONVERT': '0'}):
             self.assertFalse((await self.client.get('/api/course-files/auto-settings')).json()['enabled'])
             await self.upload('c.pdf', PDF + b'c'); await self.settle()
         self.assertEqual(self.started, [])

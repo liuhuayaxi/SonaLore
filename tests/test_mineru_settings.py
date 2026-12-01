@@ -7,14 +7,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
-from qwen_asr_app.mineru_settings import DEFAULT_MINERU_SETTINGS, MinerUSettings, normalize_mineru_settings, runtime_info
-from qwen_asr_app.pdf_jobs import PDFJobs
-from qwen_asr_app.pdf_ai import _mineru_progress
-from qwen_asr_app.course_file_routes import CourseFileAPI, backup_previous_conversion, needs_mineru_upgrade
-from qwen_asr_app.course_file_conversion import ENGINE
-from qwen_asr_app.course_file_conversion import _copy_file_retry
-from qwen_asr_app.course_files import digest_file
-from qwen_asr_app.shared_files import legacy_output_key
+from sonalore_app.mineru_settings import DEFAULT_MINERU_SETTINGS, MinerUSettings, normalize_mineru_settings, runtime_info
+from sonalore_app.pdf_jobs import PDFJobs
+from sonalore_app.pdf_ai import _mineru_progress
+from sonalore_app.course_file_routes import CourseFileAPI, backup_previous_conversion, needs_mineru_upgrade
+from sonalore_app.course_file_conversion import ENGINE
+from sonalore_app.course_file_conversion import _copy_file_retry
+from sonalore_app.course_files import digest_file
+from sonalore_app.shared_files import legacy_output_key
 
 
 class SettingsTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             source = root / '旧版(AI).pdf'; source.write_bytes(b'old-result')
-            with patch('qwen_asr_app.course_file_routes.PRIVATE_ROOT', root / 'private'):
+            with patch('sonalore_app.course_file_routes.PRIVATE_ROOT', root / 'private'):
                 backup = backup_previous_conversion(source, '测试课程', {'id': 'abc', 'name': '课件.pdf',
                     'conversion': {'engine': 'mineru-hybrid-ocr-v1'}})
             self.assertEqual(backup.read_bytes(), b'old-result')
@@ -48,7 +48,7 @@ class SettingsTests(unittest.TestCase):
                 if calls['count'] == 1:
                     raise OSError(11, 'Resource deadlock avoided')
                 Path(dst).write_bytes(Path(src).read_bytes())
-            with patch('qwen_asr_app.course_file_conversion.shutil.copyfile', side_effect=copy):
+            with patch('sonalore_app.course_file_conversion.shutil.copyfile', side_effect=copy):
                 _copy_file_retry(source, destination)
             self.assertEqual(destination.read_bytes(), b'pdf')
             self.assertEqual(calls['count'], 2)
@@ -76,7 +76,7 @@ class SettingsTests(unittest.TestCase):
 
     def test_node_and_local_progress_parsers_match(self):
         root = Path(__file__).resolve().parents[1]
-        self.assertEqual((root/'qwen_asr_app/mineru_progress.py').read_bytes(),
+        self.assertEqual((root/'sonalore_app/mineru_progress.py').read_bytes(),
                          (root/'ai-infer-node/client/mineru_progress.py').read_bytes())
 
     def test_all_tiers_round_trip_and_invalid_values_preserve_saved_file(self):
@@ -119,23 +119,23 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
             old = normalize_mineru_settings({'tier': 'basic'})
             new = normalize_mineru_settings({'tier': 'advanced'})
             with patch.object(jobs, 'save'), patch.object(jobs, 'schedule'), \
-                 patch('qwen_asr_app.pdf_jobs.find_mineru_binary', return_value=Path('/fake/mineru-kit')), \
-                 patch('qwen_asr_app.pdf_jobs.mineru_settings.read', return_value=old):
+                 patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/fake/mineru-kit')), \
+                 patch('sonalore_app.pdf_jobs.mineru_settings.read', return_value=old):
                 result = jobs.start([str(source)])
                 self.assertEqual(result['mineru_settings'], old)
             job = jobs.jobs[result['id']]
             output = Path(raw) / 'sample(AI).pdf'
             output.write_bytes(b'%PDF-generated')
             with patch.object(jobs, 'save'), \
-                 patch('qwen_asr_app.pdf_jobs.conversion_worker', new_callable=AsyncMock, return_value=output) as worker, \
-                 patch('qwen_asr_app.pdf_jobs.mineru_settings.read', return_value=new):
+                 patch('sonalore_app.pdf_jobs.conversion_worker', new_callable=AsyncMock, return_value=output) as worker, \
+                 patch('sonalore_app.pdf_jobs.mineru_settings.read', return_value=new):
                 await jobs.run(job, __import__('threading').Event())
                 self.assertEqual(worker.call_args.kwargs['settings'], old)
             output.unlink()
             job['files'][0]['status'] = 'error'
             job['status'] = 'failed'
             with patch.object(jobs, 'save'), patch.object(jobs, 'schedule'), \
-                 patch('qwen_asr_app.pdf_jobs.mineru_settings.read', return_value=new):
+                 patch('sonalore_app.pdf_jobs.mineru_settings.read', return_value=new):
                 updated = jobs.action(job['id'], 'retry')
             self.assertEqual(updated['mineru_settings'], old)
 
@@ -153,10 +153,10 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
             api.store.file.side_effect = lambda category, ident, *variant: (item, output if variant else source)
             api.store.get.return_value = (item, Path(raw))
             api.run_conversion = AsyncMock()
-            with patch('qwen_asr_app.course_file_routes.mineru_settings.read', return_value=old), patch('qwen_asr_app.inference_providers.runtime_fingerprint', return_value='verified-local-fixture'):
+            with patch('sonalore_app.course_file_routes.mineru_settings.read', return_value=old), patch('sonalore_app.inference_providers.runtime_fingerprint', return_value='verified-local-fixture'):
                 reused = await api.start_conversion('course', 'file')
             self.assertTrue(reused['reused']); api.run_conversion.assert_not_awaited()
-            with patch('qwen_asr_app.course_file_routes.mineru_settings.read', return_value=new):
+            with patch('sonalore_app.course_file_routes.mineru_settings.read', return_value=new):
                 created = await api.start_conversion('course', 'file')
                 await api.tasks[('course', 'file')]
             self.assertNotIn('reused', created)

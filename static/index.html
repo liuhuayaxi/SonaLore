@@ -6,8 +6,8 @@
     <meta name="theme-color" content="#f7f8f5" />
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
-    <script src="/static/js/theme.js?v=20261119-paper"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261129-markdown-notes" />
+    <script src="/static/js/theme.js?v=sonalore-rename-1"></script>
+    <link rel="modulepreload" href="/static/app.js?v=sonalore-rename-1" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261129-regenerate-materials" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
@@ -43,6 +43,7 @@
           <a href="/" id="workbenchNav" aria-current="page">录音工作台</a>
           <a href="/course/" id="courseSyncLink">课程回放</a>
           <a href="/course-files">PDF 资料库</a>
+          <a href="/tasks">任务中心</a>
         </nav>
         <div class="app-header-tools"><button class="theme-toggle" type="button" data-theme-toggle aria-label="切换配色"><span data-theme-icon aria-hidden="true">☀</span><span data-theme-label>白纸</span></button><a class="header-settings" data-open-settings href="/?settings=ai"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--paper)"/><circle cx="15" cy="17" r="3" fill="var(--paper)"/></svg><span>设置</span></a></div>
       </div>
@@ -419,7 +420,7 @@
               <label class="settings-checkbox"><span>雨课堂题库（题目、答案、题图与课程绑定；不含登录信息）</span><input id="driveOption-yuketang" type="checkbox" checked /></label>
               <label class="settings-checkbox"><span>启用自动增量备份</span><input id="driveOption-automatic" type="checkbox" /></label>
               <label><span>自动检查间隔</span><select id="driveBackupInterval" class="field-select"><option value="5">每 5 分钟</option><option value="10" selected>每 10 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option><option value="1440">每天</option></select></label>
-              <p class="setting-hint wide">按资料库目录保存到“QwenASR备份”。自动备份在 SonaLore 服务运行时检查新增和变化的文件；本地删除不删除云端副本。备份范围不含录音音频、应用配置、密钥和缓存；雨课堂只备份题库与绑定，不含浏览器登录资料和含实名的原始接口数据。<a href="https://gist.github.com/liuhuayaxi/f979839837fd3de783d620b5005b1a57#file-privacy-md" target="_blank" rel="noopener noreferrer">隐私说明</a></p>
+              <p class="setting-hint wide">按资料库目录保存到“SonaLore备份”。自动备份在 SonaLore 服务运行时检查新增和变化的文件；本地删除不删除云端副本。备份范围不含录音音频、应用配置、密钥和缓存；雨课堂只备份题库与绑定，不含浏览器登录资料和含实名的原始接口数据。<a href="https://gist.github.com/liuhuayaxi/f979839837fd3de783d620b5005b1a57#file-privacy-md" target="_blank" rel="noopener noreferrer">隐私说明</a></p>
               <div class="inline-setting wide">
                 <button id="driveBackupStart" class="mini-button primary-mini-button" type="button" data-drive-action="start">立即备份</button>
                 <a id="driveBackupFolder" class="mini-button hidden" target="_blank" rel="noopener noreferrer">打开云盘目录</a>
@@ -468,7 +469,7 @@
               <label><span>语音识别</span><select id="inferenceAsrProvider" class="field-select"><option value="local">本机 Mac</option><option value="remote_preferred">优先 Windows，确认未接受时回退</option><option value="remote_only">仅 Windows</option></select></label>
               <label><span>向量计算与检索</span><select id="inferenceKnowledgeProvider" class="field-select"><option value="local">本机 Mac</option><option value="remote_only">仅 Windows（不可用时使用词法检索）</option></select></label>
               <label><span>课堂省电模式</span><select id="inferencePowerSaving" class="field-select"><option value="off">关闭 · 使用分别设置的位置</option><option value="on">启用 · ASR 与向量仅 Windows</option></select></label>
-              <label class="wide"><span>远程网关地址</span><input id="inferenceRemoteUrl" type="url" value="http://100.64.0.1:8765" /></label>
+              <label class="wide"><span>远程网关地址</span><input id="inferenceRemoteUrl" type="url" placeholder="留空时使用本地推理" /></label>
             </div>
             <div class="settings-actions"><button id="saveInferenceSettings" type="button" class="ui-button primary" disabled>保存推理位置</button><button id="testInferenceConnection" type="button" class="ui-button" disabled>测试远程连接</button></div>
             <p class="setting-hint">课堂省电模式将实时语音、上传与回放识别、文档和查询向量及相似度检索放在 Windows。Windows 按已保存片段返回正式转写，不提供本机滚动预览。断网时录音仍保存、片段等待补转，检索使用中文词法。设置在下一段音频生效；已提交任务沿用原回执。Windows 模型需提前准备。</p><p id="inferenceSettingsStatus" class="setting-hint" role="status" aria-live="polite">打开设置后读取配置</p>
@@ -972,6 +973,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261129-markdown-notes" type="module"></script>
+    <script src="/static/app.js?v=sonalore-rename-1" type="module"></script>
   </body>
 </html>

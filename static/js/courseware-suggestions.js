@@ -1,5 +1,5 @@
 /** "新课件可用于 N 节课" card on the course files page, and the auto-convert toggle. Never acts without a click. */
-const DISMISS_KEY = 'qwen-asr-courseware-suggestions-dismissed-v1';
+const DISMISS_KEY = 'sonalore-courseware-suggestions-dismissed-v1';
 const DAY = 86400000;
 const esc = (value) => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 
@@ -86,7 +86,7 @@ export async function initAutoConvertToggle({checkbox, hint, api, toast}) {
   const show = (data) => {
     checkbox.checked = Boolean(data.enabled);
     checkbox.disabled = Boolean(data.env_disabled);
-    hint.textContent = data.env_disabled ? '已被环境变量 QWEN_ASR_AUTO_CONVERT=0 关闭' : '仅本地识别；录音或本机算力占用时会自动顺延。';
+    hint.textContent = data.env_disabled ? '已被环境变量 SONALORE_AUTO_CONVERT=0 关闭' : '仅本地识别；录音或本机算力占用时会自动顺延。';
   };
   try { const response = await fetch('/api/course-files/auto-settings', {cache: 'no-store'}); show(await response.json()); } catch { hint.textContent = ''; }
   checkbox.addEventListener('change', async () => {

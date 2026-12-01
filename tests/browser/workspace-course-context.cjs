@@ -6,7 +6,7 @@ const http = require('node:http');
 const assert = require('node:assert/strict');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '../..');
-const out = path.resolve(process.env.QWEN_ASR_BROWSER_OUTPUT || 'output/playwright/workspace-course-context');
+const out = path.resolve(process.env.SONALORE_BROWSER_OUTPUT || 'output/playwright/workspace-course-context');
 const records = [
   {id: 'alpha-1', title: 'Alpha lesson', category: 'Alpha', has_note: true},
   {id: 'beta-1', title: 'Beta lesson 1', category: 'Beta', has_note: true},
@@ -38,7 +38,7 @@ const server = http.createServer((req, res) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   let browser;
   try {
-    browser = await chromium.launch({headless: true, executablePath: process.env.QWEN_ASR_BROWSER_EXECUTABLE || undefined});
+    browser = await chromium.launch({headless: true, executablePath: process.env.SONALORE_BROWSER_EXECUTABLE || undefined});
     const context = await browser.newContext();
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage(), errors = [];
