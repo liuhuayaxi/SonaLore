@@ -277,7 +277,9 @@ async function main(){
       s.proof={idleWindowMs:5500,idlePolls:0,hiddenWindowMs:5500,hiddenPolls:0,visibleRecovery:true};
     });
     await scenario('09-real-settings-path-uses-put',async(page,s,context,origin)=>{
-      await scribbles(page,origin);await page.locator('[data-knowledge-settings="intelligence"]').click();
+      await scribbles(page,origin);
+      await page.locator('#scribblesPanel .panel-more-actions > summary').click();
+      await page.locator('[data-knowledge-settings="intelligence"]').click();
       await page.locator('#knowledgeModelDialog [name="model"]').fill('new-fixture-model');await page.locator('#knowledgeModelDialog [type="submit"]').click();
       await page.waitForFunction(()=>document.querySelector('#knowledgeModelDialog [data-status]').textContent.includes('已保存'));
       assert.equal(s.requests.find(r=>r.p==='/api/intelligence/settings'&&r.method!=='GET').method,'PUT');s.proof={method:'PUT'};
@@ -390,6 +392,7 @@ async function main(){
       await page.locator('#relatedPanel').waitFor({state:'visible'});
       await until(()=>s.requests.some(r=>r.p==='/api/knowledge/status'),'Initial sources were not loaded');await page.waitForTimeout(100);
       s.knowledgeSources=[{source_id:'cf_added',title:'新索引的课件',state:'active',status:'已就绪'}];
+      await page.locator('#relatedPanel .panel-more-actions > summary').click();
       await page.locator('#relatedRefreshBtn').click();
       await page.locator('#relatedSourceSelect option[value="cf_added"]').waitFor({state:'attached'});
       assert.equal(s.requests.filter(r=>r.p==='/api/knowledge/status').length,2);
