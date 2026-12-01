@@ -6,6 +6,15 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/task-center-vi
 const load = () => import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
 const step = (id, type = 'summary', status = 'failed') => ({id,type,family:type==='summary'?'ai':'asr',status,actions:['retry']});
 const group = tasks => ({tasks,current_tasks:tasks,history:[],context_tasks:[]});
+test('task center stays in the primary navigation of every workbench page', () => {
+  const pages = ['index.html', 'workspace.html', 'smartclass.html', 'course-files.html', 'tasks.html'];
+  for (const page of pages) {
+    const html = fs.readFileSync(path.join(__dirname, '../static', page), 'utf8');
+    const nav = html.match(/<nav class="app-nav"[^>]*>[\s\S]*?<\/nav>/)?.[0] || '';
+    const current = page === 'tasks.html' ? ' aria-current="page"' : '';
+    assert.ok(nav.includes(`<a href="/tasks"${current}>任务中心</a>`), page);
+  }
+});
 test('single action honors rejected acceptance and displays its reason', async () => {
   const vm = require('node:vm');
   const tasksSource = fs.readFileSync(path.join(__dirname, '../static/js/tasks.js'), 'utf8');
