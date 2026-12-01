@@ -28,6 +28,16 @@ from sonalore_app.mineru_settings import normalize_mineru_settings
 
 
 class LocalIndependence(unittest.IsolatedAsyncioTestCase):
+    def test_remote_requires_an_endpoint_and_resolves_a_legacy_token_locally(self):
+        self.assertEqual(providers.normalize({})['base_url'], '')
+        with self.assertRaises(ValueError):
+            providers.normalize({'asr_provider': 'remote_only'})
+        config = providers.normalize({'asr_provider': 'remote_only', 'base_url': 'http://127.0.0.1:9876',
+                                      'token_file': '/old-checkout/local-data/remote-infer/token'})
+        self.assertEqual(config['token_file'], 'remote-infer/token')
+        client = providers.remote_client(config)
+        self.assertEqual(client.managed_token_file, providers.PRIVATE_ROOT / 'remote-infer/token')
+
     def test_local_document_ignores_bad_remote_url_token_and_missing_node(self):
         local = Mock(return_value={'ok': True})
         with patch.object(providers, 'remote_client', side_effect=AssertionError('remote imported')):

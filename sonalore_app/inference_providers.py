@@ -20,9 +20,10 @@ from .async_tasks import await_owned_task
 from .paths import PRIVATE_ROOT, ROOT
 
 MODES = ("local", "remote_preferred", "remote_only")
-DEFAULTS = {"mineru_provider": "local", "asr_provider": "local", "base_url": "http://100.64.0.1:8765",
+TOKEN_REFERENCE = 'remote-infer/token'
+DEFAULTS = {"mineru_provider": "local", "asr_provider": "local", "base_url": "",
     "knowledge_provider": "local", "classroom_power_saving": False,
-    "token_file": str(PRIVATE_ROOT / "remote-infer" / "token"), "connect_timeout_seconds": 10,
+    "token_file": TOKEN_REFERENCE, "connect_timeout_seconds": 10,
     "request_timeout_seconds": 1800, "job_timeout_seconds": 14400, "poll_seconds": 2,
     "network_recovery_seconds": 60}
 
@@ -38,8 +39,14 @@ def normalize(raw, *, validate_remote=False):
     for key in ("mineru_provider", "asr_provider", "knowledge_provider"):
         if result[key] not in MODES:
             raise ValueError("推理模式无效")
-    if result["token_file"] != DEFAULTS["token_file"]:
+    token_ref = result["token_file"]
+    legacy_ref = Path(token_ref) if isinstance(token_ref, str) else None
+    if token_ref != TOKEN_REFERENCE and not (
+        legacy_ref and legacy_ref.is_absolute() and legacy_ref.parts[-2:] == Path(TOKEN_REFERENCE).parts
+    ):
         raise ValueError("令牌文件位置固定在本机受保护目录")
+    # The legacy path is only an identifier. Never read the location it names.
+    result["token_file"] = TOKEN_REFERENCE
     if not validate_remote and all(result[key] == 'local' for key in ('mineru_provider', 'asr_provider', 'knowledge_provider')):
         return result
     url = urlsplit(str(result["base_url"]))
@@ -124,7 +131,7 @@ def remote_client(cfg):
         sys.modules[spec.name] = module
         spec.loader.exec_module(module)
         _transport = module
-    return _transport.RemoteClient(cfg)
+    return _transport.RemoteClient(cfg, managed_token_file=PRIVATE_ROOT / TOKEN_REFERENCE)
 
 
 class LocalMinerUProvider:

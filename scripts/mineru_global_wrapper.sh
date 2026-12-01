@@ -4,7 +4,8 @@
 # so no server runs permanently. A server the user started by hand is never
 # stopped. Installed as ~/.local/bin/mineru by scripts/install_mineru4.command;
 # the real CLI stays in the uv tool environment.
-REAL="$HOME/.local/share/uv/tools/mineru/bin/mineru"
+TOOL_DIR="${UV_TOOL_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/uv/tools}"
+REAL="$TOOL_DIR/mineru/bin/mineru"
 STATE="${MINERU_HOME:-$HOME/.mineru}"
 STAMP="$STATE/.wrapper-last-use"
 OWNED="$STATE/.wrapper-owned"

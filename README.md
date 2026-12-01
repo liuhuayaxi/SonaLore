@@ -101,7 +101,7 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 **主服务：** macOS（Apple Silicon） · **远程推理节点：** Windows / Linux
 
-从源码启动：
+安装 [uv](https://docs.astral.sh/uv/)，然后在任意检出目录从源码启动：
 
 ```bash
 git clone https://github.com/liuhuayaxi/SonaLore.git
@@ -110,6 +110,8 @@ cd SonaLore
 ```
 
 打开 **[http://127.0.0.1:8765](http://127.0.0.1:8765)**，即可进入工作台。也可以直接双击启动脚本。
+
+应用默认将配置、模型和私有状态保存在检出目录中。资料库可在设置中选择；远程推理默认关闭，如需启用，请填写自己的网关地址。
 
 启动器检查所需依赖。首次使用本地 ASR 时，按需准备模型：
 

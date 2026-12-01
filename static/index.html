@@ -469,7 +469,7 @@
               <label><span>语音识别</span><select id="inferenceAsrProvider" class="field-select"><option value="local">本机 Mac</option><option value="remote_preferred">优先 Windows，确认未接受时回退</option><option value="remote_only">仅 Windows</option></select></label>
               <label><span>向量计算与检索</span><select id="inferenceKnowledgeProvider" class="field-select"><option value="local">本机 Mac</option><option value="remote_only">仅 Windows（不可用时使用词法检索）</option></select></label>
               <label><span>课堂省电模式</span><select id="inferencePowerSaving" class="field-select"><option value="off">关闭 · 使用分别设置的位置</option><option value="on">启用 · ASR 与向量仅 Windows</option></select></label>
-              <label class="wide"><span>远程网关地址</span><input id="inferenceRemoteUrl" type="url" value="http://100.64.0.1:8765" /></label>
+              <label class="wide"><span>远程网关地址</span><input id="inferenceRemoteUrl" type="url" placeholder="留空时使用本地推理" /></label>
             </div>
             <div class="settings-actions"><button id="saveInferenceSettings" type="button" class="ui-button primary" disabled>保存推理位置</button><button id="testInferenceConnection" type="button" class="ui-button" disabled>测试远程连接</button></div>
             <p class="setting-hint">课堂省电模式将实时语音、上传与回放识别、文档和查询向量及相似度检索放在 Windows。Windows 按已保存片段返回正式转写，不提供本机滚动预览。断网时录音仍保存、片段等待补转，检索使用中文词法。设置在下一段音频生效；已提交任务沿用原回执。Windows 模型需提前准备。</p><p id="inferenceSettingsStatus" class="setting-hint" role="status" aria-live="polite">打开设置后读取配置</p>

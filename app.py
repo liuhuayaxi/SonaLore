@@ -85,6 +85,7 @@ from sonalore_app.shared_library import LibraryWatch, discover_courses
 from sonalore_app.sharingnotes_publish import AutoPublisher
 from sonalore_app.sharingnotes_courseware import CoursewareSource
 from sonalore_app.course_files import CourseFiles
+from sonalore_app.courseware_publish import sharingnotes_state
 from sonalore_app.library_backup import BackupManager, backup_router, backup_sources
 from sonalore_app.drive_backup import DriveBackup, drive_backup_router
 from sonalore_app.library_layout import INDEX, metadata_path, shared
@@ -332,8 +333,9 @@ def standby_blockers():
                             for item in ideashell_auto_push.items),
     }
     from sonalore_app.standby_state import companion_ready
-    if (Path.home()/'Library/LaunchAgents/cn.liuhuayaxi.sharingnotes.sync.plist').is_file():
-        checks['publication']=not companion_ready(Path.home()/'.local/state/sharingnotes/companion.json',
+    companion = os.getenv('SHARINGNOTES_COMPANION_PLIST')
+    if companion and Path(companion).expanduser().is_file():
+        checks['publication']=not companion_ready(sharingnotes_state()/'companion.json',
                                                   PRIVATE_ROOT/'services/mode.json',os.getpid())
     return [name for name,busy in checks.items() if busy]
 

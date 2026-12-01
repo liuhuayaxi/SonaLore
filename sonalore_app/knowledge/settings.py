@@ -16,7 +16,7 @@ MODELS = {
 }
 QUERY_INSTRUCTION = 'Given a question about a Chinese university course, retrieve relevant passages that answer the question, including English terminology and mathematical definitions.'
 DEFAULTS = {'model_id': 'Qwen/Qwen3-Embedding-0.6B', 'device': 'mps',
-            'model_root': str(Path(os.getenv('SONALORE_KNOWLEDGE_MODEL_ROOT', ROOT / 'models' / 'knowledge'))),
+            'model_root': os.getenv('SONALORE_KNOWLEDGE_MODEL_ROOT', 'models/knowledge'),
             'batch_size': 2, 'max_length': 2048, 'idle_seconds': 30,
             'timeout_seconds': 180, 'reranker': 'none'}
 
@@ -48,15 +48,15 @@ class KnowledgeSettings:
             if type(cfg[key]) is not int or not low <= cfg[key] <= high:
                 raise ValueError(f'{key} 不在允许范围内')
         root = Path(str(cfg['model_root'])).expanduser()
-        if not root.is_absolute():
-            raise ValueError('模型目录必须为完整路径')
-        cfg['model_root'] = str(root.resolve())
+        cfg['model_root'] = str((ROOT / root).resolve())
         return cfg
 
     def save(self, raw):
         cfg = self.validate({**self.read(), **raw})
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        atomic_json(self.path, cfg)
+        root = Path(cfg['model_root'])
+        saved = {**cfg, 'model_root': str(root.relative_to(ROOT))} if root.is_relative_to(ROOT) else cfg
+        atomic_json(self.path, saved)
         self.path.chmod(0o600)
         return cfg
 

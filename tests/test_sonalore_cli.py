@@ -35,6 +35,17 @@ def run(argv, responses):
 
 
 class CliTests(unittest.TestCase):
+    def test_load_session_fallback_uses_the_checkout_settings(self):
+        with tempfile.TemporaryDirectory() as raw:
+            checkout = Path(raw)
+            (checkout / 'app-settings.json').write_text('{"storage_root": "course-library"}')
+            lesson = checkout / 'course-library' / '课程' / '上课录音' / '课次'
+            lesson.mkdir(parents=True)
+            (lesson / 'session.json').write_text('{"id": "lesson-id"}')
+            with mock.patch.object(cli, 'LIVE_ROOT', checkout), mock.patch.dict(cli.os.environ, {}, clear=True), \
+                 mock.patch.object(cli, 'http', side_effect=cli.ApiError(404)):
+                self.assertEqual(cli.load_session('lesson-id'), {'id': 'lesson-id'})
+
     def test_client_header_per_router(self):
         self.assertEqual(cli.client_header('/api/tasks/bulk-action'), 'task-center')
         self.assertEqual(cli.client_header('/course/api/import'), 'smartclass')

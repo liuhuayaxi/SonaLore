@@ -37,9 +37,9 @@ def _copy_file_retry(source: Path, destination: Path) -> None:
 
 
 def office_binary():
+    app_binary = Path("Applications/LibreOffice.app/Contents/MacOS/soffice")
     candidates = [os.getenv("SONALORE_SOFFICE"), shutil.which("soffice"),
-        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-        str(Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/bin/override/soffice")]
+                  Path.home() / app_binary, Path("/") / app_binary]
     return next((str(Path(p).expanduser()) for p in candidates if p and Path(p).expanduser().is_file() and os.access(Path(p).expanduser(), os.X_OK)), None)
 
 

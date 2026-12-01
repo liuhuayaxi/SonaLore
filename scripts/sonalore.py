@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import argparse
-import glob
 import json
 import mimetypes
 import os
@@ -22,9 +21,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from sonalore_app.environment import adopt_legacy_environment
+from sonalore_app.library_layout import RECORDINGS, default_library_root
 
 adopt_legacy_environment()
-BASE = os.environ.get('SONALORE_URL', 'http://127.0.0.1:8765').rstrip('/')
+BASE = os.environ.get('SONALORE_URL', f"http://127.0.0.1:{os.getenv('SONALORE_PORT', '8765')}").rstrip('/')
 LIVE_ROOT = Path(os.environ.get('SONALORE_ROOT') or Path(__file__).resolve().parents[1])
 ACTIVE = {'running', 'queued', 'waiting_retry', 'stopping'}
 FOLLOW_TYPES = {'summary', 'refinement', 'upload', 'course_queue'}
@@ -224,9 +224,16 @@ def load_session(rid):
     try:
         return http('GET', f'/api/recordings/{rid}')['session']
     except ApiError:
-        for p in glob.glob(os.path.expanduser('~/Desktop/资料/*/上课录音/*/session.json')):
+        settings_path = LIVE_ROOT / Path(os.getenv('SONALORE_SETTINGS_PATH', 'app-settings.json')).expanduser()
+        try:
+            settings = json.loads(settings_path.read_text())
+        except (OSError, ValueError):
+            settings = {}
+        saved_root = settings.get('storage_root') if isinstance(settings, dict) else None
+        library = LIVE_ROOT / Path(os.getenv('SONALORE_STORAGE_ROOT') or saved_root or default_library_root()).expanduser()
+        for p in library.glob(f'*/{RECORDINGS}/*/session.json'):
             try:
-                d = json.load(open(p))
+                d = json.loads(p.read_text())
             except (OSError, ValueError):
                 continue
             if isinstance(d, dict) and d.get('id') == rid:

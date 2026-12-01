@@ -34,11 +34,11 @@ printf '╰───────────────────────
 
 if [ ! -x "$PYTHON" ] || ! "$PYTHON" "$SCRIPT_DIR/scripts/check_environment.py" >/dev/null 2>&1; then
   say_line "首次运行：正在创建独立 Python 环境…"
-  if [ -x /opt/homebrew/bin/uv ]; then
-    UV=/opt/homebrew/bin/uv
-  elif command -v uv >/dev/null 2>&1; then
-    UV="$(command -v uv)"
-  else
+  UV="${SONALORE_UV:-$(command -v uv || true)}"
+  if [ -z "$UV" ] && [ -x "$HOME/.local/bin/uv" ]; then
+    UV="$HOME/.local/bin/uv"
+  fi
+  if [ -z "$UV" ]; then
     echo "未找到 uv。请先安装：https://docs.astral.sh/uv/"
     exit 1
   fi

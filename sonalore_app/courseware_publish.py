@@ -300,7 +300,7 @@ def asset_index(assets_path: Path | None, media_dir: Path | None = None) -> dict
 
 
 def sharingnotes_state() -> Path:
-    return Path(os.environ.get('SHARINGNOTES_STATE', Path.home() / '.local/state/sharingnotes'))
+    return Path(os.environ.get('SHARINGNOTES_STATE', Path.home() / '.local/state/sharingnotes')).expanduser()
 
 
 def _git(sharing: Path, args: list[str], env: dict | None = None) -> str:
