@@ -50,7 +50,7 @@ class LivePauseTests(unittest.IsolatedAsyncioTestCase):
             manager = SimpleNamespace(load=AsyncMock(), transcribe=AsyncMock(return_value=('Windows 转写', 'Chinese', .1)))
             session = TranscriptionSession(SimpleNamespace(send_json=AsyncMock()), manager, store_for(record))
             session.recording, session.recovered = record, True
-            selected = {**DEFAULTS, 'asr_provider': 'remote_only'}
+            selected = {**DEFAULTS, 'asr_provider': 'remote_only', 'base_url': 'http://127.0.0.1:19876'}
             with patch('sonalore_app.inference_providers.inference_settings.for_task', return_value=selected), \
                  patch('sonalore_app.live_session.PRIVATE_ROOT', Path(directory)/'private'):
                 await session.start_or_resume()
@@ -72,7 +72,7 @@ class LivePauseTests(unittest.IsolatedAsyncioTestCase):
         manager._transcribe_local = AsyncMock(side_effect=AssertionError('local inference'))
         with patch('sonalore_app.inference_providers.RemoteASRProvider.transcribe', new=AsyncMock(side_effect=RuntimeError('offline'))):
             with self.assertRaisesRegex(RuntimeError, 'offline'):
-                await manager.transcribe(np.zeros(16000), None, '', inference_config={**DEFAULTS, 'asr_provider': 'remote_only'}, operation_dir='/unused')
+                await manager.transcribe(np.zeros(16000), None, '', inference_config={**DEFAULTS, 'asr_provider': 'remote_only', 'base_url': 'http://127.0.0.1:19876'}, operation_dir='/unused')
         manager._transcribe_local.assert_not_awaited()
 
     async def test_pause_ack_does_not_wait_for_ai_and_resume_keeps_pending_work(self):

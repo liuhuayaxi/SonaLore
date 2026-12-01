@@ -18,6 +18,9 @@ from sonalore_app.durable import atomic_json
 from sonalore_app.model_runtime import ModelManager
 
 
+REMOTE_DEFAULTS = {**providers.DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
+
+
 class ProvenNotAccepted(RuntimeError):
     proven_not_accepted = True
 
@@ -170,7 +173,7 @@ class ProviderRoutingTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(providers.RemoteMinerUProvider, "parse", side_effect=TimeoutError("uncertain")):
             with self.assertRaises(TimeoutError):
                 providers.parse_document("unused", "unused", runner, config={
-                    **providers.DEFAULTS, "mineru_provider": "remote_preferred",
+                    **REMOTE_DEFAULTS, "mineru_provider": "remote_preferred",
                 })
         runner.assert_not_called()
 
@@ -181,13 +184,13 @@ class ProviderRoutingTests(unittest.IsolatedAsyncioTestCase):
             runner = Mock(return_value={})
             with patch.object(providers.RemoteMinerUProvider, "parse", side_effect=ProvenNotAccepted()):
                 result = providers.parse_document("unused", "unused", runner, config={
-                    **providers.DEFAULTS, "mineru_provider": "remote_preferred",
+                    **REMOTE_DEFAULTS, "mineru_provider": "remote_preferred",
                 }, receipt_path=path)
                 self.assertTrue(result["fallback"])
                 self.assertEqual(operations.receipt(path)["state"], "local_fallback")
                 with self.assertRaises(ProvenNotAccepted):
                     providers.parse_document("unused", "unused", runner, config={
-                        **providers.DEFAULTS, "mineru_provider": "remote_only",
+                        **REMOTE_DEFAULTS, "mineru_provider": "remote_only",
                     }, receipt_path=path)
             runner.assert_called_once()
 
@@ -199,7 +202,7 @@ class ProviderRoutingTests(unittest.IsolatedAsyncioTestCase):
                           new=AsyncMock(side_effect=TimeoutError("uncertain"))):
             with self.assertRaises(TimeoutError):
                 await manager.transcribe([0.0] * 160, None, "", inference_config={
-                    **providers.DEFAULTS, "asr_provider": "remote_preferred",
+                    **REMOTE_DEFAULTS, "asr_provider": "remote_preferred",
                 }, operation_dir=Path("/not-used"))
         manager._transcribe_local.assert_not_called()
         self.assertEqual(manager.active_jobs, 0)
@@ -215,7 +218,7 @@ class ProviderRoutingTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(providers.RemoteASRProvider, "transcribe",
                               new=AsyncMock(side_effect=ProvenNotAccepted())):
                 result = await manager.transcribe([0.0] * 160, None, "", inference_config={
-                    **providers.DEFAULTS, "asr_provider": "remote_preferred",
+                    **REMOTE_DEFAULTS, "asr_provider": "remote_preferred",
                 }, operation_dir=folder, metrics=metrics)
             self.assertEqual(operations.receipt(folder / "receipt.json")["state"], "local_fallback")
         self.assertEqual(result[:2], ("local", "Chinese"))
@@ -231,7 +234,7 @@ class ProviderRoutingTests(unittest.IsolatedAsyncioTestCase):
                           new=AsyncMock(side_effect=asyncio.CancelledError)):
             with self.assertRaises(asyncio.CancelledError):
                 await manager.transcribe([0.0] * 160, None, "", inference_config={
-                    **providers.DEFAULTS, "asr_provider": "remote_preferred",
+                    **REMOTE_DEFAULTS, "asr_provider": "remote_preferred",
                 }, operation_dir=Path("/not-used"))
         manager._transcribe_local.assert_not_called()
         self.assertEqual(manager.active_jobs, 0)

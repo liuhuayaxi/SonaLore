@@ -282,7 +282,7 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         import os
         from sonalore_app.inference_providers import InferenceSettings,DEFAULTS
         legacy=self.root/'inference-providers.json'
-        legacy.write_text(json.dumps(dict(DEFAULTS,asr_provider='remote_only',mineru_provider='remote_only')))
+        legacy.write_text(json.dumps(dict(DEFAULTS,asr_provider='remote_only',mineru_provider='remote_only',base_url='http://127.0.0.1:19876')))
         before=legacy.read_bytes()
         with patch.dict(os.environ,{'SONALORE_CLASSROOM_EDITION':'1'}),patch('sonalore_app.inference_providers.PRIVATE_ROOT',self.root):
             modern=InferenceSettings()

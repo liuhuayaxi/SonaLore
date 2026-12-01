@@ -15,7 +15,7 @@ class ModelLaunchPolicyTests(unittest.TestCase):
     def test_saved_remote_only_skips_download_and_resolves_custom_path(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
-            settings=root/'inference.json';settings.write_text(json.dumps({'asr_provider':'remote_only'}))
+            settings=root/'inference.json';settings.write_text(json.dumps({'asr_provider':'remote_only', 'base_url':'http://127.0.0.1:19876'}))
             with patch.object(inference_settings,'path',settings),patch.dict(os.environ,{'SONALORE_MODEL_PATH':str(root/'custom')}):
                 download=Mock(side_effect=AssertionError('must not download'))
                 plan=model_setup.prepare_model(download)

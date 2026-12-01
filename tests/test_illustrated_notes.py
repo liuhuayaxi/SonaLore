@@ -17,6 +17,9 @@ spec=importlib.util.spec_from_file_location('classroom_test',Path(__file__).reso
 node=importlib.util.module_from_spec(spec);spec.loader.exec_module(node)
 
 
+REMOTE_DEFAULTS = {**DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
+
+
 class ReplicaTests(unittest.TestCase):
     def test_course_contract_filters_and_incremental_delete(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -106,17 +109,17 @@ class RoutingTests(unittest.TestCase):
     def test_power_saving_enforces_both_remote_only_and_snapshot_is_immutable(self):
         with tempfile.TemporaryDirectory() as raw:
             settings=InferenceSettings(Path(raw)/'routing.json')
-            settings.save({**DEFAULTS,'classroom_power_saving':True})
+            settings.save({**REMOTE_DEFAULTS,'classroom_power_saving':True})
             self.assertEqual(settings.for_task('asr')['asr_provider'],'remote_only')
             self.assertEqual(settings.for_task('knowledge')['knowledge_provider'],'remote_only')
             snapshot=settings.for_task('asr')
-            settings.save({**DEFAULTS,'asr_provider':'local'})
+            settings.save({**REMOTE_DEFAULTS,'asr_provider':'local'})
             self.assertEqual(settings.for_task('asr',snapshot)['asr_provider'],'remote_only')
 
     def test_new_upload_cannot_use_stale_browser_local_override_in_power_mode(self):
         from sonalore_app.upload_jobs import UploadJobs
         with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw);settings=InferenceSettings(root/'routing.json');settings.save({**DEFAULTS,'classroom_power_saving':True})
+            root=Path(raw);settings=InferenceSettings(root/'routing.json');settings.save({**REMOTE_DEFAULTS,'classroom_power_saving':True})
             jobs=UploadJobs(None,None,lambda value:value,lambda _:None)
             jobs.root=root/'uploads';jobs.path=jobs.root/'jobs.json';jobs.schedule=lambda *args:None
             source=root/'audio.wav';source.write_bytes(b'preserved audio')
@@ -129,13 +132,13 @@ class RoutingTests(unittest.TestCase):
         from sonalore_app.course_stream import CourseStreamJob
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw);record=RecordingRecord(root,{'id':'sample-course','course_stream':{'chunks':[],
-                'inference_settings':{**DEFAULTS,'asr_provider':'remote_only'}}})
+                'inference_settings':{**REMOTE_DEFAULTS,'asr_provider':'remote_only'}}})
             job=CourseStreamJob(record,{'inference_settings':{'asr_provider':'local'}},None,set())
             self.assertEqual(job.config['inference_settings']['asr_provider'],'remote_only')
 
     def test_power_saving_never_constructs_local_embedder(self):
         from sonalore_app.knowledge.embeddings import get_embedder,close_embedder
-        with patch('sonalore_app.inference_providers.inference_settings.for_task',return_value={**DEFAULTS,'knowledge_provider':'remote_only'}),patch('sonalore_app.knowledge.embeddings.LocalEmbedder') as local:
+        with patch('sonalore_app.inference_providers.inference_settings.for_task',return_value={**REMOTE_DEFAULTS,'knowledge_provider':'remote_only'}),patch('sonalore_app.knowledge.embeddings.LocalEmbedder') as local:
             close_embedder();embedder=get_embedder();self.assertTrue(embedder.remote);local.assert_not_called();close_embedder()
 
 
@@ -145,9 +148,9 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         from sonalore_app.live_session import TranscriptionSession
         from types import SimpleNamespace
         session=TranscriptionSession(SimpleNamespace(),None,None)
-        original={**DEFAULTS,'asr_provider':'remote_only'}
+        original={**REMOTE_DEFAULTS,'asr_provider':'remote_only'}
         session.config['inference_settings']=original.copy();session.speaking=True;session.chunks=[b'audio']
-        saved={**DEFAULTS,'asr_provider':'local'}
+        saved={**REMOTE_DEFAULTS,'asr_provider':'local'}
         with patch('sonalore_app.inference_providers.inference_settings.for_task',return_value=saved):
             self.assertTrue(session.update_config({'inference_settings':original}))
         self.assertEqual(session.config['inference_settings']['asr_provider'],'remote_only')
@@ -163,7 +166,7 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as raw:
             record=make_record(Path(raw));model=SimpleNamespace(active_jobs=0,cancel_unload=lambda:None,schedule_unload=lambda:None,
                 transcribe=AsyncMock(return_value=('Windows replay text','Chinese',.1)))
-            routing={**DEFAULTS,'asr_provider':'remote_only'}
+            routing={**REMOTE_DEFAULTS,'asr_provider':'remote_only'}
             job=CourseStreamJob(record,{'inference_settings':routing},model,set());job.start()
             await job.accept(0,(np.ones(16000,dtype='<i2')*1000).tobytes(),{'source':0,'samples':16000});await job.finish_input(1)
             await asyncio.wait_for(job.task,5)

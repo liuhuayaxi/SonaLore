@@ -27,6 +27,9 @@ from sonalore_app.task_center import task_center_router
 from sonalore_app.mineru_settings import normalize_mineru_settings
 
 
+REMOTE_DEFAULTS = {**providers.DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
+
+
 class LocalIndependence(unittest.IsolatedAsyncioTestCase):
     def test_remote_requires_an_endpoint_and_resolves_a_legacy_token_locally(self):
         self.assertEqual(providers.normalize({})['base_url'], '')
@@ -100,11 +103,11 @@ class LocalIndependence(unittest.IsolatedAsyncioTestCase):
         with patch.object(providers.RemoteMinerUProvider, 'parse', side_effect=ValueError('bad JSON')):
             with self.assertRaises(ValueError):
                 providers.parse_document('/missing', '/unused', local,
-                    config={**providers.DEFAULTS, 'mineru_provider': 'remote_preferred'})
+                    config={**REMOTE_DEFAULTS, 'mineru_provider': 'remote_preferred'})
         local.assert_not_called()
 
     def test_only_proven_nonacceptance_enables_fallback_and_preserves_receipt(self):
-        transport = providers.remote_client(providers.DEFAULTS)
+        transport = providers.remote_client(REMOTE_DEFAULTS)
         module = __import__(transport.__class__.__module__)
         with tempfile.TemporaryDirectory() as raw:
             path = Path(raw)/'private/receipt.json'
@@ -112,19 +115,19 @@ class LocalIndependence(unittest.IsolatedAsyncioTestCase):
             local = Mock(return_value={'ok': True})
             with patch.object(providers.RemoteMinerUProvider, 'parse', side_effect=module.ProvenNotAccepted('offline')):
                 result = providers.parse_document('/missing', Path(raw)/'out', local,
-                    config={**providers.DEFAULTS, 'mineru_provider': 'remote_preferred'}, receipt_path=path)
+                    config={**REMOTE_DEFAULTS, 'mineru_provider': 'remote_preferred'}, receipt_path=path)
                 self.assertTrue(result['fallback'])
                 self.assertEqual(operations.receipt(path)['state'], 'local_fallback')
                 with self.assertRaises(module.ProvenNotAccepted):
                     providers.parse_document('/missing', Path(raw)/'out', local,
-                        config={**providers.DEFAULTS, 'mineru_provider': 'remote_only'}, receipt_path=path)
+                        config={**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'}, receipt_path=path)
             self.assertEqual(local.call_count, 1)
 
     def test_audio_snapshot_preserves_bytes_and_parameters_and_omits_secrets(self):
         with tempfile.TemporaryDirectory() as raw:
             folder = Path(raw)
             first = providers.prepare_audio(folder, np.zeros(16000), 'Chinese', 'saved prompt', 512,
-                {**providers.DEFAULTS, 'asr_provider': 'remote_only', 'token': 'never-persist'}, {'max_tokens': 4096})
+                {**REMOTE_DEFAULTS, 'asr_provider': 'remote_only', 'token': 'never-persist'}, {'max_tokens': 4096})
             before = (folder/'audio.wav').read_bytes()
             restored = providers.prepare_audio(folder, np.ones(12), 'English', 'new prompt', 128,
                 {'base_url': 'bad'}, {'temperature': 1.0})
@@ -146,7 +149,7 @@ class LocalIndependence(unittest.IsolatedAsyncioTestCase):
                  patch.object(conversion.mineru_settings, 'read', side_effect=AssertionError('local settings')), \
                  patch.object(providers.RemoteMinerUProvider, 'parse', side_effect=parse):
                 result = conversion.convert(source, root/'result.pdf',
-                    inference_config={**providers.DEFAULTS,'mineru_provider':'remote_only'})
+                    inference_config={**REMOTE_DEFAULTS,'mineru_provider':'remote_only'})
             self.assertEqual(result['inference']['metrics']['tier'],'flash')
             self.assertFalse(result['visual_original_preserved'])
 
@@ -170,7 +173,7 @@ class TaskBoundaryTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(jobs,'save'), patch.object(operations,'PRIVATE_ROOT',root/'private'), \
                  patch('sonalore_app.pdf_jobs.find_mineru_binary',return_value=Path('/synthetic')), \
                  patch('sonalore_app.pdf_jobs.conversion_worker', side_effect=worker):
-                remote=jobs.start([str(pdf)],{**providers.DEFAULTS,'mineru_provider':'remote_only'})
+                remote=jobs.start([str(pdf)],{**REMOTE_DEFAULTS,'mineru_provider':'remote_only'})
                 await asyncio.wait_for(remote_started.wait(),1)
                 another=root/'local.pdf'; another.write_bytes(b'%PDF-local')
                 local=jobs.start([str(another)],{'mineru_provider':'local'})
@@ -195,7 +198,7 @@ class TaskBoundaryTests(unittest.IsolatedAsyncioTestCase):
             jobs=UploadJobs(runner,lambda ident:None,copy.deepcopy,lambda config:None)
             jobs.root=root; jobs.path=root/'jobs.json'; jobs.jobs.clear()
             for name in ('remote.wav','local.wav'): (root/name).write_bytes(b'audio')
-            remote=jobs.create(root/'remote.wav','remote.wav',{'inference_settings':{**providers.DEFAULTS,'asr_provider':'remote_only'}})
+            remote=jobs.create(root/'remote.wav','remote.wav',{'inference_settings':{**REMOTE_DEFAULTS,'asr_provider':'remote_only'}})
             await asyncio.wait_for(started.wait(),1)
             jobs.create(root/'local.wav','local.wav',{'inference_settings':{'asr_provider':'local'}})
             await asyncio.wait_for(local_done.wait(),1)
@@ -208,7 +211,7 @@ class TaskBoundaryTests(unittest.IsolatedAsyncioTestCase):
             jobs.root=root; jobs.path=root/'jobs.json'; jobs.jobs.clear()
             with patch.object(jobs,'schedule'):
                 job=jobs.create(source,'a.wav',{'language':'Chinese','asr_params':{'max_tokens':4096},
-                    'inference_settings':{**providers.DEFAULTS,'asr_provider':'remote_only'}})
+                    'inference_settings':{**REMOTE_DEFAULTS,'asr_provider':'remote_only'}})
                 before=copy.deepcopy(job['config'])
                 record=SimpleNamespace(id=job['recording_id'],metadata={'batch_options':before})
                 again=jobs.create(None,'a.wav',{'language':'English'},record)
@@ -242,11 +245,11 @@ class HttpAcceptanceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(providers, 'remote_client', side_effect=AssertionError('network')):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url='http://test') as client:
                 local = await client.put('/api/inference/settings', json={'settings': {
-                    **providers.DEFAULTS, 'asr_provider': 'local', 'mineru_provider': 'local',
+                    **REMOTE_DEFAULTS, 'asr_provider': 'local', 'mineru_provider': 'local',
                     'base_url': 'not-a-url'}})
                 self.assertEqual(local.status_code, 200, local.text)
                 remote = await client.put('/api/inference/settings', json={'settings': {
-                    **providers.DEFAULTS, 'asr_provider': 'remote_only', 'mineru_provider': 'local',
+                    **REMOTE_DEFAULTS, 'asr_provider': 'remote_only', 'mineru_provider': 'local',
                     'base_url': 'not-a-url'}})
                 self.assertEqual(remote.status_code, 400)
 
@@ -255,7 +258,7 @@ class HttpAcceptanceTests(unittest.IsolatedAsyncioTestCase):
             root=Path(raw); source=root/'source.pdf'; source.write_bytes(b'%PDF-synthetic')
             jobs=PDFJobs(asyncio.Lock()); jobs.jobs.clear()
             with patch.object(jobs,'save'),patch.object(jobs,'schedule'),patch.object(operations,'PRIVATE_ROOT',root/'private'):
-                old=jobs.start([str(source)],{**providers.DEFAULTS,'mineru_provider':'remote_only'})
+                old=jobs.start([str(source)],{**REMOTE_DEFAULTS,'mineru_provider':'remote_only'})
             job=jobs.jobs[old['id']];job['status']='failed'
             receipt_path=Path(job['files'][0]['operation']['receipt_path'])
             operations.atomic_json(receipt_path,{'state':'submitting','key':'old-fixed-key'})

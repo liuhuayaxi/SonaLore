@@ -130,20 +130,22 @@ def owned_process(saved, snapshot):
         return False
     if not token or (saved.get('started') and saved['started'] != row['started']):
         raise RuntimeError('服务进程标识已变化，已拒绝停止其他程序')
+    # ps prints argv as a string without quoting spaces in the executable path.
+    executable, separator, rest = row['command'].rpartition(' -m ')
     try:
-        command = shlex.split(row['command'])
+        arguments = shlex.split(rest) if separator else []
     except ValueError:
-        command = []
+        arguments = []
     expected_tails = {
-        tuple(['-m', module, 'app:app', '--host', '127.0.0.1', '--port', str(PORT)])
+        (module, 'app:app', '--host', '127.0.0.1', '--port', str(PORT))
         for module in ('uvicorn', 'sonalore_app.server', 'qwen_asr_app.server')
     }
     executable_matches = False
-    if len(command) >= 8 and tuple(command[1:8]) in expected_tails:
+    if tuple(arguments[:6]) in expected_tails:
         try:
-            executable_matches = _same_python_runtime(command[0])
+            executable_matches = _same_python_runtime(executable)
         except (OSError, TypeError):
-            executable_matches = command[0] == sys.executable
+            executable_matches = executable == sys.executable
     if not executable_matches:
         raise RuntimeError('服务进程路径不匹配，已拒绝停止其他程序')
     # Check the launch token without printing environment variables or secrets.

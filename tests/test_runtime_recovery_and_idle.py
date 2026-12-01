@@ -48,6 +48,9 @@ def recording(directory):
     return value
 
 
+REMOTE_DEFAULTS = {**DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
+
+
 class ConnectedIdleTests(unittest.IsolatedAsyncioTestCase):
     async def test_connected_idle_worker_exits_and_next_transcription_reloads(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -115,7 +118,7 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
                 metrics = {}
                 placements = []
                 result = await manager.transcribe(np.zeros(1600), None, '', operation_dir=folder,
-                    inference_config={**DEFAULTS, 'asr_provider': 'remote_preferred'}, metrics=metrics,
+                    inference_config={**REMOTE_DEFAULTS, 'asr_provider': 'remote_preferred'}, metrics=metrics,
                     on_provider=placements.append)
             self.assertEqual(result[0], 'local result')
             manager._transcribe_local.assert_awaited_once()
@@ -135,7 +138,7 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(state=state), tempfile.TemporaryDirectory() as raw:
                 folder = Path(raw)/'remote-operations/live/clip'
                 from sonalore_app.inference_providers import prepare_audio
-                cfg = {**DEFAULTS, 'asr_provider': 'remote_preferred'}
+                cfg = {**REMOTE_DEFAULTS, 'asr_provider': 'remote_preferred'}
                 prepare_audio(folder, np.zeros(1600), None, '', 384, cfg)
                 (folder/'classroom-receipt.json').write_text(json.dumps({'state': state,
                     'operation_id': 'live-original-operation', 'audio_sha256': hashlib.sha256((folder/'audio.wav').read_bytes()).hexdigest()}))
@@ -155,7 +158,7 @@ class ClassroomFallbackTests(unittest.IsolatedAsyncioTestCase):
             with patch('sonalore_app.remote_classroom.capabilities', side_effect=httpx.ConnectError('offline')):
                 with self.assertRaises(ClassroomNotAccepted):
                     await manager.transcribe(np.zeros(1600), None, '', operation_dir=folder,
-                        inference_config={**DEFAULTS, 'asr_provider': 'remote_only'})
+                        inference_config={**REMOTE_DEFAULTS, 'asr_provider': 'remote_only'})
             manager._transcribe_local.assert_not_awaited()
             self.assertTrue((folder/'audio.wav').is_file())
             self.assertEqual(json.loads((folder/'classroom-receipt.json').read_text())['state'], 'proven_not_accepted')
@@ -177,7 +180,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
     async def test_crash_tail_inherits_remote_power_policy_and_gets_durable_snapshot(self):
         with tempfile.TemporaryDirectory() as raw:
             record = recording(raw)
-            routing = {**DEFAULTS, 'asr_provider': 'remote_only', 'classroom_power_saving': True}
+            routing = {**REMOTE_DEFAULTS, 'asr_provider': 'remote_only', 'classroom_power_saving': True}
             record.metadata['inference_settings'] = routing
             record.append_audio(np.zeros(3 * 16000, dtype=np.float32))
             record.save_metadata()
@@ -200,7 +203,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
     async def test_resume_uses_saved_capture_route_before_todays_setting(self):
         with tempfile.TemporaryDirectory() as raw:
             record = recording(raw)
-            capture = {'inference_settings': {**DEFAULTS, 'asr_provider': 'remote_only'}, 'context': 'old lesson'}
+            capture = {'inference_settings': {**REMOTE_DEFAULTS, 'asr_provider': 'remote_only'}, 'context': 'old lesson'}
             record.metadata.update(capture_config_snapshot=capture, inference_settings={'asr_provider': 'local'})
             record.append_audio(np.zeros(16000, dtype=np.float32))
             manager = SimpleNamespace(transcribe=AsyncMock(side_effect=RuntimeError('offline')), load=AsyncMock())
@@ -217,7 +220,7 @@ class CrashCaptureTests(unittest.IsolatedAsyncioTestCase):
     async def test_preferred_backlog_is_replayed_from_same_durable_audio(self):
         with tempfile.TemporaryDirectory() as raw:
             record = recording(raw)
-            snapshot = {'inference_settings': {**DEFAULTS, 'asr_provider': 'remote_preferred'}}
+            snapshot = {'inference_settings': {**REMOTE_DEFAULTS, 'asr_provider': 'remote_preferred'}}
             with patch('sonalore_app.live_session.PRIVATE_ROOT', Path(raw)/'private'):
                 TranscriptionSession.prepare_remote_segment(record, 1, np.zeros(16000), snapshot)
             record.metadata['pending_segments'] = {'1': {'id': 1, 'start': 0, 'end': 1, 'config_snapshot': snapshot}}

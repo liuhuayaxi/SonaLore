@@ -19,6 +19,9 @@ from sonalore_app.task_center import task_center_router
 from sonalore_app.upload_jobs import UploadJobs
 
 
+REMOTE_DEFAULTS = {**providers.DEFAULTS, 'base_url': 'http://127.0.0.1:19876'}
+
+
 class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix='sonalore-upgrade-api-')
@@ -153,7 +156,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
                 legacy = self.pdfs.jobs[first['id']]
                 legacy['status'] = 'interrupted'
                 legacy.pop('inference_settings')
-                self.settings.save({**providers.DEFAULTS, 'mineru_provider': 'remote_only'})
+                self.settings.save({**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
                 for action in ('continue', 'retry'):
                     legacy['status'] = 'interrupted'
                     response = await client.post('/api/tasks/action', headers=self.headers,
@@ -165,7 +168,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
     async def test_pdf_new_local_preserves_old_receipt_bundle_and_result(self):
         source = self.root/'synthetic.pdf'
         source.write_bytes(b'%PDF-synthetic')
-        old = self.pdfs.start([str(source)], {**providers.DEFAULTS, 'mineru_provider': 'remote_only'})
+        old = self.pdfs.start([str(source)], {**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
         job = self.pdfs.jobs[old['id']]
         job['status'] = 'pending'
         path = Path(job['files'][0]['operation']['receipt_path'])
@@ -197,7 +200,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         source.write_bytes(b'synthetic audio')
         with patch.object(uploads, 'schedule'):
             old = uploads.create(source, 'synthetic.wav', {
-                'inference_settings': {**providers.DEFAULTS, 'asr_provider': 'remote_only'}})
+                'inference_settings': {**REMOTE_DEFAULTS, 'asr_provider': 'remote_only'}})
             old['status'] = 'pending'
             path = Path(old['config']['_remote_operation_dir'])/'receipt.json'
             operations.atomic_json(path, {'state': 'submitting', 'key': old['remote_operation_key'], 'job_id': 'old-job'})
