@@ -335,7 +335,7 @@ class DriveBackup:
 
     async def callback(self, reader, writer):
         valid = False
-        message = "授权请求无效，请回到 QwenASR 重新连接。"
+        message = "授权请求无效，请回到 SonaLore 重新连接。"
         status = 400
         try:
             header = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
@@ -376,7 +376,7 @@ class DriveBackup:
                     self.state["accounts"].setdefault(user["permissionId"], {"files": {}, "folders": {}})
                     self.state.pop("auth_error", None)
                     self.save()
-                message = "Google Drive 已连接。请回到 QwenASR，先点击“小批量测试”核对备份。"
+                message = "Google Drive 已连接。请回到 SonaLore，先点击“小批量测试”核对备份。"
                 status = 200
         except DriveError as exc:
             message = str(exc)
@@ -397,7 +397,7 @@ class DriveBackup:
                 body = (
                     "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
                     "<meta name='viewport' content='width=device-width, initial-scale=1'>"
-                    f"<title>QwenASR · Google Drive</title><style>{stylesheet}</style></head>"
+                    f"<title>SonaLore · Google Drive</title><style>{stylesheet}</style></head>"
                     "<body class='status-window'><main class='status-page'><section class='launch-card'>"
                     f"<h1>Google Drive 备份</h1><p>{html.escape(message)}</p>"
                     "<p>现在可以关闭此页面。</p></section></main></body></html>"

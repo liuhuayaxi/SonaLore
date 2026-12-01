@@ -138,10 +138,7 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
 .app-brand > span:last-child { display: grid; gap: 1px; }
 .app-brand b { font-size: 15px; font-weight: 700; letter-spacing: -.3px; }
 .app-brand small { color: var(--muted); font-size: var(--text-xs); }
-.app-brand-mark { width: 34px; height: 34px; display: flex; align-items: center; justify-content: center; gap: 3px; border: 1px solid var(--green-line); border-radius: 10px; background: var(--green-soft); }
-.app-brand-mark i { display: block; width: 3px; border-radius: 2px; background: var(--green); height: 12px; }
-.app-brand-mark i:nth-child(2) { height: 21px; }
-.app-brand-mark i:nth-child(3) { height: 16px; }
+.app-brand-mark { width: 34px; height: 34px; display: block; flex-shrink: 0; border-radius: 8px; object-fit: contain; }
 .app-nav { display: flex; align-items: center; gap: 2px; min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
 .app-nav::-webkit-scrollbar { display: none; }
 .app-nav a { flex: 0 0 auto; padding: 8px 12px; border: 1px solid transparent; border-radius: 9px; color: var(--muted); text-decoration: none; white-space: nowrap; font-size: var(--text-control); font-weight: 600; transition: background .15s, color .15s, border-color .15s; }

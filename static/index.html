@@ -4,14 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#f7f8f5" />
-    <title>Qwen3-ASR · 本地语音工作台</title>
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml" />
+    <title>SonaLore · AI 知识工作台</title>
+    <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261119-paper"></script>
     <link rel="modulepreload" href="/static/app.js?v=20261129-markdown-notes" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261129-regenerate-materials" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
-    <link rel="stylesheet" href="/static/ui.css?v=20261119-paper" />
+    <link rel="stylesheet" href="/static/ui.css?v=sonalore-1" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
     <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261014-knowledge-1" />
     <link rel="stylesheet" href="/static/settings-layout.css?v=20261020-note-review-switch" />
@@ -29,14 +29,14 @@
     if (fullNoteReader) document.body.classList.add('note-reader-mode');
   });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261119-paper">
+<link rel="stylesheet" href="/static/appearance.css?v=sonalore-1">
 </head>
   <body class="workbench-page">
     <header class="app-header">
       <div class="app-header-inner">
-        <a class="app-brand" href="/" aria-label="QwenASR 本地学习工作台">
-          <span class="app-brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-          <span><b>QwenASR</b></span>
+        <a class="app-brand" href="/" aria-label="SonaLore 本地学习工作台">
+          <img class="app-brand-mark" src="/static/favicon.svg?v=sonalore-1" width="34" height="34" alt="" aria-hidden="true">
+          <span><b>SonaLore</b></span>
         </a>
         <nav class="app-nav" aria-label="主导航">
           <a href="/workspace">课程工作区</a>
@@ -419,7 +419,7 @@
               <label class="settings-checkbox"><span>雨课堂题库（题目、答案、题图与课程绑定；不含登录信息）</span><input id="driveOption-yuketang" type="checkbox" checked /></label>
               <label class="settings-checkbox"><span>启用自动增量备份</span><input id="driveOption-automatic" type="checkbox" /></label>
               <label><span>自动检查间隔</span><select id="driveBackupInterval" class="field-select"><option value="5">每 5 分钟</option><option value="10" selected>每 10 分钟</option><option value="30">每 30 分钟</option><option value="60">每小时</option><option value="1440">每天</option></select></label>
-              <p class="setting-hint wide">按资料库目录保存到“QwenASR备份”。自动备份在 QwenASR 服务运行时检查新增和变化的文件；本地删除不删除云端副本。备份范围不含录音音频、应用配置、密钥和缓存；雨课堂只备份题库与绑定，不含浏览器登录资料和含实名的原始接口数据。<a href="https://gist.github.com/liuhuayaxi/f979839837fd3de783d620b5005b1a57#file-privacy-md" target="_blank" rel="noopener noreferrer">隐私说明</a></p>
+              <p class="setting-hint wide">按资料库目录保存到“QwenASR备份”。自动备份在 SonaLore 服务运行时检查新增和变化的文件；本地删除不删除云端副本。备份范围不含录音音频、应用配置、密钥和缓存；雨课堂只备份题库与绑定，不含浏览器登录资料和含实名的原始接口数据。<a href="https://gist.github.com/liuhuayaxi/f979839837fd3de783d620b5005b1a57#file-privacy-md" target="_blank" rel="noopener noreferrer">隐私说明</a></p>
               <div class="inline-setting wide">
                 <button id="driveBackupStart" class="mini-button primary-mini-button" type="button" data-drive-action="start">立即备份</button>
                 <a id="driveBackupFolder" class="mini-button hidden" target="_blank" rel="noopener noreferrer">打开云盘目录</a>

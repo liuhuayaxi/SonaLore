@@ -75,13 +75,7 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 .app-header-inner { width: min(1480px, calc(100% - 32px)); min-height: var(--bar-height); padding-block: 8px; gap: 18px; }
 .app-header-tools { gap: 8px; }
 .app-nav { gap: 4px; padding: 3px 4px; }
-.app-brand-mark {
-  border: 0;
-  border-radius: 11px;
-  background: linear-gradient(150deg, color-mix(in srgb, var(--green) 83%, var(--card)), var(--green-dark));
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / .22), var(--elevation-1);
-}
-.app-brand-mark i { background: var(--on-accent); }
+.app-brand-mark { box-shadow: var(--elevation-1); }
 .pv-bar { padding: 8px 12px; }
 .pv-controls button, .pv-system { border-radius: 999px; background: var(--card); }
 .pv-controls input { border-radius: var(--radius-sm); background: var(--surface); }

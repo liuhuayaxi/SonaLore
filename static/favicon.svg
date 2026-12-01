@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="18" fill="#166b4f"/>
-  <path d="M20 38V26M28 46V18M36 40V24M44 35V29" stroke="#b9e776" stroke-width="5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">SonaLore</title>
+  <rect width="64" height="64" rx="15" fill="#172B42"/>
+  <path d="M14 35V29 M20 41V23 M26 46V18 M32 50V14" stroke="#E0EDFF" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <path d="M38 43V21 M44 37V27 M50 35V29" stroke="#78B9E8" stroke-width="4" stroke-linecap="round" fill="none"/>
 </svg>

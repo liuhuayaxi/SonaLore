@@ -765,7 +765,7 @@ function switchView(view) {
   document.body.classList.toggle("library-page", library);
   if (library) els.libraryTab.setAttribute("aria-current", "page"); else els.libraryTab.removeAttribute("aria-current");
   if (!library) $("#workbenchNav").setAttribute("aria-current", "page"); else $("#workbenchNav").removeAttribute("aria-current");
-  document.title = library ? "课堂记录 · QwenASR" : "录音工作台 · QwenASR";
+  document.title = library ? "课堂记录 · SonaLore" : "录音工作台 · SonaLore";
   const target = library ? "/library" : "/";
   if (location.pathname !== target) history.pushState(null, "", target);
   if (library) {renderLibrary(); chapterControls.syncLibraryUrl(els.libraryCategory, state);}
@@ -2082,7 +2082,7 @@ async function saveStorageRoot() {
   const requested = els.storageRoot.value.trim();
   if (!requested) { toast("请先选择或填写资料库位置", 4200); return; }
   const current = state.storageRoot || els.storageRoot.dataset.current || "";
-  if (current && requested !== current && !window.confirm(`将把现有 QwenASR 资料迁移到：\n${requested}\n\n当前资料库中的录音和课程配置会被移动；目标目录中的其他文件不会处理。是否继续？`)) return;
+  if (current && requested !== current && !window.confirm(`将把现有 SonaLore 资料迁移到：\n${requested}\n\n当前资料库中的录音和课程配置会被移动；目标目录中的其他文件不会处理。是否继续？`)) return;
   els.saveStorageRoot.disabled = true;
   if (els.chooseStorageRoot) els.chooseStorageRoot.disabled = true;
   try {

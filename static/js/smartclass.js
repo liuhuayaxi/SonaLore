@@ -283,7 +283,7 @@ async function refresh() {
       renderCourseState(s);
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;
-      $('state').textContent = '本机服务已停止或连接中断，请启动 QwenASR 后重试';
+      $('state').textContent = '本机服务已停止或连接中断，请启动 SonaLore 后重试';
       $('connect').disabled = $('reconnect').disabled = false;
       $('courses').disabled = false;
       $('cancelConnection').hidden = true;

@@ -2190,7 +2190,7 @@ async def choose_library_root() -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生文件夹选择器，请直接填写绝对路径")
     default_path = str(app_settings.storage_root).replace('\\', '\\\\').replace('"', '\\"')
     script = (
-        'POSIX path of (choose folder with prompt "选择 QwenASR 资料库位置" '
+        'POSIX path of (choose folder with prompt "选择 SonaLore 资料库位置" '
         f'default location POSIX file "{default_path}")'
     )
     result = await asyncio.to_thread(
@@ -3214,7 +3214,7 @@ async def ideashell_oauth_callback(
         return HTMLResponse(
             '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
-            f"<title>{html.escape(title)} · QwenASR</title>"
+            f"<title>{html.escape(title)} · SonaLore</title>"
             '<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">'
             '<script src="/static/js/theme.js?v=20261119-paper"></script>'
             '<link rel="stylesheet" href="/static/ui.css?v=20261119-paper">'
@@ -3229,12 +3229,12 @@ async def ideashell_oauth_callback(
     if error:
         return result("IdeaShell 授权未完成", error)
     if not code:
-        return result("IdeaShell 授权未完成", "授权回调缺少 code，请返回 QwenASR 重新发起授权。")
+        return result("IdeaShell 授权未完成", "授权回调缺少 code，请返回 SonaLore 重新发起授权。")
     try:
         await ideashell_manager.deliver_callback(code, state, iss)
     except ValueError as exc:
         return result("IdeaShell 授权未完成", str(exc))
-    return result("IdeaShell 授权已提交", "你可以关闭此窗口并返回 QwenASR。", status=200)
+    return result("IdeaShell 授权已提交", "你可以关闭此窗口并返回 SonaLore。", status=200)
 
 
 @app.post("/api/recordings/{session_id}/ideashell/preview")
