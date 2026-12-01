@@ -23,6 +23,7 @@ from dotenv import load_dotenv
 from fastapi import Request, Body, FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, FileResponse, HTMLResponse, StreamingResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from qwen_asr_app.homework import homework_router
 
 from qwen_asr_app.batch_pipeline import SegmentCorrectionPipeline
 from qwen_asr_app.ai_secrets import ai_secret_store
@@ -220,6 +221,7 @@ library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
 sharingnotes_publisher = AutoPublisher(recording_store, courseware=CoursewareSource(CourseFiles(app_settings)))
 backup_manager = BackupManager()
 app.include_router(course_file_api.router)
+app.include_router(homework_router(app_settings, course_file_api.guard, course_file_api.lock))
 from qwen_asr_app.knowledge.service import KnowledgeService
 from qwen_asr_app.knowledge.routes import knowledge_router
 from qwen_asr_app.knowledge.config_routes import knowledge_config_router
