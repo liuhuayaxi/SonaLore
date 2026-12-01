@@ -7,7 +7,7 @@
     <div class="workspace-heading-actions"><label class="sr-only" for="workspaceCourse">当前课程</label><select id="workspaceCourse" class="ui-field" disabled><option>读取课程…</option></select><button id="newClass" class="ui-button primary"><span aria-hidden="true">＋</span> 新建课堂记录</button></div>
   </header>
   <nav id="workspaceTabs" class="workspace-tabs" aria-label="课程内容">
-    <button data-tab="overview" aria-current="page">概览</button><button data-tab="records">课堂记录</button><button data-tab="notes">课堂笔记</button><button data-tab="materials">课程资料</button><button data-tab="review">问答与复习</button>
+    <button data-tab="overview" aria-current="page">概览</button><button data-tab="records">课堂记录</button><button data-tab="notes">课堂笔记</button><button data-tab="materials">课程资料</button><button data-tab="homework">课后作业</button><button data-tab="review">问答与复习</button>
     <button id="workspaceTasks" class="workspace-tasks-link">任务时间线 <span aria-hidden="true">↗</span></button>
   </nav>
   <p id="workspaceError" role="alert" hidden></p>
@@ -25,5 +25,5 @@
   <dialog id="timelineDialog" class="timeline-drawer" aria-labelledby="timelineTitle"><div class="dialog-header"><h2 id="timelineTitle">课程任务</h2><button data-close="timelineDialog" class="ui-button" aria-label="关闭">✕</button></div><iframe id="timelineFrame" title="课程任务"></iframe></dialog>
 </main>
 <script type="module" src="/static/js/settings-bridge.js?v=20261111-current-surface"></script>
-<script type="module" src="/static/js/workspace.js?v=20261031-chapters-final-1"></script>
+<script type="module" src="/static/js/workspace.js?v=20261201-homework"></script>
 </body></html>

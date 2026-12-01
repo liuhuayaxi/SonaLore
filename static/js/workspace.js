@@ -7,7 +7,7 @@ const PAGE_SIZE = 20;
 let activeRequest = null, refreshQueued = false, moreQueued = false;
 let loadedPages = 1, loadingMore = false, paginationError = '';
 let currentTab = 'overview';
-const routes = {records:'/library', notes:'/library', materials:'/course-files', review:'/course-files'};
+const routes = {records:'/library', notes:'/library', materials:'/course-files', homework:'/static/homework.html', review:'/course-files'};
 const query = values => new URLSearchParams({category, ...values}).toString();
 const hasNote = record => Boolean(record.has_note || record.ai_note_summary?.summary || record.has_ai_summary);
 let recordTotal = 0, noteTotal = 0, nextOffset = null;
