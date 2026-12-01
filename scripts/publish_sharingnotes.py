@@ -89,23 +89,27 @@ def main():
     from qwen_asr_app.sharingnotes_courseware import CoursewareSource
     from qwen_asr_app.storage import app_settings
     publisher = Publisher(transport, courses, state, courseware=CoursewareSource(CourseFiles(app_settings)))
-
-    if args.delete:
-        if not args.expected_version:
-            raise SystemExit('删除需要 --expected-version（当前线上版本）')
-        request_id = uuid4().hex if args.request_id is None else args.request_id
-        result = publisher.delete_note(args.delete, args.expected_version, request_id=request_id)
-        print(json.dumps(result, ensure_ascii=False))
-        return 0 if result.get('status') == 'deleted' else 1
-    if not courses:
-        raise SystemExit('没有要发布的课程：设置 SHARINGNOTES_PUBLISH_COURSES 或 --courses')
-    results = publisher.sync([(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
-                             loader=lambda ident: store_loader(recording_store, ident))
-    for item in results:
-        if item['status'] not in SKIPPED_STATUSES:
-            print(json.dumps(item, ensure_ascii=False))
-    print(json.dumps(dict(Counter(item['status'] for item in results)), ensure_ascii=False))
-    return int(any(item['status'] not in SKIPPED_STATUSES | {'accepted'} for item in results))
+    close_transport = getattr(transport, 'close', None)
+    try:
+        if args.delete:
+            if not args.expected_version:
+                raise SystemExit('删除需要 --expected-version（当前线上版本）')
+            request_id = uuid4().hex if args.request_id is None else args.request_id
+            result = publisher.delete_note(args.delete, args.expected_version, request_id=request_id)
+            print(json.dumps(result, ensure_ascii=False))
+            return 0 if result.get('status') == 'deleted' else 1
+        if not courses:
+            raise SystemExit('没有要发布的课程：设置 SHARINGNOTES_PUBLISH_COURSES 或 --courses')
+        results = publisher.sync([(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
+                                 loader=lambda ident: store_loader(recording_store, ident))
+        for item in results:
+            if item['status'] not in SKIPPED_STATUSES:
+                print(json.dumps(item, ensure_ascii=False))
+        print(json.dumps(dict(Counter(item['status'] for item in results)), ensure_ascii=False))
+        return int(any(item['status'] not in SKIPPED_STATUSES | {'accepted'} for item in results))
+    finally:
+        if callable(close_transport):
+            close_transport()
 
 
 if __name__ == '__main__':

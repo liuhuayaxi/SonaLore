@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 from pathlib import Path
 
 from .durable import atomic_bytes, atomic_json
@@ -38,6 +39,7 @@ class MockPublishAPI:
     def __init__(self, directory=None, token=None):
         self.directory = Path(directory) if directory else None
         self.token = token
+        self.lock = threading.RLock()
         self.notes, self.descriptors, self.tombstones = {}, {}, {}
         self.delete_requests = {}
         self.stored = set()
@@ -66,12 +68,13 @@ class MockPublishAPI:
         return (self.notes.get(note_id) or {}).get('note')
 
     def request(self, method, path, body=b'', content_type='application/json'):
-        self.calls.append((method, path))
-        status, response = self._handle(method, path, body, content_type)
-        if self.drop_next_response:
-            self.drop_next_response = False
-            raise PublishError('模拟：服务端已处理但响应丢失')
-        return status, response
+        with self.lock:
+            self.calls.append((method, path))
+            status, response = self._handle(method, path, body, content_type)
+            if self.drop_next_response:
+                self.drop_next_response = False
+                raise PublishError('模拟：服务端已处理但响应丢失')
+            return status, response
 
     def _handle(self, method, path, body, content_type):
         if method == 'PUT' and path.startswith(BLOBS_PATH + '/'):

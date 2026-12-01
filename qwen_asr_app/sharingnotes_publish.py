@@ -23,9 +23,12 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
+
+import httpx
 
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
@@ -41,6 +44,7 @@ NOTES_PATH = '/api/publish/v1/notes'
 DELETE_PATH = '/api/publish/v1/notes/delete'
 BLOBS_PATH = '/api/publish/v1/blobs'
 MAX_REPLAYS = 3
+BLOB_CONCURRENCY = 8
 
 
 class PublishError(RuntimeError):
@@ -126,26 +130,43 @@ class HttpTransport:
 
     def __init__(self, base_url, token, timeout=60, *, allow_redirects=True):
         self.base_url, self.token, self.timeout = base_url.rstrip('/'), token, timeout
+        self._allow_redirects = bool(allow_redirects)
         self._opener = None if allow_redirects else urllib.request.build_opener(_NoPublishRedirect())
+        pool = max(16, BLOB_CONCURRENCY * 2)
+        self._client = httpx.Client(
+            timeout=timeout,
+            follow_redirects=self._allow_redirects,
+            limits=httpx.Limits(max_connections=pool, max_keepalive_connections=pool),
+            headers={
+                'Authorization': 'Bearer ' + self.token,
+                'Accept': 'application/json',
+                'User-Agent': 'QwenASR-sharingnotes-publisher/1',
+            },
+        )
+
+    def close(self):
+        self._client.close()
 
     def request(self, method, path, body=b'', content_type='application/json'):
-        request = urllib.request.Request(self.base_url + path, data=body, method=method, headers={
-            'Authorization': 'Bearer ' + self.token, 'Content-Type': content_type,
-            'Accept': 'application/json', 'User-Agent': 'QwenASR-sharingnotes-publisher/1'})
         try:
-            open_request = self._opener.open if self._opener else urllib.request.urlopen
-            with open_request(request, timeout=self.timeout) as response:
-                return response.status, json.loads(response.read() or b'{}')
-        except urllib.error.HTTPError as exc:
-            raw = exc.read()
-            try:
-                return exc.code, json.loads(raw or b'{}')
-            except ValueError:
-                if exc.code in (401, 403):
-                    raise PublishError(f'发布令牌无效或无权限（HTTP {exc.code}）') from None
-                raise PublishError(f'发布接口返回 HTTP {exc.code}') from None
-        except (urllib.error.URLError, OSError, ValueError) as exc:
+            response = self._client.request(
+                method, self.base_url + path, content=body or b'',
+                headers={'Content-Type': content_type},
+            )
+        except (httpx.HTTPError, OSError, ValueError) as exc:
             raise PublishError(f'发布接口不可达：{exc}') from None
+        status = response.status_code
+        try:
+            data = json.loads(response.content or b'{}')
+        except ValueError:
+            if status >= 400:
+                if status in (401, 403):
+                    raise PublishError(f'发布令牌无效或无权限（HTTP {status}）') from None
+                raise PublishError(f'发布接口返回 HTTP {status}') from None
+            if 300 <= status < 400:
+                return status, {}
+            raise PublishError('发布接口不可达：响应 JSON 格式无效') from None
+        return status, data
 
 
 def empty_page_links(version):
@@ -328,16 +349,58 @@ class Publisher:
     def _ensure_blob(self, sha, blobs):
         """Register a referenced blob; upload its bytes only if the server lacks them."""
         descriptor, payload = self._descriptor(sha, blobs)
-        if f"{descriptor['kind']}/{sha}" in self.state.blobs:
-            return None  # confirmed earlier; skipped
+        key = f"{descriptor['kind']}/{sha}"
+        with self.state.lock:
+            if key in self.state.blobs:
+                return None  # confirmed earlier; skipped
         response = self._call(BLOBS_PATH, descriptor)
         if response.get('status') == 'missing_blobs':
             self._put(descriptor, payload)
         elif response.get('status') != 'accepted':
             raise PublishError(response.get('error') or f'登记资源失败：{response.get("status")}')
         with self.state.lock:
-            self.state.blobs.add(f"{descriptor['kind']}/{sha}")
+            self.state.blobs.add(key)
         return response.get('status') == 'missing_blobs'
+
+    @staticmethod
+    def _run_blob_batch(items, worker):
+        items = list(items)
+        if not items:
+            return []
+        if len(items) == 1 or BLOB_CONCURRENCY <= 1:
+            return [worker(item) for item in items]
+        with ThreadPoolExecutor(max_workers=min(BLOB_CONCURRENCY, len(items))) as executor:
+            futures = [executor.submit(worker, item) for item in items]
+            try:
+                return [future.result() for future in futures]
+            except BaseException:
+                for future in futures:
+                    future.cancel()
+                raise
+
+    def _ensure_blobs(self, shas, blobs):
+        """Ensure referenced blobs exist on the server; returns (uploaded_count, cached_shas)."""
+        uncached, cached = [], []
+        with self.state.lock:
+            known = self.state.blobs
+            for sha in shas:
+                descriptor, _ = self._descriptor(sha, blobs)
+                if f"{descriptor['kind']}/{sha}" in known:
+                    cached.append(sha)
+                else:
+                    uncached.append(sha)
+        results = self._run_blob_batch(uncached, lambda sha: self._ensure_blob(sha, blobs))
+        return sum(bool(value) for value in results), cached
+
+    def _upload_missing(self, missing, blobs):
+        prepared = []
+        for item in missing or []:
+            descriptor, payload = self._descriptor(item.get('sha256'), blobs)
+            if any(item.get(k) != v for k, v in descriptor.items()):
+                raise PublishError(f"服务端登记的 {descriptor['kind']} 资源描述与本机字节不一致")
+            prepared.append((descriptor, payload))
+        self._run_blob_batch(prepared, lambda pair: self._put(*pair))
+        return len(prepared)
 
     def _dependents(self, note_id, materials):
         """Sessions of other published notes that list one of these materials with an older PDF."""
@@ -380,12 +443,7 @@ class Publisher:
         stamp = fingerprint(message)
         if not force and previous.get('fingerprint') == stamp:
             return {'session': session_id, 'id': note['id'], 'status': 'unchanged'}
-        uploaded, cached = 0, []
-        for sha in blobs:
-            result = self._ensure_blob(sha, blobs)
-            if result is None:
-                cached.append(sha)
-            uploaded += bool(result)
+        uploaded, cached = self._ensure_blobs(blobs, blobs)
         for _ in range(MAX_REPLAYS + 1):
             response = self._call(NOTES_PATH, message)
             status = response.get('status')
@@ -393,16 +451,12 @@ class Publisher:
                 # The server forgot blobs we skipped registering (e.g. a reset): register them now.
                 with self.state.lock:
                     self.state.blobs.difference_update(f'{blobs[sha][0]}/{sha}' for sha in cached)
-                uploaded += sum(bool(self._ensure_blob(sha, blobs)) for sha in cached)
+                more, _ = self._ensure_blobs(cached, blobs)
+                uploaded += more
                 cached = []
                 continue
             if status == 'missing_blobs':
-                for item in response.get('missingBlobs') or []:
-                    descriptor, payload = self._descriptor(item.get('sha256'), blobs)
-                    if any(item.get(k) != v for k, v in descriptor.items()):
-                        raise PublishError(f"服务端登记的 {descriptor['kind']} 资源描述与本机字节不一致")
-                    self._put(descriptor, payload)
-                    uploaded += 1
+                uploaded += self._upload_missing(response.get('missingBlobs'), blobs)
                 continue
             break
         else:
@@ -611,3 +665,6 @@ class AutoPublisher:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
             self.task = None
+        close_transport = getattr(getattr(self.publisher, 'transport', None), 'close', None)
+        if callable(close_transport):
+            close_transport()
