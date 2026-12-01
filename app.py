@@ -1604,17 +1604,28 @@ async def resume_correction_verifications():
 
 
 async def queue_correction_verification(ident):
-    record=recording_store.find(ident)
-    if record is None:return
-    from sonalore_app.transcription_assist.routes import active_candidates
-    if not active_candidates(record):return
-    if _saved_ai_job(record,'refinement').get('status') in {'paused','cancelled'}:return
-    # Summary generation checks the same candidates while owning the record.
-    if ident in background_summary_tasks:return
+    from sonalore_app.refinement import finalize_corrections, saved_progress
+
+    record = recording_store.find(ident)
+    if record is None or record.metadata.get('status') != 'completed' or recording_is_busy(ident):
+        return
+    job = _saved_ai_job(record, 'refinement')
+    if job.get('status') not in {None, '', 'pending', 'completed'}:
+        return
+    progress = saved_progress(record)
+    if progress['remaining_segments'] or not progress['review_blocks']:
+        return
+    # A wake may install saved proposals. Continuing the full refinement job
+    # here would also submit every unprocessed segment to the provider.
     try:
-        await ai_task_action({'recording_id':ident,'type':'refinement','action':'continue'})
-    except HTTPException as exc:
-        _update_ai_job(record,'refinement',status='failed',error=str(exc.detail),error_kind='configuration')
+        result = finalize_corrections(record)
+    except (ValueError, OSError) as exc:
+        _update_ai_job(record, 'refinement', status='failed', error=str(exc), error_kind='local_finalization')
+        return
+    if result['adopted']:
+        _update_ai_job(record, 'refinement', status='completed', completed=progress['saved_segments'],
+                       total=progress['total_segments'], saved_segments=progress['saved_segments'],
+                       remaining_segments=0, progress_unit='段', error='', error_kind='', retry_in_seconds=0)
 
 
 

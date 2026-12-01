@@ -308,16 +308,42 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(block['text'].endswith('不是9。') for block in transcript_blocks(record)))
             self.assertFalse(active_candidates(record))
 
-    async def test_startup_queues_unchecked_completed_records_and_respects_pause_cancel(self):
+    async def test_wake_finalizes_saved_proposals_locally_only_once(self):
         with tempfile.TemporaryDirectory() as directory:
-            record=self.record(directory)
-            for status in ('completed','paused','cancelled'):
-                record.metadata['ai_jobs']={'refinement':{'status':status}}
+            record = self.record(directory)
+            store = store_for(record)
+            with patch.object(app, 'recording_store', store), \
+                 patch.object(app, 'ai_task_action', new=AsyncMock()) as action:
+                await app.resume_correction_verifications()
+                saved = store.find(record.id)
+                self.assertFalse(active_candidates(saved))
+                self.assertEqual(saved.metadata['correction_finalization']['adopted'], 3)
+                self.assertEqual(saved.metadata['ai_jobs']['refinement']['status'], 'completed')
+                await app.resume_correction_verifications()
+            action.assert_not_awaited()
+
+    async def test_wake_preserves_failed_or_incomplete_refinement_across_restarts(self):
+        cases = [('failed', 'rate_limit', True), ('failed', 'upstream', False),
+                 ('paused', 'paused', False), ('cancelled', 'cancelled', False),
+                 ('interrupted', 'service_restart', True), ('pending', '', True),
+                 ('completed', '', True)]
+        for status, error_kind, partial in cases:
+            with self.subTest(status=status, partial=partial), tempfile.TemporaryDirectory() as directory:
+                record = self.record(directory)
+                job = {'status': status, 'error_kind': error_kind}
+                record.metadata['ai_jobs'] = {'refinement': job}
+                if partial:
+                    record.segments.append({'id': 4, 'start': 40, 'end': 49, 'raw': '还未校对'})
                 record.save_all()
-                with patch.object(app,'recording_store',store_for(record)), \
-                     patch.object(app,'ai_task_action',new=AsyncMock()) as action:
+                store = store_for(record)
+                with patch.object(app, 'recording_store', store), \
+                     patch.object(app, 'ai_task_action', new=AsyncMock()) as action:
                     await app.resume_correction_verifications()
-                self.assertEqual(action.await_count,1 if status=='completed' else 0)
+                    await app.resume_correction_verifications()
+                action.assert_not_awaited()
+                saved = store.find(record.id)
+                self.assertEqual(saved.metadata['ai_jobs']['refinement'], job)
+                self.assertEqual(len(active_candidates(saved)), 3)
 
     def test_paused_and_failed_candidate_tasks_keep_their_real_status(self):
         with tempfile.TemporaryDirectory() as directory:
