@@ -49,7 +49,7 @@ def course_tasks():
             'id': ident,
             'recording_id': entry.get('record_id') or entry.get('recording_id') or '',
             'title': item['group'].get('title', ident),
-            'course': item['group'].get('course_name') or '',
+            'course': entry.get('category') or item['group'].get('course_name') or '',
             'start': item['group'].get('start') or '',
             'stop': item['group'].get('stop') or '',
             'state': item.get('state', 'queued'),
@@ -64,19 +64,20 @@ def course_tasks():
              'title': f'课程回放 · {len(items)} 堂课', 'category': '', 'source': '课程回放', 'status': status,
              'run_identity': run_identity,
              'completed': len(all_items)-len(items), 'total': len(all_items), 'progress': overall, 'stage': '按未完成课次处理',
-             'actions': ['pause'] if status in {'running', 'queued'} else ['continue'] if remaining else [],
+             'actions': ['pause'] if status in {'running', 'queued'} else ['retry', 'continue'] if status == 'interrupted' else ['continue'] if remaining else [],
              'warnings': details, 'course_items': course_items, 'result_url': '/course/'}]
 
 
-async def course_action(action):
+async def course_action(action, *, lesson_id=None):
     import httpx
-    if action not in {'pause', 'continue'}:
+    if action not in {'pause', 'continue', 'retry'}:
         raise ValueError('课程队列支持暂停或继续，请到课程回放页调整课次')
     origin = 'http://127.0.0.1:' + os.getenv('SONALORE_PORT', '8765')
     base = origin + '/course'
     try:
         async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
             response = await client.post(base + ('/api/stop' if action == 'pause' else '/api/resume'),
+                params={'lesson_id': lesson_id} if lesson_id else {},
                 headers={'Origin': origin, 'X-SonaLore-Client': 'smartclass'})
             response.raise_for_status()
             return response.json()

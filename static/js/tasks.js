@@ -133,7 +133,9 @@ function courseQueueDetails(task) {
       return `<div class="course-phase" data-state="${esc(phaseState)}"><div class="course-phase-head"><span ${execution ? 'class="course-asr-resource"' : ''} ${monitor ? `data-asr-resource="${esc(item.id)}" data-asr-provider="${esc(phase.execution?.provider || '')}" data-asr-fallback="${!!phase.execution?.fallback}" data-asr-updated="${esc(phase.execution?.updated_at || 0)}"` : ''} title="${esc(execution?.title || '')}">${esc(execution ? asrResourceText(execution) : phase.label)}</span><b>${percent.toFixed(percent % 1 ? 1 : 0)}%</b></div><progress max="100" value="${percent}"></progress><small>${esc(phase.detail || (phase.state === 'completed' ? '已完成' : '等待处理'))}</small></div>`;
     }).join('');
     const window = item.start && item.stop ? ` · ${item.start}–${item.stop}` : '';
-    return `<article class="course-queue-item"><div class="course-queue-item-head"><b>${esc(item.title)}</b><span>${esc(item.state === 'running' ? '进行中' : item.state === 'paused' ? '已暂停' : '排队中')}</span></div><p>${esc(item.course || '')}${esc(window)}</p><div class="course-phases">${phases || `<small>${esc(item.message || '等待课程回放处理')}</small>`}</div></article>`;
+    const retry = ['interrupted', 'error', 'failed', 'paused'].includes(item.state)
+      ? `<button type="button" class="ui-button secondary" data-retry-lesson="${esc(item.id)}">重试此课次</button>` : '';
+    return `<article class="course-queue-item"><div class="course-queue-item-head"><b>${esc(item.title)}</b><span>${esc(item.state === 'running' ? '进行中' : item.state === 'paused' ? '已暂停' : ['interrupted','error','failed'].includes(item.state) ? '待重试' : '排队中')}</span></div><p>${esc(item.course || '')}${esc(window)}</p><div class="course-phases">${phases || `<small>${esc(item.message || '等待课程回放处理')}</small>`}</div>${retry}</article>`;
   }).join('')}</div></details>`;
 }
 function taskStatus(task) { return task.recovered || task.display_status === 'recovered' ? '已恢复' : task.status === 'completed' && task.figures_pending ? '已完成 · 暂缺配图' : task.attention_kind === 'auto_review' ? '等待 AI 复核' : task.status === 'pending' && (task.attention_kind === 'review' || Number(task.review_required_blocks) > 0) ? '待核对' : (labels[task.status] || task.status) + (task.auto_resumed_at ? ' · 已自动继续' : ''); }
@@ -416,6 +418,17 @@ for (const id of ['typeFilter', 'categoryFilter']) $(id).addEventListener('chang
 $('taskSearch').addEventListener('input', applyFilters);
 $('selectAll').addEventListener('change', () => { state.selected = new Set($('selectAll').checked ? defaultBulkTasks(filteredTasks()).map(task => task.id) : []); render(); });
 $('taskList').addEventListener('change', event => { if (!event.target.matches('.task-select')) return; const id = event.target.closest('[data-id]').dataset.id; if (event.target.checked) state.selected.add(id); else state.selected.delete(id); selectionControls(); });
+$('taskList').addEventListener('click', async event => {
+  const button = event.target.closest('[data-retry-lesson]');
+  if (!button || button.disabled) return;
+  button.disabled = true;
+  try {
+    await api('/api/tasks/action', {id:'course_queue', action:'retry', lesson_id:button.dataset.retryLesson});
+    toast('已提交此课次重试'); await load();
+  } catch (error) {
+    notice('actionResult', error.message);
+  } finally { button.disabled = false; }
+});
 $('taskList').addEventListener('click', event => { const button = event.target.closest('[data-action]'); if (!button) return; const task = actionableTasks(state.groups).find(task => task.id === button.closest('[data-id]').dataset.id); if (task) perform([task], button.dataset.action); });
 document.querySelectorAll('[data-bulk]').forEach(button => button.addEventListener('click', () => {
   const targets = filteredTasks().filter(task => state.selected.has(task.id) && task.actions.includes(button.dataset.bulk));

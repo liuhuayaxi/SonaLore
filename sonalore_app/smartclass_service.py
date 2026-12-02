@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
@@ -258,6 +259,16 @@ async def reconcile_imports():
     changed = False
     for item in imports.values():
         record = records.get(item.get("record_id"))
+        # Older releases closed the queue after an unconfirmed note handoff.
+        # Reopen only proven orphaned submissions; a live/saved note owns its own retries.
+        summary = (item.get("phases") or {}).get("summary") or {}
+        if (record and item.get("state") == "completed" and not item.get("summary_generated")
+                and summary.get("state") in {"running", "error"}
+                and not (record.get("summary_job") or {}).get("status")
+                and not record.get("has_ai_summary") and not (record.get("ai_note_summary") or {}).get("summary")):
+            item.update(state="error", message="笔记尚未提交成功，可重试此课次")
+            update_import_phase(item, "summary", 0, item["message"], "error")
+            changed = True
         if record and record.get("status") == "completed" and record.get("summary_job", {}).get("status") == "completed":
             ident = record["id"]
             complete_import_progress(item)
@@ -270,8 +281,9 @@ async def reconcile_imports():
         # A note may finish through the task center after the replay runner
         # disconnects. Reconcile the queue too, or resume generates it again.
         for queued in queue_state["items"]:
-            if imports.get(queued["group"]["id"], {}).get("state") == "completed":
-                queued["state"] = "completed"
+            state = imports.get(queued["group"]["id"], {}).get("state")
+            if state == "completed" or (state == "error" and queued["state"] == "completed"):
+                queued["state"] = state
         save_queue()
 
 
@@ -600,6 +612,25 @@ def check_account_revision(revision):
         raise HTTPException(409, "登录账号已切换，请刷新课程列表")
 
 
+def selection_index_path(owner, course):
+    digest = hashlib.sha256(json.dumps([owner, course]).encode()).hexdigest()
+    return STATE_DIR / "lesson-selections" / (digest + ".json")
+
+
+def remember_selections(course, groups):
+    # Only cache the identity needed to accept a displayed lesson after restart.
+    # The worker resolves fresh playback information under the same account.
+    owner = client.username
+    if not owner or not groups:
+        return
+    path = selection_index_path(owner, course)
+    entries = {g["id"]: {k: g[k] for k in ("id", "title", "course_name", "course_key", "start", "stop")}
+               for g in groups}
+    previous = read_json(path, {})
+    if any(previous.get(key) != value for key, value in entries.items()):
+        private_json(path, {**previous, **entries})
+
+
 async def load_course_groups(course):
     """Fetch one course's lessons (with import_status) and register them in group_rows."""
     revision = status.get("account_revision")
@@ -614,6 +645,7 @@ async def load_course_groups(course):
     status.update(identity=identity, authenticated=True)
     groups = lesson_groups(videos, course_rows[course])
     course_rows[course]["VideoTotal"] = len(videos)
+    remember_selections(course, groups)
     group_rows.update({g["id"]: g for g in groups})
     states = await import_statuses(groups)
     check_account_revision(revision)
@@ -1051,6 +1083,13 @@ async def import_group(group: dict, run_options: dict | None = None):
         library = library_response.json()
         records = library.get("records", [])
         record = next((r for r in records if r.get("id") == entry.get("record_id") or r.get("source_filename") == filename), None)
+        if record is None and entry.get("record_id"):
+            # List pagination must not turn a note retry into another ASR job.
+            response = await local.get(WORKBENCH + f"/api/recordings/{entry['record_id']}")
+            response.raise_for_status()
+            record = response.json().get("session") or {}
+            if record.get("id") != entry["record_id"]:
+                raise SmartClassError("暂时无法定位已归档的转写，已保留课次供重试")
         if record and record.get("status") == "completed" and (entry.get("summary_generated") or not options.get("generate_summary", True)) and not options.get('vga_extract'):
             complete_import_progress(entry)
             entry.update(state="completed", message="课次已经归档，已跳过重复处理", progress=100)
@@ -1135,7 +1174,7 @@ async def import_group(group: dict, run_options: dict | None = None):
             private_json(target, {**read_json(target, {}), **read_json(manifest_path, {})})
         if options.get('vga_extract'):
             await import_vga(group, complete, category, entry)
-        entry.update(state="completed", message="转写已归档，AI 精修在后台继续" if correction_deferred else "音频与转写已归档")
+        entry.update(state="running", message="转写已归档，AI 精修在后台继续" if correction_deferred else "音频与转写已归档")
         save_imports()
         if options.get("generate_summary", True):
             update_import_phase(entry, "summary", 1, "正在提交课堂笔记任务")
@@ -1144,6 +1183,7 @@ async def import_group(group: dict, run_options: dict | None = None):
             try:
                 summary_body = {
                     "config": config,
+                    "regenerate": False,
                     "summary_system_prompt": options.get("summary_system_prompt", ""),
                     "abstract_system_prompt": options.get("abstract_system_prompt", ""),
                 }
@@ -1154,9 +1194,10 @@ async def import_group(group: dict, run_options: dict | None = None):
             except httpx.HTTPError:
                 # A failure of this optional task does not undo ASR completion
                 # or consume a course-ingestion slot indefinitely.
-                entry.update(message="转写已归档，笔记提交尚未确认；可在任务中心查看或重试")
+                entry.update(state="interrupted", summary_generated=False, message="转写已归档，笔记提交尚未确认；可在任务中心重试此课次")
                 update_import_phase(entry, "summary", 0, entry["message"], "error")
                 save_imports()
+                raise SmartClassError(entry["message"]) from None
             else:
                 # Note generation owns its own durable task. Do not make the
                 # course queue wait for a model request that may take minutes
@@ -1180,6 +1221,7 @@ async def import_group(group: dict, run_options: dict | None = None):
 class Selection(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=30)
     course: str = ""
+    account: str = ""
 
 
 @app.post('/api/queue/remove')
@@ -1215,6 +1257,16 @@ async def run_queue(*, retry_interrupted=True):
     async def execute(item):
         group = item["group"]
         try:
+            if item.get("resolve_lesson"):
+                if group["course_key"] not in course_rows:
+                    await load_courses()
+                fresh = await load_course_groups(group["course_key"])
+                match = next((g for g in fresh if g["id"] == group["id"]), None)
+                if not match:
+                    raise SmartClassError("学校暂未返回这节回放，可稍后重试")
+                group = item["group"] = match
+                item.pop("resolve_lesson")
+                save_queue()
             await import_group(group, item["options"])
             item["state"] = "completed"
             for hook in import_completed_hooks:
@@ -1280,51 +1332,74 @@ async def run_queue(*, retry_interrupted=True):
             stop_event.set()
             await asyncio.gather(*active, return_exceptions=True)
     remaining = queue_view()["remaining"]
-    status.update(state="connected", message=f"还有 {remaining} 项已保存，可点击继续队列" if remaining else "选中课次已全部归档")
+    status.update(state="connected", message=f"还有 {remaining} 项已保存，可点击继续队列" if remaining else "回放导入已结束，后续笔记进度见任务中心")
 
 
 @app.post("/api/import")
 async def start_import(data: Selection):
     global job
-    running = bool(job and not job.done())
-    if running and (status.get("state") != "running" or stop_event.is_set() or queue_state.get("paused")):
-        raise HTTPException(409, "正在连接或暂停队列，请稍后再添加课次")
-    if not status.get("identity"):
-        raise HTTPException(400, "请先登录")
-    if any(ident not in group_rows for ident in data.ids):
-        # group_rows is empty after a restart: reload the course server-side and retry once.
+    def queue_owner():
+        return queue_state.get("owner") or client.username
+
+    owner = queue_owner()
+    if data.account and data.account != owner:
+        raise HTTPException(409, "账号已切换，请刷新后选择该账号的课次")
+    journal = queue_state
+    cached = read_json(selection_index_path(owner, data.course), {}) if owner and data.course else {}
+    def selected(ident):
+        group = group_rows.get(ident)
+        if group and (not data.course or group.get("course_key") == data.course):
+            return group
+        return cached.get(ident)
+
+    if any(not selected(ident) for ident in data.ids) and status.get("identity"):
         keys = [data.course] if data.course in course_rows else ([] if data.course else list(course_rows))
         for key in keys:
             try:
                 await load_course_groups(key)
             except (SmartClassError, httpx.HTTPError, ValueError):
                 continue
-            if all(ident in group_rows for ident in data.ids):
+            if all(selected(ident) for ident in data.ids):
                 break
-    if any(ident not in group_rows for ident in data.ids):
+    if journal is not queue_state or owner != queue_owner():
+        raise HTTPException(409, "账号已切换，请刷新后重新选择")
+    if any(not selected(ident) for ident in data.ids):
         raise HTTPException(400, "课次列表已更新，请重新选择")
+    running = bool(job and not job.done())
+    deferred = (not status.get("identity")
+                or running and (status.get("state") != "running" or stop_event.is_set()))
+    state = ("paused" if queue_state.get("paused") else "interrupted") if deferred else "queued"
+    message = "已保存课次，等待连接或恢复队列，可在任务中心重试" if deferred else "已加入入库队列"
     added = []
     for ident in dict.fromkeys(data.ids):
         item = next((i for i in queue_state["items"] if i["group"]["id"] == ident), None)
         # HTTP retries and overlapping selections must not reset a live task.
         if item and item["state"] in {"queued", "running"}:
             continue
+        if item and item["state"] == "completed":
+            continue
+        group = selected(ident)
         if item is None:
-            item = {"group": json.loads(json.dumps(group_rows[ident]))}
+            item = {"group": json.loads(json.dumps(group))}
             queue_state["items"].append(item)
-        else:
-            item["group"] = json.loads(json.dumps(group_rows[ident]))
-        item.update(state="queued", options=json.loads(json.dumps(options)))
-        entry = imports.setdefault(ident, {"id": ident, "title": group_rows[ident]["title"]})
-        entry.update(state="queued", message="已加入入库队列", video_ids=video_ids(group_rows[ident]))
+        if not item["group"].get("videos"):
+            item["resolve_lesson"] = True
+        item.update(state=state, options=item.get("options") or json.loads(json.dumps(options)))
+        entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
+        entry.update(state=state, message=message)
+        if group.get("videos"):
+            entry["video_ids"] = video_ids(group)
         added.append(ident)
     if not added:
         return {"started": False, "already_queued": True, "added": []}
-    queue_state["paused"] = False
-    queue_state.pop("paused_reason", None)
+    if not deferred:
+        queue_state["paused"] = False
+        queue_state.pop("paused_reason", None)
     pending_cache.clear()
-    save_queue()  # Persist acceptance before returning to the browser.
+    save_queue()
     save_imports()
+    if deferred:
+        return {"started": False, "deferred": True, "added": added, "message": message}
     stop_event.clear()
     status.update(state="running", message="选中课次已加入队列")
     queue_wakeup.set()
@@ -1334,17 +1409,29 @@ async def start_import(data: Selection):
 
 
 @app.post("/api/resume")
-async def resume_queue():
+async def resume_queue(lesson_id: str = ""):
     global job
     if job and not job.done() and stop_event.is_set():
         await asyncio.wait({job}, timeout=3)
-    check_idle()
     owner = queue_state.get("owner")
     if owner and owner != (client.username or SavedAccounts(STATE_DIR).preferred):
         raise HTTPException(409, "请先登录此队列所属的账号")
-    for item in queue_state["items"]:
+    items = [item for item in queue_state["items"] if not lesson_id or item["group"]["id"] == lesson_id]
+    if lesson_id and not items:
+        raise HTTPException(404, "未找到该课次")
+    if lesson_id and items[0]["state"] in {"completed", "running", "queued"}:
+        return {"started": False, "state": items[0]["state"]}
+    append_to_runner = (lesson_id and job and not job.done() and status.get("state") == "running"
+                        and not stop_event.is_set() and not queue_state.get("paused"))
+    if not append_to_runner:
+        check_idle()
+    for item in items:
         if item["state"] != "completed":
             item["state"] = "queued"
+    if append_to_runner:
+        save_queue()
+        queue_wakeup.set()
+        return {"started": True}
     queue_state["paused"] = False
     queue_state.pop("paused_reason", None)
     save_queue()
@@ -1370,7 +1457,7 @@ async def resume_queue():
                 await reconcile_imports()
             except (httpx.HTTPError, ValueError):
                 pass
-            await run_queue()
+            await run_queue(retry_interrupted=not lesson_id)
     job = asyncio.create_task(resume_saved())
     return {"started": True}
 

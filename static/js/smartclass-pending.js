@@ -102,8 +102,7 @@
   }
   function sync() {
     const n = (data?.items || []).filter(item => checked.has(item.group_id)).length;
-    const connecting = ['connecting','syncing'].includes(window.courseStatus?.state);
-    $('pendingImport').disabled = loading || submitting || connecting || !n;
+    $('pendingImport').disabled = loading || submitting || !n;
     $('pendingImport').textContent = submitting ? '正在加入队列…' : n ? '导入 ' + n + ' 节' : '导入所选';
     $('pendingReload').disabled = loading || submitting;
   }
@@ -129,16 +128,19 @@
       byCourse.get(i.course_key).push(i.group_id);
     }
     submitting = true; $('pendingStatus').textContent = ''; sync();
+    let deferred = false;
     try {
       for (const [course, ids] of byCourse)
         for (let k = 0; k < ids.length; k += 30) {
           if (request !== generation) return;
           const batch = ids.slice(k, k + 30);
-          await api('/api/import', {method: 'POST', headers: HEADERS, body: JSON.stringify({ids: batch, course})});
+          const result = await api('/api/import', {method: 'POST', headers: HEADERS, body: JSON.stringify({ids: batch, course, account})});
           if (request !== generation) return;
+          if (result.deferred) deferred = true;
           batch.forEach(id => checked.delete(id));
         }
       await load(true);
+      if (request === generation && deferred) $('pendingStatus').textContent = '课次已保存，可在任务中心重试。';
     } catch (e) {
       if (request === generation) { $('pendingStatus').textContent = e.message; render(); }
     } finally { if (request === generation) { submitting = false; sync(); } }

@@ -127,6 +127,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_vga_binding_precedes_notes_and_resume_reuses_asset(self):
         for enabled, failure in ((True, False), (True, True), (False, False)):
             with self.subTest(enabled=enabled, failure=failure), tempfile.TemporaryDirectory() as raw:
+                service.imports.clear()  # Each subtest has its own empty recording library.
                 group = {'id': 'A', 'title': 'A', 'videos': [{'NewID': 'A'}], 'course_name': '测试',
                          'duration': 600, 'start': '2026-10-15 13:45', 'stop': '2026-10-15 15:20', 'periods': []}
                 record = SimpleNamespace(metadata={}, segments=[], directory=Path(raw), save_metadata=Mock())
@@ -374,8 +375,9 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             await service.start_import(service.Selection(ids=list('ABCD')))
             await until(lambda: len(started) == 3)
             await service.stop()
-            with self.assertRaises(HTTPException):
-                await service.start_import(service.Selection(ids=['E']))
+            saved = await service.start_import(service.Selection(ids=['E']))
+            self.assertTrue(saved['deferred'])
+            self.assertEqual(saved['added'], ['E'])
             await service.job
             self.assertEqual(started, list('ABC'))
             self.assertTrue(all(i['state'] == 'paused' for i in service.queue_state['items']))
@@ -388,6 +390,17 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             await service.resume_queue()
             await service.job
             self.assertEqual(run.await_count, 5)
+
+    async def test_retry_one_lesson_leaves_other_interrupted_lessons_alone(self):
+        service.queue_state['items'] = [{'group': self.groups[k], 'state':'interrupted','options':{}}
+                                        for k in ('A','B')]
+        with patch.object(service,'import_group',AsyncMock()) as run:
+            result = await service.resume_queue(lesson_id='B')
+            self.assertTrue(result['started'])
+            await service.job
+            self.assertEqual([i['state'] for i in service.queue_state['items']], ['interrupted','completed'])
+            run.assert_awaited_once_with(self.groups['B'], {})
+            self.assertFalse((await service.resume_queue(lesson_id='B'))['started'])
 
     async def test_resume_restores_saved_login_without_manual_reconnect(self):
         service.status.update(identity=None, authenticated=False)
@@ -416,6 +429,21 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(service.status['authenticated'])
         self.assertIn('502', service.status['connection_warning'])
         self.assertEqual(service.queue_view()['remaining'], 0)
+
+    async def test_old_completed_replay_without_note_owner_reappears_for_retry(self):
+        service.queue_state['items'] = [{'group': self.groups[k], 'state':'completed','options':{}}
+                                        for k in ('A','B')]
+        for key in ('A','B'):
+            service.imports[key] = {'record_id':key, 'state':'completed', 'summary_generated':False,
+                                    'phases':{'summary':{'state':'error'}}}
+        records = [{'id':'A','status':'completed','summary_job':{}},
+                   {'id':'B','status':'completed','summary_job':{'status':'running'}}]
+        client = httpx.AsyncClient(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={'records':records})))
+        with patch.object(service.httpx, 'AsyncClient', return_value=client):
+            await reconcile_imports()
+        self.assertEqual([i['state'] for i in service.queue_state['items']], ['error','completed'])
+        self.assertEqual(service.queue_view()['remaining'], 1)
 
     async def test_completed_note_reconciles_queue_without_regeneration(self):
         service.imports['A'] = {'record_id': 'saved', 'state': 'interrupted'}
@@ -602,9 +630,10 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(service.httpx, 'AsyncClient', return_value=client), \
                  patch.object(service, 'import_stream', AsyncMock(return_value={
                      'id': 'saved-record', 'directory': raw, 'status': 'completed'})):
-                await service.import_group(group, {'generate_summary': True, 'summary_provider': {'model': 'saved'}})
+                with self.assertRaisesRegex(SmartClassError, '笔记提交尚未确认'):
+                    await service.import_group(group, {'generate_summary': True, 'summary_provider': {'model': 'saved'}})
             entry = service.imports['A']
-            self.assertEqual(entry['state'], 'completed')
+            self.assertEqual(entry['state'], 'interrupted')
             self.assertFalse(entry['summary_generated'])
             self.assertEqual(entry['phases']['asr']['state'], 'completed')
             self.assertEqual(entry['phases']['summary']['state'], 'error')

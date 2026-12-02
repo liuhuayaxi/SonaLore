@@ -362,6 +362,15 @@ def task_center_router(ai_tasks, ai_action, courses, pdfs, uploads=None, intelli
         if task is None:
             raise HTTPException(404, "任务已更新或移除，请刷新")
         action = payload.get("action")
+        if task["type"] == "course_queue" and action == "retry" and payload.get("lesson_id"):
+            ident = payload["lesson_id"]
+            if not any(i["id"] == ident and i["state"] in {"interrupted", "paused", "error", "failed"}
+                       for i in task["course_items"]):
+                raise HTTPException(409, "课次状态已更新，请刷新")
+            try:
+                return await course_action(action, lesson_id=ident)
+            except ValueError as exc:
+                raise HTTPException(409, str(exc)) from exc
         if action not in task["actions"]:
             raise HTTPException(409, "任务状态已改变，当前不能执行这项操作")
         if action in {'new_local', 'new_recognition'} and payload.get('acknowledge_duplicate') is not True:

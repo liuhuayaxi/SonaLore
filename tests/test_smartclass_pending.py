@@ -2,6 +2,10 @@ from tests import isolation
 
 import asyncio
 import unittest
+import json
+import tempfile
+import threading
+from pathlib import Path
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
 
@@ -120,6 +124,41 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
         self.assertEqual(loader.call_count, 1)
         service.group_rows.clear()
+
+    def test_restart_before_submit_keeps_an_account_bound_retryable_task(self):
+        from sonalore_app import course_tasks
+        lesson = group('lesson-a')
+        lesson['videos'] = [{'NewID': 'source-video'}]
+        with tempfile.TemporaryDirectory() as root, \
+                patch.object(service, 'STATE_DIR', Path(root)/'smartclass'), \
+                patch.object(course_tasks, 'PRIVATE_ROOT', Path(root)), \
+                patch.object(service, 'imports', {}), patch.object(service, 'group_rows', {}), \
+                patch.object(service, 'course_rows', {}), patch.object(service, 'job', None), \
+                patch.object(service.client, 'username', 'account-a'), \
+                patch.object(service, 'queue_state', {'owner':'account-a', 'items':[], 'paused':False}), \
+                patch.dict(service.status, {'state':'connecting', 'identity':None}):
+            service.remember_selections('k1', [lesson])
+            request = service.Selection(ids=['lesson-a'], course='k1', account='account-a')
+            result = asyncio.run(service.start_import(request))
+            self.assertTrue(result['deferred'])
+            asyncio.run(service.start_import(request))
+            saved = json.loads((service.STATE_DIR/'queue.json').read_text())
+            self.assertEqual(len(saved['items']), 1)
+            task, = course_tasks.course_tasks()
+            self.assertIn('retry', task['actions'])
+            self.assertEqual(task['course_items'][0]['title'], lesson['title'])
+            with self.assertRaises(HTTPException):
+                asyncio.run(service.start_import(service.Selection(ids=['lesson-a'], course='k1', account='account-b')))
+            with patch.object(service, 'queue_state', saved), patch.object(service, 'load_courses', AsyncMock()), \
+                    patch.object(service, 'load_course_groups', AsyncMock(return_value=[lesson])), \
+                    patch.object(service, 'import_group', AsyncMock()) as process, \
+                    patch.object(service, 'import_completed_hooks', []), \
+                    patch.object(service, 'stop_event', threading.Event()), \
+                    patch.object(service, 'queue_wakeup', asyncio.Event()):
+                asyncio.run(service.run_queue())
+            process.assert_awaited_once()
+            self.assertEqual(process.await_args.args[0]['videos'], lesson['videos'])
+            self.assertEqual(course_tasks.course_tasks(), [])
 
     def test_pending_requires_login(self):
         with patch.dict(service.status, {'identity': None}):

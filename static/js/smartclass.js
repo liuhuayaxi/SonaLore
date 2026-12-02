@@ -450,12 +450,12 @@ $('import').onclick = async () => {
   submitting = true; updateSelection(); notice();
   try {
     await saveOptions();
-    const result = await post('/api/import', {ids, course});
+    const result = await post('/api/import', {ids, course, account: window.courseStatus?.active_account});
     if ($('courses').value === course) {
       for (const id of ids) selectedLessonIds.delete(id);
       for (const input of $('lessons').querySelectorAll('input')) input.checked = selectedLessonIds.has(input.value);
     }
-    notice(result.already_queued ? '所选课次已在队列中。' : `已添加 ${result.added?.length || ids.length} 个课次，可以继续选择其他课程。`, 'success');
+    notice(result.deferred ? result.message : result.already_queued ? '所选课次已在队列中。' : `已添加 ${result.added?.length || ids.length} 个课次，可以继续选择其他课程。`, 'success');
     await refresh();
   } catch (e) { notice(e.message); }
   finally { submitting = false; updateSelection(); }
