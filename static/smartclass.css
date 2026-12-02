@@ -41,9 +41,25 @@
 #lessonsStatus, #selectionStatus { margin: 8px 0 12px; }
 details { margin: 20px 0; }
 summary { cursor: pointer; font-size: var(--text-control); margin-bottom: 14px; color: var(--green-dark); }
-#accountDetails { margin: 0; }
-#accountLabel { font-size: var(--text-title); font-weight: 650; margin: 0; color: var(--ink); }
-#accountDetails[open] #accountLabel { margin-bottom: 20px; }
+#pendingPanel { margin-block-end: 20px; }
+.account-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 18px; }
+.account-heading h2 { margin: 0; }
+#connectedAccount { color: var(--green-dark); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.account-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 7px; }
+.account-choice .ui-field { flex: 1 1 170px; min-width: 0; margin: 0; }
+.account-tools, .account-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.account-tools { margin-top: 12px; }
+.account-tools button { padding: 4px 0; border: 0; background: transparent; color: var(--green-dark); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.account-tools button:hover { text-decoration: underline; }
+#accountFeedback { margin: 14px 0 0; }
+#accountFeedback[data-error="true"] { color: var(--danger); }
+.account-tools button:disabled { opacity: .5; cursor: default; }
+#savedAccountControls:not([hidden]) + #login { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
+#login .ui-field { margin-bottom: 0; }
+#login .save { margin-block: 16px; }
+@media (max-width: 1000px) {
+  #login .fields { gap: 12px; }
+}
 progress { width: 100%; height: 6px; accent-color: var(--green); }
 .job { padding: 18px 0; border-top: 1px solid var(--line); }
 .job:last-child { padding-bottom: 0; }

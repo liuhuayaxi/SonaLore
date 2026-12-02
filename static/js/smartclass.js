@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 let currentGroups = [], courseVersion = '', catalogRevision = null, optionsLoaded = false;
 let vgaEdited = false;
 const selectedLessonIds = new Set();
-let busy = false, submitting = false, loadingCourse = '', loadSerial = 0, accountCollapsed = false;
+let busy = false, submitting = false, loadingCourse = '', loadSerial = 0;
 let replayLoginSubmitted = false;
 let sessionCheckInFlight = false, lastSessionCheck = 0;
 let autoSessionPaused = false, cancellingConnection = false;
@@ -32,6 +32,7 @@ function pendingReplayURL() {
 function continuePendingReplay(status) {
   const target = pendingReplayURL();
   if (!target || !replayLoginSubmitted || !status.identity || !status.authenticated
+      || (loginTarget && status.active_account !== loginTarget)
       || ['checking','error'].includes(status.session_check)) return;
   location.replace(target.href);
   return true;
@@ -149,6 +150,9 @@ async function loadLessons() {
     if (serial === loadSerial) { loadingCourse = ''; updateSelection(); }
   }
 }
+function lastCourseKey() {
+  return 'smartclass.lastCourse.' + (window.courseStatus?.active_account || '');
+}
 function renderCourseState(s) {
   busy = ['connecting','syncing'].includes(s.state);
   $('refresh').disabled = busy || !s.identity;
@@ -174,7 +178,16 @@ function renderCourseState(s) {
     if (retained) {
       $('courses').value = selected;
     } else {
-      let last = ''; try { last = localStorage.getItem('smartclass.lastCourse') || ''; } catch {}
+      let last = '';
+      try {
+        last = localStorage.getItem(lastCourseKey()) || '';
+        const legacy = localStorage.getItem('smartclass.lastCourse');
+        if (!last && legacy && s.active_account && s.courses.some(c => c.key === legacy)) {
+          last = legacy;
+          localStorage.setItem(lastCourseKey(), last);
+          localStorage.removeItem('smartclass.lastCourse');
+        }
+      } catch {}
       if (last && s.courses.some(c => c.key === last)) { $('courses').value = last; if (!loadingCourse) loadLessons(); }
     }
   }
@@ -251,6 +264,69 @@ function renderCourseState(s) {
   if (s.lesson_course === $('courses').value) updateLessonStatuses(s.lesson_statuses || {});
   updateSelection();
 }
+let editingAccount = false, loginTarget = '', accountVersion = '';
+function renderAccounts(s) {
+  const accounts = s.saved_accounts || [];
+  const list = $('savedAccount');
+  const version = JSON.stringify([accounts, s.active_account, s.preferred_account]);
+  if (version !== accountVersion) {
+    const previous = list.value;
+    const changed = s.active_account !== window.courseStatus?.active_account;
+    const desired = (changed ? s.active_account : previous) || s.preferred_account;
+    list.replaceChildren(...accounts.map(a => new Option(a.name ? a.name + ' · ' + a.username : a.username, a.username)));
+    if (accounts.some(a => a.username === desired)) list.value = desired;
+    accountVersion = version;
+  }
+  if (loginTarget && s.authenticated && s.active_account === loginTarget && !['checking','error'].includes(s.session_check)) {
+    editingAccount = false; loginTarget = '';
+  }
+  $('savedAccountControls').hidden = !accounts.length;
+  $('login').hidden = !!accounts.length && !editingAccount;
+  $('cancelAccount').hidden = !accounts.length;
+  const connected = s.authenticated && s.identity;
+  $('connectedAccount').hidden = !connected;
+  $('connectedAccount').textContent = connected ? '已连接 · ' + (s.identity.name || s.active_account) : '';
+  const working = ['connecting','syncing','running'].includes(s.state) || s.session_check === 'checking';
+  const error = !!loginTarget && s.state === 'error';
+  const feedback = error ? s.message : s.state === 'running' ? '正在入库，完成或暂停后可切换账号。' :
+    s.state === 'connecting' ? '正在验证账号…' : s.state === 'syncing' ? '正在同步课程…' : '';
+  $('accountFeedback').textContent = feedback;
+  $('accountFeedback').hidden = !feedback;
+  $('accountFeedback').dataset.error = String(error);
+  for (const id of ['connect','reconnect','savedAccount','editAccount','addAccount','forgetAccount']) $(id).disabled = working;
+  $('reconnect').textContent = connected && list.value === s.active_account ? '重新登录' : connected ? '切换账号' : '登录';
+  $('connect').textContent = $('save').checked ? '保存并登录' : '仅本次登录';
+}
+function openAccountEditor(username) {
+  editingAccount = true; loginTarget = '';
+  $('accountFeedback').hidden = true;
+  $('login').hidden = false;
+  $('username').value = username;
+  $('password').value = '';
+  $('save').checked = true;
+  $('connect').textContent = '保存并登录';
+  $(username ? 'password' : 'username').focus();
+}
+$('savedAccount').onchange = () => {
+  editingAccount = false; loginTarget = ''; $('password').value = '';
+  renderAccounts(window.courseStatus);
+};
+$('addAccount').onclick = () => openAccountEditor('');
+$('editAccount').onclick = () => openAccountEditor($('savedAccount').value);
+$('cancelAccount').onclick = () => {
+  editingAccount = false; loginTarget = ''; $('password').value = '';
+  renderAccounts(window.courseStatus); $('addAccount').focus();
+};
+$('save').onchange = () => { $('connect').textContent = $('save').checked ? '保存并登录' : '仅本次登录'; };
+$('forgetAccount').onclick = async () => {
+  const username = $('savedAccount').value;
+  if (!username || !window.confirm('从本机移除 ' + username + ' 保存的账号和密码？')) return;
+  try {
+    await post('/api/accounts/forget', {username});
+    editingAccount = false; $('username').value = ''; $('password').value = '';
+    await refresh();
+  } catch (error) { notice(error.message); }
+};
 async function refresh() {
   if (refreshInFlight) { refreshQueued = true; return refreshInFlight; }
   window.clearTimeout(refreshTimer);
@@ -268,15 +344,12 @@ async function refresh() {
       statusSignature = signature;
       $('state').textContent = s.message;
       $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
-      $('reconnect').hidden = !s.credentials_saved;
-      $('connect').disabled = $('reconnect').disabled = ['connecting','syncing','running'].includes(s.state);
-      if (s.identity && !accountCollapsed) {
-        $('accountDetails').open = false;
-        accountCollapsed = true;
+      renderAccounts(s);
+      if (window.courseStatus && window.courseStatus.active_account !== s.active_account) {
+        clearLessons();
+        $('courses').value = '';
+        courseVersion = '';
       }
-      if (s.state === 'error') $('accountDetails').open = true;
-      if (new URLSearchParams(location.search).has('returnTo')) $('accountDetails').open = true;
-      $('accountLabel').textContent = s.identity?.name && s.authenticated ? '账号已连接 · ' + s.identity.name : '统一身份认证';
       window.courseStatus = s;
       window.dispatchEvent(new Event('smartclass-status'));
       import('/static/js/notifications.js?v=sonalore-rename-1').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
@@ -314,16 +387,18 @@ $('login').addEventListener('submit', async e => {
     await post('/api/connect', {username:$('username').value,password:$('password').value,save:$('save').checked,
       replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
-    $('password').value = ''; accountCollapsed = false; await refresh();
+    loginTarget = $('username').value.trim();
+    $('password').value = ''; await refresh();
   } catch (e) { notice(e.message); }
 });
 $('reconnect').onclick = async () => {
   autoSessionPaused = false;
   notice();
-  try { await post('/api/reconnect', {replay_only:!!pendingReplayURL()}); replayLoginSubmitted = true; await refresh(); } catch (e) { notice(e.message); }
+  try { await post('/api/reconnect', {username:$('savedAccount').value || undefined, replay_only:!!pendingReplayURL()});
+    loginTarget = $('savedAccount').value; replayLoginSubmitted = true; await refresh(); } catch (e) { notice(e.message); }
 };
 $('resumeQueue').onclick = async () => { try { await post('/api/resume'); await refresh(); } catch (e) { notice(e.message); } };
-$('courses').onchange = () => { clearLessons(); try { localStorage.setItem('smartclass.lastCourse', $('courses').value); } catch {} if ($('courses').value) loadLessons(); };
+$('courses').onchange = () => { clearLessons(); try { localStorage.setItem(lastCourseKey(), $('courses').value); } catch {} if ($('courses').value) loadLessons(); };
 $('loadLessons').onclick = loadLessons;
 $('allowSingle').onchange = renderLessons;
 $('refresh').onclick = async () => {

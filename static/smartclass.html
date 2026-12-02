@@ -7,7 +7,7 @@
   <title>回放导入 · SonaLore</title>
   <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
   <script src="/static/js/theme.js?v=20261202-studio"></script>
-  <link rel="stylesheet" href="/static/smartclass.css?v=20261014-lesson-selection">
+  <link rel="stylesheet" href="/static/smartclass.css?v=accounts-1">
   <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
   <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio">
 <script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
@@ -45,19 +45,35 @@
     </section>
     <div class="replay-grid">
       <div class="replay-setup">
-<section class="card">
-        <details id="accountDetails" open>
-        <summary id="accountLabel">统一身份认证</summary>
-        <form id="login">
-        <div class="fields">
-        <label>学号 / 工号<input id="username" name="username" autocomplete="username" required class="ui-field"></label>
-        <label>统一认证密码<input id="password" name="password" type="password" autocomplete="current-password" required class="ui-field"></label></div>
-        <label class="save"><input id="save" type="checkbox" checked>保存在本机，用于以后自动登录</label>
-
-        <button id="connect" type="submit" class="ui-button primary">保存并测试自动登录</button>
-        <button id="reconnect" class="ui-button secondary" type="button" hidden>使用已保存账号登录</button>
-        </form>
-        </details>
+        <section class="card account-card" aria-labelledby="accountLabel">
+          <div class="account-heading">
+            <h2 id="accountLabel">统一身份认证</h2>
+            <span id="connectedAccount" hidden></span>
+          </div>
+          <div id="savedAccountControls" hidden>
+            <label for="savedAccount">已保存的账号</label>
+            <div class="account-choice">
+              <select id="savedAccount" class="ui-field"></select>
+              <button id="reconnect" class="ui-button primary" type="button">登录</button>
+            </div>
+            <div class="account-tools">
+              <button id="addAccount" type="button">添加账号</button>
+              <button id="editAccount" type="button">更新密码</button>
+              <button id="forgetAccount" type="button">忘记账号</button>
+            </div>
+          </div>
+          <form id="login" method="post">
+            <div class="fields">
+              <label>学号 / 工号<input id="username" name="username" autocomplete="username" required class="ui-field"></label>
+              <label>统一认证密码<input id="password" name="password" type="password" autocomplete="current-password" required class="ui-field"></label>
+            </div>
+            <label class="save"><input id="save" type="checkbox" checked>在本机记住账号和密码</label>
+            <div class="account-actions">
+              <button id="connect" type="submit" class="ui-button primary">保存并登录</button>
+              <button id="cancelAccount" type="button" class="ui-button secondary" hidden>取消</button>
+            </div>
+          </form>
+          <p id="accountFeedback" role="status" class="muted" hidden></p>
         </section>
 
 <section class="card">
@@ -109,7 +125,7 @@
     };
   </script>
   <script type="module" src="/static/js/settings-bridge.js?v=sonalore-rename-1"></script>
-  <script src="/static/js/smartclass.js?v=sonalore-rename-1"></script>
-  <script src="/static/js/smartclass-pending.js?v=sonalore-rename-1"></script>
+  <script src="/static/js/smartclass.js?v=accounts-1"></script>
+  <script src="/static/js/smartclass-pending.js?v=accounts-1"></script>
 </body>
 </html>

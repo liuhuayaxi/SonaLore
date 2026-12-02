@@ -1,6 +1,5 @@
 """Narrow, local browser-auth handoff; never update viewing statistics."""
 import asyncio
-import json
 import re
 from pathlib import Path
 
@@ -8,7 +7,7 @@ import httpx
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse, Response
 
-from .smartclass import PORTAL, LoginRequired, SmartClassError, portal_identity
+from .smartclass import PORTAL, SavedAccounts, LoginRequired, SmartClassError, portal_identity
 
 
 def replay_bridge_router(client, platform_lock):
@@ -16,13 +15,10 @@ def replay_bridge_router(client, platform_lock):
     root = Path(__file__).resolve().parent.parent
 
     def restore_login():
-        try:
-            saved = json.loads((client.state_dir / 'credentials.json').read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            saved = {}
-        if not saved.get('username') or not saved.get('password'):
+        saved = SavedAccounts(client.state_dir).credentials(getattr(client, "username", None))
+        if not saved:
             raise LoginRequired('请先在课程回放页配置南邮账号')
-        client.login(saved['username'], saved['password'])
+        client.login(*saved)
 
     def login_ticket():
         try:

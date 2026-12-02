@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id), DAYS = 3;
   const checked = new Set(), seen = new Set();
-  let data = null, loading = false, loaded = false;
+  let data = null, loading = false, loaded = false, account, generation = 0;
   const HEADERS = {'Content-Type': 'application/json', 'X-SonaLore-Client': 'smartclass'};
   const REASONS = {user_lesson: '已手动隐藏此课次', user_course: '已隐藏整门课', rule: '按规则跳过', local_recording: '已有本地录音'};
   async function api(path, options) {
@@ -54,14 +54,17 @@
   }
   async function load(refresh = false) {
     if (loading) return;
+    const request = generation;
     loading = true; $('pendingStatus').textContent = '正在检查各门课程…'; sync();
     try {
-      data = await api(`/api/pending?days=${DAYS}${refresh ? '&refresh=true' : ''}`);
+      const result = await api(`/api/pending?days=${DAYS}${refresh ? '&refresh=true' : ''}`);
+      if (request !== generation) return;
+      data = result;
       for (const i of data.items) if (!seen.has(i.group_id)) { seen.add(i.group_id); checked.add(i.group_id); }
       $('pendingStatus').textContent = data.items.length ? '' : '没有待入库的课次。';
       loaded = true;
-    } catch (e) { $('pendingStatus').textContent = e.message; }
-    finally { loading = false; render(); }
+    } catch (e) { if (request === generation) $('pendingStatus').textContent = e.message; }
+    finally { if (request === generation) { loading = false; render(); } }
   }
   async function importChecked() {
     const byCourse = {};
@@ -82,5 +85,13 @@
   $('pendingImport').onclick = importChecked;
   $('pendingReload').onclick = () => load(true);
   $('hiddenToggle').onclick = () => { $('hiddenList').hidden = !$('hiddenList').hidden; };
-  window.addEventListener('smartclass-status', () => { if (!loaded && !loading && window.courseStatus?.identity && window.courseStatus.courses?.length) load(); });
+  window.addEventListener('smartclass-status', () => {
+    const s = window.courseStatus;
+    if (account !== s.active_account) {
+      account = s.active_account; generation++;
+      data = null; loading = loaded = false; checked.clear(); seen.clear();
+      $('pendingPanel').hidden = $('hiddenList').hidden = true;
+    }
+    if (!loaded && !loading && s.authenticated && s.courses?.length) load();
+  });
 })();

@@ -22,7 +22,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.middleware.cors import CORSMiddleware
 
 from .request_security import service_header
-from .smartclass import (STATE_DIR, SmartClassClient, SmartClassError, private_json,
+from .smartclass import (STATE_DIR, SavedAccounts, SmartClassClient, SmartClassError, private_json,
                         LoginRequired, course_key, current_term, lesson_groups, extract_audio, connection_error)
 from .course_download import stream_audio
 from .replay_bridge import replay_bridge_router
@@ -50,7 +50,7 @@ PLATFORM_TIMEOUT = 30
 platform_workers = set()
 
 
-async def platform_call(function, *args):
+async def platform_call(function, *args, accept=None):
     """Cancel the caller promptly while the worker retains exclusive client access."""
     cancelled = threading.Event()
     deadline = time.monotonic() + PLATFORM_TIMEOUT
@@ -62,7 +62,9 @@ async def platform_call(function, *args):
     async def work():
         async with platform_lock:
             if not cancelled.is_set():
-                return await asyncio.to_thread(call)
+                result = await asyncio.to_thread(call)
+                if not cancelled.is_set():
+                    return accept(result) if accept else result
     worker = asyncio.create_task(work())
     platform_workers.add(worker)
     def finished(task):
@@ -120,6 +122,22 @@ settle_queue_pause()
 
 def save_queue():
     private_json(STATE_DIR / "queue.json", queue_state)
+
+
+def select_account_queue(username, legacy_owner):
+    """Keep the active journal compatible with the launcher and park other accounts' queues."""
+    global queue_state
+    previous = queue_state.get("owner") or legacy_owner
+    if previous == username and queue_state.get("owner"):
+        return
+    parked = dict(queue_state.get("other_accounts", {}))
+    current = {key: value for key, value in queue_state.items() if key not in {"owner", "other_accounts"}}
+    if previous and previous != username:
+        parked[previous] = current
+        current = parked.pop(username, {"items": [], "paused": False})
+    selected = {**current, "owner": username, "other_accounts": parked}
+    private_json(STATE_DIR / "queue.json", selected)
+    queue_state = selected
 
 
 def queue_view():
@@ -259,9 +277,10 @@ async def reconcile_imports():
 @asynccontextmanager
 async def lifespan(app):
     global job
-    saved = read_json(STATE_DIR / "credentials.json", {})
-    if saved.get("username") and saved.get("password"):
-        job = asyncio.create_task(connect(saved["username"], saved["password"], False))
+    saved = SavedAccounts(STATE_DIR).credentials()
+    if saved:
+        select_account_queue(saved[0], saved[0])
+        job = asyncio.create_task(connect(*saved, False))
     yield
     stop_event.set()
     queue_wakeup.set()
@@ -307,7 +326,12 @@ class Credentials(BaseModel):
     replay_only: bool = False
 
 
+class SavedAccountSelection(BaseModel):
+    username: str = Field(min_length=1, max_length=200)
+
+
 class ReconnectOptions(BaseModel):
+    username: str | None = Field(default=None, max_length=200)
     replay_only: bool = False
 
 
@@ -344,7 +368,10 @@ async def get_status(course: str = ''):
     store=getattr(app.state,'recording_store',None)
     shown=[{**entry,'phases':lesson_phases(entry,store.find(entry.get('record_id','')) if store else None)}
            for entry in imports.values() if entry.get('state') in {'running','queued'}]
-    return {**status, "service": "courses", "pid": os.getpid(), "instance": os.getenv("SONALORE_INSTANCE", ""), "credentials_saved": (STATE_DIR / "credentials.json").exists(),
+    accounts = SavedAccounts(STATE_DIR)
+    return {**status, "service": "courses", "pid": os.getpid(), "instance": os.getenv("SONALORE_INSTANCE", ""),
+            "credentials_saved": bool(accounts.accounts), "saved_accounts": accounts.public(),
+            "preferred_account": accounts.preferred, "active_account": client.username,
             "term": current_term(), "courses": list(course_rows.values()),
             "imports": shown,
             "options": options, "queue": queue_view(),
@@ -375,12 +402,35 @@ async def import_statuses(groups):
 
 
 async def connect(username, password, save, replay_only=False):
-    status.update(state="connecting", message="正在通过南邮统一身份认证登录…", identity=None,
-                  authenticated=False, session_check="checking")
-    try:
-        identity = await platform_call(client.login, username, password)
+    if replay_only:
+        status.update(identity=None, authenticated=False)
+    status.update(state="connecting", message="正在通过南邮统一身份认证登录…", session_check="checking")
+
+    def activate(result):
+        global queue_state
+        identity, user, cookies = result
+        accounts = SavedAccounts(STATE_DIR)
+        previous_queue = queue_state
+        private_json(STATE_DIR / "identity.json", user)
+        select_account_queue(username, client.username or accounts.preferred)
         if save:
-            private_json(STATE_DIR / "credentials.json", {"username": username, "password": password})
+            try:
+                accounts.remember(username, password, identity.get("name", ""))
+            except OSError:
+                if queue_state is not previous_queue:
+                    private_json(STATE_DIR / "queue.json", previous_queue)
+                    queue_state = previous_queue
+                raise
+        if client.username != username:
+            course_rows.clear()
+            group_rows.clear()
+            pending_cache.clear()
+            status["account_revision"] = time.time_ns()
+        client.use_account(username, user, cookies)
+        return identity
+
+    try:
+        identity = await platform_call(client.verify_account, username, password, accept=activate)
         status.update(state="connected" if replay_only else "syncing", identity=identity, authenticated=True, session_check="ready",
                       message="登录成功，可以返回回放" if replay_only else "登录成功，正在获取本学期课程…")
         if replay_only:
@@ -398,7 +448,9 @@ async def connect(username, password, save, replay_only=False):
     except SmartClassError as exc:
         status.update(state="error", message=str(exc), session_check="error")
     except httpx.HTTPError as exc:
-        status.update(state="error", message=connection_error(exc, client.last_stage))
+        status.update(state="error", message=connection_error(exc, client.last_stage), session_check="error")
+    except OSError:
+        status.update(state="error", message="本机账号资料写入失败，请检查磁盘空间和文件权限后重试", session_check="error")
     except Exception:
         status.update(state="error", message="学校响应格式发生变化，需要检查适配")
 
@@ -409,9 +461,11 @@ async def connect_account(data: Credentials):
     if (job and not job.done()) or (catalog_job and not catalog_job.done()):
         raise HTTPException(409, "已有任务正在进行")
     password = data.password.get_secret_value()
+    if not data.username.strip():
+        raise HTTPException(400, "请输入学号或工号")
     if not password or len(password) > 2000:
         raise HTTPException(400, "请输入有效密码")
-    status.update(state="connecting", identity=None, authenticated=False)
+    status.update(state="connecting", session_check="checking")
     job = asyncio.create_task(connect(data.username.strip(), password, data.save, data.replay_only))
     return {"started": True}
 
@@ -421,13 +475,22 @@ async def reconnect(data: ReconnectOptions = ReconnectOptions()):
     global job
     if (job and not job.done()) or (catalog_job and not catalog_job.done()):
         raise HTTPException(409, "已有任务正在进行")
-    try:
-        saved = json.loads((STATE_DIR / "credentials.json").read_text())
-    except (OSError, ValueError):
-        raise HTTPException(400, "尚未保存本机登录配置")
-    status.update(state="connecting", identity=None, authenticated=False)
-    job = asyncio.create_task(connect(saved["username"], saved["password"], False, data.replay_only))
+    saved = SavedAccounts(STATE_DIR).credentials(data.username)
+    if not saved:
+        raise HTTPException(400, "该账号尚未保存密码，请输入账号和密码登录")
+    status.update(state="connecting", session_check="checking")
+    job = asyncio.create_task(connect(*saved, True, data.replay_only))
     return {"started": True}
+
+
+@app.post("/api/accounts/forget")
+async def forget_account(data: SavedAccountSelection):
+    if (job and not job.done()) or (catalog_job and not catalog_job.done()):
+        raise HTTPException(409, "请等待当前任务结束")
+    accounts = SavedAccounts(STATE_DIR)
+    if data.username in accounts.accounts:
+        accounts.forget(data.username)
+    return {"forgotten": True}
 
 
 def check_idle():
@@ -531,16 +594,28 @@ async def refresh_courses():
     return {"started": True}
 
 
+def check_account_revision(revision):
+    if revision != status.get("account_revision"):
+        raise HTTPException(409, "登录账号已切换，请刷新课程列表")
+
+
 async def load_course_groups(course):
     """Fetch one course's lessons (with import_status) and register them in group_rows."""
+    revision = status.get("account_revision")
+    row = course_rows.get(course)
+    if row is None:
+        raise HTTPException(409, "课程列表已更新，请重新选择")
     def load():
-        return client.ensure_login(), client.videos(course_rows[course])
+        check_account_revision(revision)
+        return client.ensure_login(), client.videos(row)
     identity, videos = await platform_call(load)
+    check_account_revision(revision)
     status.update(identity=identity, authenticated=True)
     groups = lesson_groups(videos, course_rows[course])
     course_rows[course]["VideoTotal"] = len(videos)
     group_rows.update({g["id"]: g for g in groups})
     states = await import_statuses(groups)
+    check_account_revision(revision)
     return [{**group, 'import_status': states[group['id']]} for group in groups]
 
 
@@ -577,7 +652,9 @@ async def pending(days: int = 3, refresh: bool = False):
         return cached[1]
     rules = pending_rules.load_rules()
     groups = []
+    revision = status.get("account_revision")
     for key, course in list(course_rows.items()):
+        check_account_revision(revision)
         if pending_rules.course_excluded(course, rules):
             continue
         try:
@@ -586,6 +663,7 @@ async def pending(days: int = 3, refresh: bool = False):
             raise HTTPException(502, "获取回放失败，请刷新登录状态后重试")
         await asyncio.sleep(PENDING_DELAY)
     store = getattr(app.state, 'recording_store', None)
+    check_account_revision(revision)
     local = pending_rules.local_recording_keys(store.list_records()) if store is not None else set()
     items, hidden = pending_rules.split_pending(groups, days, rules, local)
     result = {"items": items, "hidden": hidden, "days": days, "generated_at": datetime.now(pending_rules.TZ).isoformat(timespec='seconds')}
@@ -1251,6 +1329,9 @@ async def resume_queue():
     if job and not job.done() and stop_event.is_set():
         await asyncio.wait({job}, timeout=3)
     check_idle()
+    owner = queue_state.get("owner")
+    if owner and owner != (client.username or SavedAccounts(STATE_DIR).preferred):
+        raise HTTPException(409, "请先登录此队列所属的账号")
     for item in queue_state["items"]:
         if item["state"] != "completed":
             item["state"] = "queued"

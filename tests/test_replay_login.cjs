@@ -81,6 +81,11 @@ async function main() {
   assert.equal(env.navigations.length,3);
   env.context.testLogin.continuePendingReplay({identity:{name:'stale'},authenticated:false,state:'connecting'});
   assert.equal(env.navigations.length,3);
+  vm.runInContext("loginTarget = 'second'",env.context);
+  env.context.testLogin.continuePendingReplay({identity:{name:'first'},active_account:'first',authenticated:true});
+  assert.equal(env.navigations.length,3);
+  env.context.testLogin.continuePendingReplay({identity:{name:'second'},active_account:'second',authenticated:true});
+  assert.equal(env.navigations.length,4);
   for(const value of ['https://evil.test/course/replay','http://127.0.0.1:8765/other','http://user:pass@127.0.0.1:8765/course/replay']) {
     const env=environment(value);vm.runInContext('replayLoginSubmitted = true',env.context);
     env.context.testLogin.continuePendingReplay({identity:{name:'test'},authenticated:true,state:'connected'});

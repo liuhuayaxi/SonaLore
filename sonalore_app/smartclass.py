@@ -250,6 +250,41 @@ def decrypt_platform(value: str) -> str:
     return (unpadder.update(raw) + unpadder.finalize()).decode("utf-8")
 
 
+class SavedAccounts:
+    """The legacy single-account file is upgraded on the next successful save."""
+    def __init__(self, directory):
+        self.path = directory / "credentials.json"
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            data = {}
+        self.accounts = data.get("accounts", {})
+        self.preferred = data.get("preferred", "")
+        if data.get("username") and data.get("password"):
+            self.preferred = data["username"]
+            self.accounts = {self.preferred: {"password": data["password"], "name": ""}}
+
+    def credentials(self, username=None):
+        username = self.preferred if username is None else username
+        account = self.accounts.get(username)
+        return (username, account["password"]) if account else None
+
+    def public(self):
+        return [{"username": username, "name": entry.get("name", "")}
+                for username, entry in self.accounts.items()]
+
+    def remember(self, username, password, name):
+        self.accounts[username] = {"password": password, "name": name}
+        self.preferred = username
+        private_json(self.path, {"accounts": self.accounts, "preferred": username})
+
+    def forget(self, username):
+        del self.accounts[username]
+        if username == self.preferred:
+            self.preferred = ""
+        private_json(self.path, {"accounts": self.accounts, "preferred": self.preferred})
+
+
 def portal_identity(source: str) -> dict:
     match = re.search(r"var\s+userInfo\s*=\s*(\[.*?\])\s*;", source, re.S)
     if match:
@@ -268,6 +303,7 @@ class SmartClassClient:
         self.transport = transport
         self.last_stage = "连接学校"
         self._new_http()
+        self.username = None
         self.user = {}
         self.platform_token = ""
         self.csrf_key = ""
@@ -393,13 +429,10 @@ class SmartClassClient:
             self.user = portal_identity(self.request("GET", PORTAL + "/UserSpace/CourseCenter.aspx").text)
         except LoginRequired:
             self.user = {}
-            try:
-                saved = json.loads((self.state_dir / "credentials.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                saved = {}
-            if not saved.get("username") or not saved.get("password"):
+            saved = SavedAccounts(self.state_dir).credentials(self.username)
+            if not saved:
                 raise LoginRequired("请先配置并保存本机南邮账号") from None
-            return self.login(saved["username"], saved["password"])
+            return self.login(*saved)
         return {"name": self.user.get("Name", ""), "school_id": self.user.get("SchoolID")}
 
     def my_videos(self, term: str, course: dict | None = None) -> list[dict]:
@@ -596,6 +629,30 @@ class SmartClassClient:
         raise SmartClassError('浏览器认证跳转次数过多')
 
     def login(self, username: str, password: str) -> dict:
+        identity = self._authenticate(username, password)
+        self.username = username
+        private_json(self.state_dir / "identity.json", self.user)
+        return identity
+
+    def verify_account(self, username, password):
+        """Validate a switch separately so a failed/cancelled login leaves the live session intact."""
+        candidate = SmartClassClient(self.state_dir, self.transport)
+        candidate._operation = self._operation
+        try:
+            identity = candidate._authenticate(username, password)
+            return identity, candidate.user, httpx.Cookies(candidate.http.cookies)
+        finally:
+            self.last_stage = candidate.last_stage
+            candidate.close()
+
+    def use_account(self, username, user, cookies):
+        self.username = username
+        self.user = user
+        self.http.cookies = cookies
+        self.platform_token = self.csrf_key = ""
+        self.time_offset = 0
+
+    def _authenticate(self, username, password):
         # A new Wi-Fi route must not reuse sockets from the previous network.
         self._new_http()
         self.last_stage = "打开统一认证"
@@ -639,7 +696,4 @@ class SmartClassClient:
         self.request("GET", CAS + "/ssoLogin/index", params={"sessionId": service})
         page = self.request("GET", PORTAL + "/UserSpace/CourseCenter.aspx")
         self.user = portal_identity(page.text)
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        # Keep account metadata local and private; never include the password.
-        private_json(self.state_dir / "identity.json", self.user)
         return {"name": self.user.get("Name", ""), "school_id": self.user.get("SchoolID")}

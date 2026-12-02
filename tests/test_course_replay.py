@@ -171,12 +171,15 @@ class BrowserLoginTicketTests(unittest.TestCase):
 class ReplayAuthenticationTests(unittest.IsolatedAsyncioTestCase):
     async def test_replay_login_finishes_without_loading_courses_or_resuming_queue(self):
         from sonalore_app import smartclass_service as service
-        with patch.object(service, 'status', {}), patch.object(service, 'client') as client, \
+        with tempfile.TemporaryDirectory() as directory, patch.object(service, 'STATE_DIR', Path(directory)), \
+                patch.object(service, 'queue_state', {'items': []}), \
+                patch.object(service, 'status', {}), patch.object(service, 'client') as client, \
                 patch.object(service, 'load_courses', AsyncMock()) as load, \
                 patch.object(service, 'defaults', AsyncMock()) as defaults, \
                 patch.object(service, 'reconcile_imports', AsyncMock()) as reconcile, \
                 patch.object(service, 'run_queue', AsyncMock()) as run:
-            client.login.return_value = {'UserID': 123}
+            client.username = None
+            client.verify_account.return_value = ({'UserID': 123}, {'UserID': 123}, {})
             await service.connect('test', 'test-password', False, replay_only=True)
             self.assertTrue(service.status['authenticated'])
             self.assertEqual(service.status['session_check'], 'ready')
@@ -190,7 +193,7 @@ class ReplayAuthenticationTests(unittest.IsolatedAsyncioTestCase):
         from sonalore_app import smartclass_service as service
         with patch.object(service, 'status', {'authenticated':True, 'identity':{'UserID':123}}), \
                 patch.object(service, 'client') as client:
-            client.login.side_effect = SmartClassError('登录失败')
+            client.verify_account.side_effect = SmartClassError('登录失败')
             await service.connect('test', 'bad-password', False, replay_only=True)
             self.assertFalse(service.status['authenticated'])
             self.assertIsNone(service.status['identity'])
