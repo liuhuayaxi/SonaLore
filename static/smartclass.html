@@ -7,7 +7,7 @@
   <title>回放导入 · SonaLore</title>
   <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
   <script src="/static/js/theme.js?v=20261202-studio"></script>
-  <link rel="stylesheet" href="/static/smartclass.css?v=accounts-1">
+  <link rel="stylesheet" href="/static/smartclass.css?v=pending-lessons-1">
   <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
   <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio">
 <script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
@@ -34,14 +34,22 @@
   <main class="replay-main">
     <header class="page-heading"><div><h1>回放导入</h1></div></header>
     <p id="notice" role="alert"></p>
-    <section class="card" id="pendingPanel" hidden>
-      <h2 id="pendingTitle">最近 3 天未入库</h2>
-      <div id="pendingList"></div>
-      <p id="pendingStatus" class="muted" role="status"></p>
-      <button id="pendingImport" type="button" class="ui-button primary" disabled>一键入库</button>
-      <button id="pendingReload" type="button" class="ui-button secondary">重新检查</button>
-      <button id="hiddenToggle" type="button" class="ui-button secondary" hidden>已隐藏 0 节</button>
-      <div id="hiddenList" hidden></div>
+    <section class="card pending-panel" id="pendingPanel" aria-labelledby="pendingTitle" hidden>
+      <header class="pending-heading">
+        <div><h2 id="pendingTitle">待入库课次</h2><span id="pendingRange">最近 3 天</span></div>
+        <button id="pendingReload" class="pending-tool" type="button" title="重新检查待入库课次">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1.8 7.7M20 4v6h-6" stroke-linecap="round" stroke-linejoin="round"/></svg>重新检查
+        </button>
+      </header>
+      <ul id="pendingList" class="pending-lessons"></ul>
+      <p id="pendingStatus" role="status"></p>
+      <footer class="pending-footer">
+        <button id="hiddenToggle" class="pending-tool" type="button" aria-expanded="false" aria-controls="hiddenList" hidden>
+          <span id="hiddenCount"></span><span class="pending-chevron" aria-hidden="true"></span>
+        </button>
+        <button id="pendingImport" type="button" class="ui-button primary" disabled>导入所选</button>
+      </footer>
+      <ul id="hiddenList" class="pending-lessons" hidden></ul>
     </section>
     <div class="replay-grid">
       <div class="replay-setup">
@@ -126,6 +134,6 @@
   </script>
   <script type="module" src="/static/js/settings-bridge.js?v=sonalore-rename-1"></script>
   <script src="/static/js/smartclass.js?v=accounts-1"></script>
-  <script src="/static/js/smartclass-pending.js?v=accounts-1"></script>
+  <script src="/static/js/smartclass-pending.js?v=pending-lessons-1"></script>
 </body>
 </html>
