@@ -1123,6 +1123,10 @@ async def polish_timestamped_segments(
     instructions, config = _with_course_evidence(instructions, config, mode)
     raw_text = json.dumps(source, ensure_ascii=False)
     desired_output = max(600, int(estimate_tokens(raw_text) * (2.5 if translation_target else 1.25)) + 256)
+    if uses_api_gemini_correction(config, mode) and context_window_for(config, mode) >= 65_536:
+        # Hidden reasoning can outgrow even a short half-batch. Keep the
+        # configured rewrite allowance when requesting its timestamped JSON.
+        desired_output = max(desired_output, output_limit_for(config, mode, 8_000))
     previous_context, output_limit = fit_previous_context(
         raw_text,
         _correction_reference_context(config, mode),

@@ -113,6 +113,7 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
                 nonlocal active, peak
                 body = json.loads(request.content)
                 self.assertEqual(body['response_format'], {'type': 'json_object'})
+                self.assertEqual(body['max_tokens'], 8_000 + 2_048)
                 self.assertEqual(request.headers['user-agent'], 'SonaLore/1 (transcript-correction)')
                 affinity.add(request.headers['x-session-id'])
                 source = json.loads(body['messages'][1]['content'])
@@ -141,6 +142,7 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
         async def respond(request):
             body = json.loads(request.content)
             ids = [s['id'] for s in json.loads(body['messages'][1]['content'])['segments']]
+            self.assertEqual(body['max_tokens'], 8_000 + 2_048)
             calls.append(ids)
             if ids == [1, 2]:
                 return completion(json.dumps({'blocks': [
