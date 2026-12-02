@@ -11,15 +11,16 @@ from sonalore_app.ai_secrets import AISecretStore
 
 
 class PreferencesTests(unittest.TestCase):
-    def test_saved_cli_route_survives_browser_saves_and_explicit_clear(self):
+    def test_retired_transport_cannot_replace_saved_api_settings(self):
         with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw);preferences=AIPreferences(root/'settings.json');secrets=AISecretStore(root/'keys.json')
-            provider={'transport':'agy_cli','cli_model':'gemini-3.8-flash-high','cli_proxy_url':'http://127.0.0.1:7897'}
-            preferences.save({'function_providers':{'summary':provider}},secrets)
-            preferences.save({'function_providers':{'summary':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high'}}},secrets)
-            self.assertEqual(preferences.task_config(required_modes=('summary',))['ai']['summary_provider']['cli_proxy_url'],'http://127.0.0.1:7897')
-            preferences.save({'function_providers':{'summary':{**provider,'cli_proxy_url':''}}},secrets)
-            self.assertEqual(preferences.read()['function_providers']['summary']['cli_proxy_url'],'')
+            prefs = AIPreferences(Path(raw)/'settings.json')
+            secrets = AISecretStore(Path(raw)/'keys.json')
+            provider = {'base_url':'https://gateway.invalid/v1','model':'saved','api_mode':'responses'}
+            prefs.save({'function_providers':{'summary':provider}}, secrets)
+            original = prefs.path.read_bytes()
+            with self.assertRaisesRegex(ValueError,'通道已停用'):
+                prefs.save({'function_providers':{'summary':{**provider,'transport':'retired-cli'}}}, secrets)
+            self.assertEqual(prefs.path.read_bytes(), original)
 
     def test_preferences_survive_restart_and_keep_keys_out_of_settings(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -130,9 +131,9 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             preferences.save({
                 'note_review_enabled': True, 'note_ai_latex_enabled': True,
                 'function_providers': {
-                    'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium', 'cli_effort': 'medium'},
-                    'note_review': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high', 'cli_effort': 'high'},
-                    'correction': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low', 'cli_effort': 'low'},
+                    'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-medium', 'extra_params': {'reasoning_effort': 'medium'}},
+                    'note_review': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-high', 'extra_params': {'reasoning_effort': 'high'}},
+                    'correction': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-low', 'extra_params': {'reasoning_effort': 'low'}},
                 }
             }, secrets)
             saved = json.loads(preferences.path.read_text())
@@ -141,7 +142,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             config = preferences.task_config(required_modes=('summary',))
             self.assertNotIn('note_review_provider', config['ai'])
             self.assertFalse({'note_review_enabled', 'note_ai_latex_enabled'} & set(config))
-            self.assertEqual(provider_for_mode(config['ai'], 'summary')['cli_model'], 'gemini-4-hydrogen-medium')
+            self.assertEqual(provider_for_mode(config['ai'], 'summary')['model'], 'gemini-4-hydrogen-medium')
             self.assertEqual(lightweight_mode_for(config, 'summary'), 'correction')
             mock_text = AsyncMock(return_value='短摘要')
             mock_json = AsyncMock(return_value={'title': '课堂标题'})
@@ -155,7 +156,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             legacy_prefs = AIPreferences(Path(raw) / 'legacy' / 'settings.json')
             legacy_prefs.save({
                 'function_providers': {
-                    'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium', 'cli_effort': 'medium'},
+                    'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-medium', 'extra_params': {'reasoning_effort': 'medium'}},
                 }
             }, AISecretStore(Path(raw) / 'legacy' / 'keys.json'))
             legacy = legacy_prefs.task_config(required_modes=('summary',))
@@ -169,8 +170,8 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
                 'note_review_enabled': True, 'note_ai_latex_enabled': True, 'note_strict_scope_enabled': True,
                 'title_prompt': '取名',
                 'function_providers': {
-                    'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium'},
-                    'note_review': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high'},
+                    'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-medium'},
+                    'note_review': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-high'},
                 },
             }))
             (root / 'keys.json').write_text(json.dumps({'note_review': {'credentials': {'https://api.example.com/v1': 'old-key'}}}))
@@ -182,7 +183,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('note_review', secrets.status())
             # Classroom chat saves by reading the whole file and writing it back.
             saved = preferences.read()
-            saved['function_providers']['chat'] = {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low'}
+            saved['function_providers']['chat'] = {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-low'}
             preferences.save(saved, secrets)
             written = json.loads(path.read_text())
             self.assertEqual(set(written['function_providers']), {'summary', 'chat'})
@@ -190,10 +191,10 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((written['title_prompt'], written['note_strict_scope_enabled']), ('取名', True))
             # A damaged entry for the removed mode never blocks saving other settings.
             path.write_text(json.dumps({**written, 'function_providers': {**written['function_providers'], 'note_review': 'broken'}}))
-            preferences.save({'function_providers': {'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-high'}}}, secrets)
+            preferences.save({'function_providers': {'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-high'}}}, secrets)
             self.assertNotIn('note_review', json.loads(path.read_text())['function_providers'])
 
-    async def test_regenerate_task_action_preserves_saved_agy_model(self):
+    async def test_regenerate_task_action_preserves_model_and_concurrency(self):
         import app
         from unittest.mock import patch
         from sonalore_app.storage import RecordingRecord
@@ -202,7 +203,7 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
             secrets = AISecretStore(Path(raw) / 'keys.json')
             preferences.save({
                 'function_providers': {
-                    'correction': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low', 'cli_effort': 'low', 'concurrency': 2},
+                    'correction': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-low', 'extra_params': {'reasoning_effort': 'low'}, 'concurrency': 2},
                 }
             }, secrets)
             rec_dir = Path(raw) / 'rec-regen'
@@ -225,5 +226,5 @@ class PreferencesRouteTests(unittest.IsolatedAsyncioTestCase):
                     patch.object(app, '_start_aux_ai_job', side_effect=fake_start):
                 await app.ai_task_action({'recording_id': 'rec-regen', 'type': 'refinement', 'action': 'regenerate'})
             provider = captured['config']['ai']['correction_provider']
-            self.assertEqual(provider['cli_model'], 'gemini-4-hydrogen-low')
-            self.assertGreaterEqual(provider['concurrency'], 4)
+            self.assertEqual(provider['model'], 'gemini-4-hydrogen-low')
+            self.assertEqual(provider['concurrency'], 2)

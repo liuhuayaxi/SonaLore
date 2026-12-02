@@ -71,7 +71,7 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
                 return r.metadata['ai_note_summary']
             # Settings saved before the PDF review was removed must not pick another pipeline.
             config={'note_review_enabled':True,'note_pipeline':'full','note_ai_latex_enabled':True,
-                    'ai':{'summary_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high'}}}
+                    'ai':{'summary_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'gemini-3.8-flash-high'}}}
             with patch('sonalore_app.fast_note.generate_fast',side_effect=write), \
                     patch('sonalore_app.batch_ai._section_page_links',new=AsyncMock()), \
                     patch.object(verify,'request_ai_json',new=AsyncMock()) as transcript_review:
@@ -225,35 +225,30 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(verify,'request_ai_json',side_effect=finish):await verify.verify_corrections(reloaded,CONFIG)
             self.assertFalse(active_candidates(reloaded))
 
-    async def test_cli_high_tries_the_whole_lesson_and_actual_output_limit_is_finite(self):
+    async def test_gemini_output_limit_stops_after_one_split(self):
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory);attempts=[]
             for i in range(4,21):
                 segment=copy.deepcopy(record.segments[0]);segment.update(id=i,start=i*10,end=i*10+9)
                 holder=copy.deepcopy(record.metadata['ai_reviews'][0]);holder.update(id=i,segment_ids=[i],start=i*10,end=i*10+9)
                 record.segments.append(segment);record.metadata['ai_reviews'].append(holder)
-            config={'ai':{'correction_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high','context_window':256000}}}
+            config={'ai':{'correction_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'gemini-3.8-flash-high','context_window':256000}}}
             async def upstream(**request):
                 attempts.append(len(request['payload']['candidates']))
                 raise AIRequestError('output limit',kind='output_truncated')
             with patch.object(verify,'request_ai_json',side_effect=upstream):
                 with self.assertRaises(AIRequestError):await verify.verify_corrections(record,config)
-            self.assertEqual(attempts[0],20)
-            self.assertEqual(attempts.count(1),20)
-            self.assertEqual(len(attempts),39)
+            self.assertEqual(attempts, [12, 6])
             self.assertEqual(len(active_candidates(record)),20)
 
     async def test_api_verification_saves_the_current_request_receipt(self):
         from sonalore_app.ai import last_api_request_id
-        from sonalore_app.agy_cli import last_session_id
 
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
-            last_session_id.set('previous-cli-receipt')
             last_api_request_id.set('previous-api-receipt')
 
             async def upstream(**request):
-                self.assertFalse(last_session_id.get())
                 self.assertFalse(last_api_request_id.get())
                 last_api_request_id.set('api-review')
                 return self.reply(request['payload'])
@@ -264,26 +259,25 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(files)
             self.assertTrue(all(json.loads(path.read_text())['provider_session_id'] == 'api-review' for path in files))
 
-    async def test_cli_full_lesson_uses_one_request_and_preserves_every_decision(self):
+    async def test_api_batches_preserve_every_decision(self):
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory)
             for i in range(4,54):
                 segment=copy.deepcopy(record.segments[0]);segment.update(id=i,start=i*10,end=i*10+9)
                 holder=copy.deepcopy(record.metadata['ai_reviews'][0]);holder.update(id=i,segment_ids=[i],start=i*10,end=i*10+9)
                 record.segments.append(segment);record.metadata['ai_reviews'].append(holder)
-            config={'ai':{'correction_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':6}}}
+            config={'ai':{'correction_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':6}}}
             async def upstream(**request):return self.reply(request['payload'])
             with patch.object(verify,'request_ai_json',side_effect=upstream) as request:
                 result=await verify.verify_corrections(record,config)
-            request.assert_awaited_once()
-            self.assertEqual(len(request.call_args.kwargs['payload']['candidates']),53)
+            self.assertEqual([len(c.kwargs['payload']['candidates']) for c in request.await_args_list], [12,12,12,12,5])
             self.assertEqual(result['checked'],53)
             self.assertFalse(active_candidates(record))
 
-    async def test_cli_required_split_runs_independent_children_concurrently(self):
+    async def test_gemini_split_processes_halves_sequentially(self):
         with tempfile.TemporaryDirectory() as directory:
             record=self.record(directory);active=peak=0
-            config={'ai':{'correction_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':2}}}
+            config={'ai':{'correction_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':2}}}
             async def upstream(**request):
                 nonlocal active,peak
                 if len(request['payload']['candidates'])==3:
@@ -294,7 +288,7 @@ class AutomaticVerificationTests(unittest.IsolatedAsyncioTestCase):
                 return self.reply(request['payload'])
             with patch.object(verify,'request_ai_json',side_effect=upstream):
                 await verify.verify_corrections(record,config)
-            self.assertEqual(peak,2)
+            self.assertEqual(peak,1)
             self.assertFalse(active_candidates(record))
 
     async def test_completed_refinement_installs_saved_corrections_without_another_ai_call(self):

@@ -19,7 +19,7 @@ class ReviewTests(unittest.TestCase):
         md='# t\n'+'\n'.join(f'## Topic {n}\nbody {n}' for n in range(1,26))
         doc={'sections':[section(n,f'Topic {n}',3) for n in range(1,26)]}
         sources=[{'source_id':'s','pages':[f'page {n}' for n in range(1,8)]}]
-        config={'ai':{'summary_provider':{'transport':'agy_cli','cli_model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':3}}}
+        config={'ai':{'summary_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':3}}}
         batches=[];active=peak=0
         async def fake(*,payload,**kwargs):
             nonlocal active,peak
@@ -79,8 +79,8 @@ class ReviewTests(unittest.TestCase):
         doc = {'sections': [section(1, 'A', 3)]}
         sources = [{'source_id': 's', 'pages': [f'page {n}' for n in range(1, 5)]}]
         config = {'ai': {
-            'summary_provider': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium', 'context_window': 1048576, 'concurrency': 3},
-            'correction_provider': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-low', 'context_window': 1048576, 'concurrency': 6},
+            'summary_provider': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-medium', 'context_window': 1048576, 'concurrency': 3},
+            'correction_provider': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-low', 'context_window': 1048576, 'concurrency': 6},
         }}
         mock = AsyncMock(return_value={'items': [{'id': 'h1', 'page': 3, 'sure': True}]})
         with patch('sonalore_app.ai.request_ai_json', mock):

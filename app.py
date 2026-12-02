@@ -43,6 +43,7 @@ from sonalore_app.context_budget import (
     chunk_text_blocks,
     estimate_tokens,
 )
+from sonalore_app.api_protocol import api_mode
 from sonalore_app.ai import (
     AIRequestError,
     concurrency_for,
@@ -50,11 +51,9 @@ from sonalore_app.ai import (
     context_window_for,
     generate_recording_title,
     provider_for_mode,
-    provider_transport,
     uses_long_context_gemini,
     uses_api_gemini_correction,
     api_rewrite_source_budget,
-    agy_rewrite_source_budget,
     is_recoverable_structured_error,
     polish_and_translate,
     polish_timestamped_segments,
@@ -591,18 +590,12 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
     mode = str(payload.get("mode") or "sentence")
     required_mode = mode if mode in {"sentence", "review", "summary", "correction", "global"} else "sentence"
     try:
-        # The test button is intentionally ephemeral: it may validate a cheap
-        # AGY model before the user saves it. Task actions still use only the
-        # durable server settings through ``_saved_ai_task_config``.
         candidate_ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
         candidate = candidate_ai if required_mode == "sentence" else candidate_ai.get(required_mode + "_provider")
         if not isinstance(candidate, dict):
             candidate = {}
-        transport = str(candidate.get("transport") or "api").strip().lower()
-        has_candidate = bool(
-            (transport == "agy_cli" and (candidate.get("cli_model") or candidate.get("model")))
-            or (transport == "api" and candidate.get("base_url") and candidate.get("model"))
-        )
+        api_mode(candidate)
+        has_candidate = bool(candidate.get('base_url') and candidate.get('model'))
         if has_candidate:
             config = copy.deepcopy(config)
             config["ai"] = copy.deepcopy(candidate_ai)
@@ -613,19 +606,14 @@ async def test_provider(payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
                 params = json.loads(params)
             if not isinstance(params, dict):
                 raise ValueError(f"{required_mode} AI 参数必须是 JSON 对象")
-            if transport == "api":
-                from sonalore_app.ai_secrets import endpoint_identity
-                endpoint_identity(candidate.get("base_url"))
+            from sonalore_app.ai_secrets import endpoint_identity
+            endpoint_identity(candidate.get("base_url"))
         else:
             config = ai_preferences.task_config(config, required_modes=(required_mode,))
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     try:
-        selected_provider = provider_for_mode(config.get("ai", {}), required_mode)
         test_timeout = 60
-        if provider_transport(selected_provider) == "agy_cli":
-            from sonalore_app.agy_cli import timeout_seconds
-            test_timeout = min(180, timeout_seconds(selected_provider))
         return await asyncio.wait_for(test_ai_connection(config, mode), timeout=test_timeout)
     except asyncio.TimeoutError as exc:
         raise HTTPException(status_code=504, detail=f"{test_timeout} 秒内未完成测试，请检查网络、服务地址或模型响应速度") from exc
@@ -829,6 +817,9 @@ def _task_error_kind(error: str) -> str:
     # Keep their transport category when a public HTTP boundary wraps them.
     if "未授权工具" in value or "material_tool_violation" in value:
         return "material_tool_violation"
+    # Classify interrupted jobs persisted by earlier service versions.
+    if "agy cli" in value and (value.endswith("interrupted") or ("eligibility check failed" in value and value.endswith("eof"))):
+        return "network_transport"
     if "agy 资料会话" in value:
         if "连接中断" in value:
             return "network_transport"
@@ -838,11 +829,6 @@ def _task_error_kind(error: str) -> str:
             return "network_read_timeout"
     if "网络出口地区" in value or "服务地区不可用" in value:
         return "provider_region"
-    if "agy cli" in value:
-        from sonalore_app.agy_cli import _error_kind as agy_error_kind
-        kind, _ = agy_error_kind(value)
-        if kind != "agy_cli_error":
-            return kind
     if any(marker in value for marker in ("nodename nor servname", "name resolution", "dns ")):
         return "network_dns"
     if "达到长度上限" in value or "被截断" in value or "finish_reason" in value:
@@ -1110,8 +1096,8 @@ def _build_compact_ai_tasks(include_history: bool = False) -> list[dict[str, Any
         transport = str(provider.get("transport") or "api")
         return {
             "configured_ai_transport": transport,
-            "configured_ai_model": str(provider.get("cli_model") or provider.get("model") or ""),
-            "configured_ai_effort": str(provider.get("cli_effort") or ""),
+            "configured_ai_model": str(provider.get("model") or ""),
+            "configured_ai_effort": str(provider.get("extra_params", {}).get("reasoning_effort") or "") if isinstance(provider.get("extra_params"), dict) else "",
         }
 
     for record in getattr(recording_store,'iter_records',recording_store.list_records)():
@@ -1465,11 +1451,7 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
     bounded_api = uses_api_gemini_correction(config)
     if bounded_api:
         config = {**config, '_correction_affinity': correction_affinity(record)}
-    correction_transport = provider_transport(provider_for_mode(config.get("ai", {}), "correction"))
-    if long_context and correction_transport == "agy_cli":
-        token_budget = agy_rewrite_source_budget(config, "correction")
-    else:
-        token_budget = api_rewrite_source_budget(config, "correction", 3_500 if long_context else 2_400)
+    token_budget = api_rewrite_source_budget(config, "correction", 3_500 if long_context else 2_400)
     groups: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
     current_tokens = 0
@@ -1500,18 +1482,6 @@ async def _run_refinement_job_unlocked(record: RecordingRecord, config: dict[str
             group_config = json.loads(json.dumps(config))
             group_config['_preserve_segment_boundaries']=True
             group_config['_transcript_context'] = context_for(record, group, context_window, config=config)
-            correction_provider = provider_for_mode(group_config.get('ai') or {}, 'correction')
-            if provider_transport(correction_provider) == 'agy_cli':
-                saved_provider = (group_config.get('ai') or {}).get('correction_provider')
-                if isinstance(saved_provider, dict):
-                    try:
-                        configured_timeout = int(saved_provider.get('cli_timeout_seconds') or REFINEMENT_MAX_REQUEST_SECONDS)
-                    except (TypeError, ValueError):
-                        configured_timeout = REFINEMENT_MAX_REQUEST_SECONDS
-                    saved_provider['cli_timeout_seconds'] = min(
-                        configured_timeout or REFINEMENT_MAX_REQUEST_SECONDS,
-                        REFINEMENT_MAX_REQUEST_SECONDS,
-                    )
             from sonalore_app.transcription_assist.service import evidence_config
             group_config = await evidence_config(record,group_config,'\n'.join(str(s.get('raw') or '') for s in group),limit=12)
             installed=set()
@@ -2590,8 +2560,7 @@ async def generate_library_summary(
             ideashell_auto_push.enqueue(current,receipt)
 
 
-# Each note owns one AGY conversation, so several notes can run side by side.
-# Bounded (default 6, at most 12) to stay within the AGY account rate and local memory.
+# Limit parallel notes independently of the shared API account concurrency.
 SUMMARY_QUEUE_CONCURRENCY = max(1, min(12, int(os.getenv("SONALORE_SUMMARY_CONCURRENCY") or 6)))
 _summary_queue_semaphore: asyncio.Semaphore | None = None
 summary_queue_order: list[str] = []

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, patch
 
-from sonalore_app.agy_cli import last_session_id
+from sonalore_app.ai import last_api_request_id
 from sonalore_app.ai import AIRequestError
 from sonalore_app.note_markdown_batches import write_batches
 
@@ -20,7 +20,7 @@ class MarkdownBatchTests(unittest.IsolatedAsyncioTestCase):
         async def request(**kwargs):
             local=kwargs['payload'];calls.append(local)
             if len(calls)==1:raise AIRequestError('output limit',kind='output_truncated')
-            last_session_id.set('verified-session-'+str(len(calls)))
+            last_api_request_id.set('verified-session-'+str(len(calls)))
             return '\n'.join('<!-- knowledge:'+i+' -->完整来源讲解<!-- /knowledge:'+i+' -->' for i in local['required_knowledge_ids'])
         with tempfile.TemporaryDirectory() as raw:
             with patch('sonalore_app.note_markdown_batches.request_ai_text',side_effect=request):

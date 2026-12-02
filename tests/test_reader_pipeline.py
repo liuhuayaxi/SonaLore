@@ -200,26 +200,27 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(f'详细推导{len(calls)}', result['summary'])
             for i in range(5): self.assertIn(f'第{i}节', ''.join(c[0] for c in calls))
 
-    def test_agy_gemini_uses_long_context_before_chunking(self):
+    def test_note_chunking_respects_output_budget(self):
         blocks = ["[来源 S1] [00:00:00–01:00:00]\n" + "长课堂内容。" * 6_000]
         config = {'ai': {'summary_provider': {
-            'transport': 'agy_cli', 'cli_model': 'gemini-3.8-flash-high',
+            'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-3.8-flash-high',
             'context_window': 128_000, 'max_output_tokens': 16_384,
         }}}
         chunks = note_summary_chunks(blocks, config)
-        self.assertEqual(len(chunks), 1)
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual(''.join(chunks), ''.join(blocks))
 
-    def test_agy_gemini_still_splits_when_saved_context_is_exceeded(self):
+    def test_api_gemini_still_splits_when_saved_context_is_exceeded(self):
         blocks = ['完整课堂原文。' * 2_000 for _ in range(3)]
         config = {'ai': {'summary_provider': {
-            'transport': 'agy_cli', 'cli_model': 'gemini-3.8-flash-high',
+            'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-3.8-flash-high',
             'context_window': 32_768, 'max_output_tokens': 4096,
         }}}
         chunks = note_summary_chunks(blocks, config)
         self.assertGreater(len(chunks), 1)
         self.assertEqual(''.join(chunks).replace('\n', ''), ''.join(blocks))
 
-    async def test_agy_gemini_refinement_keeps_a_normal_lecture_in_one_group(self):
+    async def test_gemini_refinement_preserves_lecture_across_bounded_groups(self):
         with tempfile.TemporaryDirectory() as raw:
             record = record_at(Path(raw))
             record.segments = [{'id': i + 1, 'start': i * 60, 'end': (i + 1) * 60,
@@ -228,11 +229,11 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 return [{'segment_ids': [s['id']], 'corrected': s['raw']} for s in segments]
             with patch.object(app, 'polish_timestamped_segments_resilient', new=AsyncMock(side_effect=refine)) as call:
                 await app._run_refinement_job_unlocked(record, {'ai': {'correction_provider': {
-                    'transport': 'agy_cli', 'cli_model': 'gemini-3.8-flash-high',
+                    'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-3.8-flash-high',
                     'context_window': 256_000, 'max_output_tokens': 8_000,
                 }}})
-            call.assert_awaited_once()
-            self.assertEqual(len(call.await_args.args[0]), 60)
+            self.assertGreater(call.await_count, 1)
+            self.assertEqual(sorted(s['id'] for c in call.await_args_list for s in c.args[0]), list(range(1,61)))
 
     async def test_provider_test_uses_selected_credentials_and_reports_real_reply(self):
         requests = []

@@ -6,8 +6,8 @@ from typing import Any
 
 from .batch_ai import correct_batch_segment, correct_batch_segments
 from .ai import (
-    agy_rewrite_source_budget, api_rewrite_source_budget, concurrency_for, context_window_for,
-    provider_for_mode, provider_transport, retry_transient_ai, uses_long_context_gemini,
+    api_rewrite_source_budget, concurrency_for, context_window_for,
+    provider_for_mode, retry_transient_ai, uses_long_context_gemini,
 )
 from .context_budget import estimate_tokens
 
@@ -29,11 +29,7 @@ class SegmentCorrectionPipeline:
         self.concurrency = concurrency_for(config, "correction")
         self.grouped = bool(config.get("ai_correction")) and str(config.get("translation", "off")) == "off" and uses_long_context_gemini(config, "correction")
         self.batch_seconds = CORRECTION_BATCH_SECONDS
-        provider = provider_for_mode(config.get("ai", {}), "correction")
-        self.batch_tokens = (
-            agy_rewrite_source_budget(config, "correction") if provider_transport(provider) == "agy_cli"
-            else api_rewrite_source_budget(config, "correction", 3_500)
-        )
+        self.batch_tokens = api_rewrite_source_budget(config, "correction", 3_500)
         self.buffer: list[dict[str, Any]] = []
         self.buffer_tokens = 0
         self.submit_lock = asyncio.Lock()

@@ -215,10 +215,10 @@ class ScopeCacheTests(unittest.IsolatedAsyncioTestCase):
                 calls.append(len(kwargs['require_images']))
                 if len(calls)==2:both.set()
                 await asyncio.wait_for(both.wait(),1)
-                return json.dumps({'items':[],'read_pages':[1,2,3,4,5]}),{'session_id':'verified'}
+                return json.dumps({'items':[],'read_pages':[1,2,3,4,5]}),{'session_id':'verified', 'viewed_file_sha256': {str(p): hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in kwargs['require_images']}}
             with patch.object(scope,'PRIVATE_ROOT',root/'private'),patch.object(scope,'extract_image',side_effect=render), \
                  patch.object(scope,'request_materials',side_effect=request):
-                result=await scope.prepare(package,root,{'transport':'agy_cli','context_window':1048576,'concurrency':6})
+                result=await scope.prepare(package,root,{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','context_window':1048576,'concurrency':6})
             self.assertFalse(result['enabled']);self.assertEqual(calls,[5,5])
             self.assertEqual(render_order,['0']*5+['1']*5)
             self.assertEqual(len(list((root/'private/review-materials-cache'/scope.VERSION).glob('*.json'))),2)

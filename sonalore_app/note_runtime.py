@@ -12,19 +12,9 @@ import json
 from pathlib import Path
 import re
 
-from .ai import provider_for_mode
 from .durable import atomic_json
 from .note_content import clock
 from .storage import local_now
-
-
-def note_runtime_config(config):
-    """Keep note identity/model stable; wait for completion unless cancelled."""
-    result=copy.deepcopy(config)
-    provider=provider_for_mode(result.get('ai',{}),'summary')
-    if provider.get('transport')=='agy_cli':
-        result.setdefault('ai',{})['summary_provider']={**provider,'cli_timeout_seconds':0}
-    return result
 
 
 def body_hash(note):return hashlib.sha256(str((note or {}).get('summary','')).encode()).hexdigest()

@@ -2,7 +2,7 @@ const phases = {
   waiting: '等待 AI 调用', connecting: '正在连接模型', processing: '等待模型返回',
   receiving: '正在接收 AI 输出', checking: '正在校验并保存结果',
   reading:'模型正在读取资料',thinking:'已收到模型思考活动',
-  provider_busy:'上游模型暂无容量，AGY 正在重试',upstream_retry:'AGY 正在恢复上游请求',
+  provider_busy:'上游模型暂无容量，正在重试',upstream_retry:'正在恢复上游请求',
 };
 
 function duration(seconds) {

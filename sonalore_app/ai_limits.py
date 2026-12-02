@@ -3,7 +3,6 @@ import asyncio
 import hashlib
 import os
 import weakref
-from pathlib import Path
 from .ai_secrets import endpoint_identity
 
 _gates = weakref.WeakKeyDictionary()
@@ -51,15 +50,3 @@ def service_concurrency():
 def account_gate(base_url, key):
     identity = ('account', endpoint_identity(base_url), hashlib.sha256(key.encode()).hexdigest())
     return shared_gate(identity, service_concurrency())
-
-
-def agy_account_identity():
-    # All current AGY calls inherit this service user's CLI authentication.
-    # Model, binary spelling and function concurrency cannot split that account.
-    home = Path.home().resolve()
-    config = Path(os.getenv('XDG_CONFIG_HOME') or home / '.config').expanduser().resolve()
-    return ('agy_cli', str(home), str(config))
-
-
-def agy_account_gate():
-    return shared_gate(('account', *agy_account_identity()), service_concurrency())

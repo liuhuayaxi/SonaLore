@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ..classroom_chat import validate_provider
+from ..api_protocol import saved_provider
+from ..classroom_chat import DEFAULT_PROVIDER, validate_provider
 from ..durable import atomic_json
 from ..paths import PRIVATE_ROOT
 from ..ai_secrets import AISecretStore
@@ -22,15 +23,7 @@ DEFAULT_INTELLIGENCE_PROMPT = """你是课堂速记整理与智能扩充助手�
 5. 必须返回纯 JSON 对象，不得输出任何 Markdown 标记或多余文字。"""
 
 DEFAULT_INTELLIGENCE_PROVIDER = {
-    'transport': 'agy_cli',
-    'model': 'gemini-4-hydrogen-medium',
-    'cli_model': 'gemini-4-hydrogen-medium',
-    'cli_effort': 'medium',
-    'cli_timeout_seconds': 180,
-    'context_window': 1_048_576,
-    'max_output_tokens': 4096,
-    'concurrency': 1,
-    'extra_params': {},
+    **DEFAULT_PROVIDER,
     'system_prompt': DEFAULT_INTELLIGENCE_PROMPT,
 }
 
@@ -66,8 +59,8 @@ def get_intelligence_settings(custom_path: Path | None = None, secrets: Any = No
 
     provider = copy.deepcopy(DEFAULT_INTELLIGENCE_PROVIDER)
     if raw_provider:
-        provider.update(raw_provider)
-    validated = validate_provider(provider)
+        provider.update(saved_provider(raw_provider))
+    validated = validate_provider(provider) if provider.get('base_url') and provider.get('model') else provider
     # Ensure api_key is never exposed from disk storage
     validated.pop('api_key', None)
 
@@ -93,11 +86,6 @@ def save_intelligence_settings(
         raise ValueError('课堂智能笔记模型配置无效')
 
     raw_copy = copy.deepcopy(raw)
-    if 'model' in raw_copy and 'cli_model' not in raw_copy:
-        raw_copy['cli_model'] = raw_copy['model']
-    elif 'cli_model' in raw_copy and 'model' not in raw_copy:
-        raw_copy['model'] = raw_copy['cli_model']
-
     api_key = str(raw_copy.pop('api_key', '') or '').strip()
     provider = validate_provider({**current['provider'], **raw_copy})
 

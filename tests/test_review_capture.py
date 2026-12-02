@@ -150,13 +150,13 @@ class ProductionCaptureTests(unittest.TestCase):
             self.assertIn('sentence',self.until(ws,'config_error')['message'])
             ws.send_json({'type':'start'})
             self.until(ws,'start_error')
-        self.prefs.path.write_text(json.dumps({'summary_enabled':True,'function_providers':{'review':{'transport':'agy_cli','model':'synthetic'}}}))
+        self.prefs.path.write_text(json.dumps({'summary_enabled':True,'function_providers':{'review':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'synthetic'}}}))
         result=self.prefs.task_config({'ai_correction':True},operation='live')
         self.assertFalse(result['ai_correction'])
         self.assertTrue(result['summary_enabled'])
 
     def test_summary_outage_does_not_change_successful_archive(self):
-        self.prefs.path.write_text(json.dumps({'function_providers':{'summary':{'transport':'agy_cli','model':'synthetic'}}}))
+        self.prefs.path.write_text(json.dumps({'function_providers':{'summary':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'synthetic'}}}))
         with patch.object(app,'generate_library_summary',AsyncMock(side_effect=RuntimeError('synthetic summary unavailable'))):
             with self.socket() as ws:
                 self.until(ws,'ready'); record=self.start(ws)
@@ -179,7 +179,7 @@ class ProductionCaptureTests(unittest.TestCase):
         async def hung(*args,**kwargs):
             entered.set();await asyncio.Event().wait()
         self.prefs.path.write_text(json.dumps({'ai_correction':True,'function_providers':{
-            mode:{'transport':'agy_cli','model':'synthetic'} for mode in ('sentence','review')}}))
+            mode:{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'synthetic'} for mode in ('sentence','review')}}))
         record,_=self.store.start_or_resume('合成 AI 卡住','未分类')
         record.append_audio(np.zeros(16000,dtype=np.float32))
         record.metadata['pending_segments']={'1':{'id':1,'start':0,'end':1}}

@@ -11,8 +11,7 @@ import json
 from pathlib import Path
 import re
 
-from .agy_materials import request_materials, parse_json
-from .ai import provider_transport
+from .api_materials import request_materials, parse_json
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 from .review_materials import digest_file, extract_image, safe_path, text_only_source
@@ -95,8 +94,7 @@ async def _source_objectives(source, candidates, folder, provider, render_lock, 
         + json.dumps({'source_name': source['name'], 'pages': numbers}, ensure_ascii=False))
     response, receipt = await request_materials(prompt, folder, provider, read_paths=paths,
         require_images=paths, label='learning-objectives', schema=SCHEMA)
-    is_api = provider_transport(provider) == 'api'
-    if is_api and any(receipt.get('viewed_file_sha256', {}).get(str(path)) != image['sha256']
+    if any(receipt.get('viewed_file_sha256', {}).get(str(path)) != image['sha256']
                       for path, image in zip(paths, images)):
         raise ValueError('学习要求回执的图像与课件渲染版本不一致')
     value = parse_json(response)
@@ -108,7 +106,7 @@ async def _source_objectives(source, candidates, folder, provider, render_lock, 
             raise ValueError('学习要求引用了未实际查看的页面')
         items.append({**item, 'id': f'{source["sha256"][:12]}-p{item["page"]}-{number}'})
     cached = {'version': VERSION, 'source_sha256': source['sha256'], 'items': items, 'read_pages': numbers,
-        'receipt': {'verification_method': 'api_original_page_images' if is_api else 'agy_original_page_images',
+        'receipt': {'verification_method': 'api_original_page_images',
                     'page_images': [{'page': i['page'], 'sha256': i['sha256']} for i in images], 'batches': [receipt]}}
     validate_cache(cached, source)
     atomic_json(cache_path, cached)

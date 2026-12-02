@@ -85,13 +85,11 @@ def pending(store: BankStore, cid: Any, *, model: str = '') -> list[tuple[dict[s
 
 
 def vision_provider(config: dict[str, Any] | None = None) -> dict[str, Any] | None:
-    from ..ai import provider_for_mode, provider_transport
+    from ..ai import provider_for_mode
     if config is None:
         from ..ai_preferences import AIPreferences
         config = AIPreferences().task_config({}, required_modes=('summary',))
     provider = provider_for_mode(config.get('ai', {}), 'summary')
-    if provider_transport(provider) == 'agy_cli':
-        return provider
     if all(str(provider.get(field) or '').strip() for field in ('base_url', 'model')):
         return {**provider, '_mode': 'summary'}
     return None
@@ -119,7 +117,7 @@ async def transcribe_classroom(store: BankStore, cid: Any, *, limit: int | None 
     if provider is None and request is None:
         summary['skipped_reason'] = '当前笔记总结提供商未配置图片读取通道；原题图片已保留'
         return summary
-    model = str((provider or {}).get('cli_model') or (provider or {}).get('model') or 'test')
+    model = str((provider or {}).get('model') or 'test')
     work = pending(store, cid, model=model)
     if limit is not None:
         work = work[:max(0, int(limit))]
@@ -127,10 +125,10 @@ async def transcribe_classroom(store: BankStore, cid: Any, *, limit: int | None 
     if not work:
         return summary
     if request is None:
-        from ..agy_materials import retry_materials, parse_json
+        from ..api_materials import request_materials, parse_json
 
         async def request(instructions, folder, paths):
-            text, _ = await retry_materials(instructions, folder, provider, read_paths=paths,
+            text, _ = await request_materials(instructions, folder, provider, read_paths=paths,
                                             require_images=paths, label='yuketang-vision')
             return parse_json(text)
     folder = store.classroom_dir(cid).resolve()

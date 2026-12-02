@@ -1,7 +1,6 @@
 """Start the macOS workbench in the user's login session.
 
-A detached Popen still inherits the responsible GUI application. In particular,
-AGY's Keychain lookup can be denied when BoringNotch owns that process tree.
+A detached Popen still inherits the responsible GUI application.
 launchd gives the service its own identity without changing Keychain access.
 The plist lives in private state, so it does not enable launch at login.
 """

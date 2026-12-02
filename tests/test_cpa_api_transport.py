@@ -11,8 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from sonalore_app import ai, agy_materials, batch_ai, review_scope, section_page_review
-from sonalore_app.agy_cli import last_session_id
+from sonalore_app import ai, api_materials, batch_ai, review_scope, section_page_review
 from sonalore_app.batch_pipeline import SegmentCorrectionPipeline
 from sonalore_app.note_markdown_batches import write_batches
 from sonalore_app.yuketang.vision import vision_provider
@@ -66,6 +65,18 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bodies[0]['max_tokens'], 2208)
         self.assertEqual(bodies[1]['max_output_tokens'], 4256)
 
+    async def test_explicit_protocol_never_replays_failed_request_on_other_endpoint(self):
+        for protocol, expected in [('chat_completions', '/v1/chat/completions'), ('responses', '/v1/responses')]:
+            paths = []
+            async def reject(request):
+                paths.append(request.url.path)
+                return httpx.Response(404, json={'error': {'message': 'unsupported'}})
+            with patch.object(ai, 'shared_ai_client', mocked_client(reject)):
+                with self.assertRaises(ai.AIRequestError):
+                    await ai.request_ai_text(instructions='reply', payload={}, mode='sentence',
+                        config={'ai': {**PROVIDER, 'api_mode': protocol}}, max_output_tokens=128)
+            self.assertEqual(paths, [expected])
+
     def test_budget_caps_and_disabled_thinking(self):
         base = PROVIDER['base_url']
         for extra in ({'reasoning_effort': 'none'}, {'reasoning_effort': 'off'},
@@ -80,7 +91,6 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
     async def test_long_context_grouping_respects_output_budget(self):
         config = {'ai': {'correction_provider': PROVIDER}, 'ai_correction': True}
         self.assertTrue(ai.uses_long_context_gemini(config, 'correction'))
-        self.assertFalse(ai.uses_agy_gemini(config, 'correction'))
         for change in ({'base_url': ''}, {'context_window': 65_535}, {'model': 'other-model'}):
             self.assertFalse(ai.uses_long_context_gemini({'ai': {**PROVIDER, **change}}, 'sentence'))
         pipeline = SegmentCorrectionPipeline(None, config)
@@ -228,9 +238,9 @@ class APITextTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_markdown_checkpoint_prefers_fresh_api_receipt(self):
         payload = {'coverage': {'knowledge': [{'id': 'x'}]}, 'images': []}
-        last_session_id.set('previous-cli-receipt')
+        ai.last_api_request_id.set('previous-request')
         async def write(**kwargs):
-            self.assertFalse(last_session_id.get())
+            self.assertFalse(ai.last_api_request_id.get())
             ai.last_api_request_id.set('api-writer')
             return '<!-- knowledge:x -->text<!-- /knowledge:x -->'
         with tempfile.TemporaryDirectory() as raw, \
@@ -265,9 +275,9 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
                              ['data:image/jpeg;base64,c2Vjb25k', 'data:image/png;base64,Zmlyc3Q='])
             return completion('{"seen": true}', {'x-request-id': 'materials-request'})
 
-        with patch.object(agy_materials, 'shared_ai_client', mocked_client(respond)), \
+        with patch.object(api_materials, 'shared_ai_client', mocked_client(respond)), \
              patch.object(ai.ai_secret_store, 'get', return_value='') as secrets:
-            text, receipt = await agy_materials.request_materials(
+            text, receipt = await api_materials.request_materials(
                 'inspect', self.root, {**PROVIDER, '_mode': 'correction'},
                 read_paths=[self.first, self.text, self.second], require_images=[self.second, self.first],
                 schema=self.schema,
@@ -279,16 +289,38 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
                          hashlib.sha256(self.text.read_bytes()).hexdigest())
         self.assertEqual(json.loads(next((self.root / 'sessions').glob('api-*.json')).read_text()), receipt)
 
+    async def test_responses_sends_ordered_images_and_validates_structured_output(self):
+        async def respond(request):
+            self.assertEqual(request.url.path, '/v1/responses')
+            body = json.loads(request.content)
+            self.assertNotIn('messages', body)
+            self.assertNotIn('response_format', body)
+            self.assertEqual(body['reasoning'], {'effort':'low'})
+            self.assertEqual(body['text']['format']['schema'], self.schema)
+            self.assertEqual(body['max_output_tokens'], 10048)
+            content = body['input'][0]['content']
+            self.assertEqual([p['image_url'] for p in content if p['type'] == 'input_image'],
+                             ['data:image/jpeg;base64,c2Vjb25k', 'data:image/png;base64,Zmlyc3Q='])
+            return httpx.Response(200, headers={'x-request-id':'vision-request'}, json={
+                'output':[{'type':'message', 'content':[{'type':'output_text', 'text':'{"seen":true}'}]}]})
+        with patch.object(api_materials, 'shared_ai_client', mocked_client(respond)):
+            text, receipt = await api_materials.request_materials('inspect', self.root,
+                {**PROVIDER, 'api_mode':'responses'}, read_paths=[self.first, self.second],
+                require_images=[self.second, self.first], schema=self.schema)
+        self.assertEqual(json.loads(text), {'seen':True})
+        self.assertEqual(receipt['session_id'], 'vision-request')
+        self.assertEqual(receipt['viewed_file_sha256'][str(self.first.resolve())], hashlib.sha256(b'first').hexdigest())
+
     async def test_retries_four_times_and_stores_only_failure_metadata(self):
         attempts = 0
         async def respond(request):
             nonlocal attempts
             attempts += 1
             return httpx.Response(503, text='upstream-private-diagnostic')
-        with patch.object(agy_materials, 'shared_ai_client', mocked_client(respond)), \
+        with patch.object(api_materials, 'shared_ai_client', mocked_client(respond)), \
              patch.object(ai.asyncio, 'sleep', AsyncMock()):
-            with self.assertRaises(agy_materials.MaterialSessionError) as failure:
-                await agy_materials.retry_materials('probe', self.root, PROVIDER)
+            with self.assertRaises(api_materials.MaterialSessionError) as failure:
+                await api_materials.request_materials('probe', self.root, PROVIDER)
         self.assertEqual(attempts, 5)
         self.assertEqual(failure.exception.kind, 'provider_busy')
         report = next((self.root / 'sessions').glob('failed-*.json')).read_text()
@@ -297,7 +329,7 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_rejects_unallowed_paths_and_context_overflow_before_http(self):
         gate = Mock()
-        with tempfile.TemporaryDirectory() as outside, patch.object(agy_materials, 'shared_ai_client', gate):
+        with tempfile.TemporaryDirectory() as outside, patch.object(api_materials, 'shared_ai_client', gate):
             external = Path(outside) / 'external.png'
             external.touch()
             link = self.root / 'link.png'
@@ -306,8 +338,8 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
                 (PROVIDER, [link], 'material_read_path'),
                 ({**PROVIDER, 'context_window': 8192}, [self.first, self.second], 'input_too_long'),
             ):
-                with self.assertRaises(agy_materials.MaterialSessionError) as failure:
-                    await agy_materials.request_materials('probe', self.root, provider,
+                with self.assertRaises(api_materials.MaterialSessionError) as failure:
+                    await api_materials.request_materials('probe', self.root, provider,
                                                           read_paths=paths, require_images=paths)
                 self.assertEqual(failure.exception.kind, kind)
         gate.assert_not_called()
@@ -318,9 +350,9 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
                 if mutate:
                     self.text.write_text('changed')
                 return completion('{"seen": true}' if mutate else '{"seen": 1}')
-            with patch.object(agy_materials, 'shared_ai_client', mocked_client(respond)):
-                with self.assertRaises(agy_materials.MaterialSessionError) as failure:
-                    await agy_materials.request_materials('probe', self.root, PROVIDER,
+            with patch.object(api_materials, 'shared_ai_client', mocked_client(respond)):
+                with self.assertRaises(api_materials.MaterialSessionError) as failure:
+                    await api_materials.request_materials('probe', self.root, PROVIDER,
                                                           read_paths=[self.text], schema=self.schema)
             self.assertEqual(failure.exception.kind, expected)
         self.assertFalse(list((self.root / 'sessions').glob('api-*.json')))
@@ -334,7 +366,7 @@ class APIMaterialTests(unittest.IsolatedAsyncioTestCase):
                                           'read_pages': [1]}))
         package = {'sources': [source], 'learning_scope_candidates': [{'page': 1, 'source_id': 'slides'}],
                    'category': '课堂', 'course_id': 'test'}
-        with patch.object(agy_materials, 'shared_ai_client', mocked_client(respond)), \
+        with patch.object(api_materials, 'shared_ai_client', mocked_client(respond)), \
              patch.object(review_scope, 'PRIVATE_ROOT', self.root), \
              patch.object(review_scope, 'text_only_source', return_value=False), \
              patch.object(review_scope, 'extract_image', return_value=image):

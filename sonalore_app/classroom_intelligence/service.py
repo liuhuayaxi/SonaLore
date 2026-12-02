@@ -490,8 +490,10 @@ class ClassroomIntelligenceService:
         settings = get_intelligence_settings(secrets=intelligence_secret_store)
         provider = settings['provider']
         # Resolve api_key in memory from secrets if configured
-        if self.secrets is not None and provider.get('transport') == 'api' and not provider.get('api_key'):
-            base = str(provider.get('base_url') or 'https://api.openai.com/v1')
+        if not provider.get('base_url') or not provider.get('model'):
+            raise ValueError('请先保存随堂速记的 API 地址和模型')
+        if self.secrets is not None and not provider.get('api_key'):
+            base = provider['base_url']
             resolved_key = intelligence_secret_store.get('chat', base) or self.secrets.get('chat', base)
             if resolved_key:
                 provider['api_key'] = resolved_key
@@ -569,7 +571,7 @@ class ClassroomIntelligenceService:
                                 mode='chat',
                                 max_output_tokens=provider['max_output_tokens'],
                             ),
-                            timeout=float(provider.get('cli_timeout_seconds', 180)),
+                            timeout=180,
                         )
                         break
                     except Exception as exc:

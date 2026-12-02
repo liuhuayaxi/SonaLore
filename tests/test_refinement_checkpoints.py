@@ -7,8 +7,8 @@ from sonalore_app import ai
 from sonalore_app.refinement import commit_blocks,restore_checkpoints,pending_ids,context_for,saved_progress
 from tests.test_reader_pipeline import record_at
 
-CONFIG={'_parallel_refinement':True,'ai':{'correction_provider':{'transport':'agy_cli',
-    'cli_model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':6}}}
+CONFIG={'_parallel_refinement':True,'ai':{'correction_provider':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1',
+    'model':'gemini-3.8-flash-high','context_window':1048576,'concurrency':6}}}
 
 
 class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
@@ -51,7 +51,8 @@ class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
                     raise ai.AIRequestError('empty response',kind='invalid_json')
                 return [{'segment_ids':[segments[0]['id']], 'corrected':'校对'+str(segments[0]['id'])}]
             with patch.object(app,'polish_timestamped_segments_resilient',new=AsyncMock(side_effect=flaky)):
-                await app._run_refinement_job_unlocked(record,CONFIG)
+                config = {'ai': {'correction_provider': {**CONFIG['ai']['correction_provider'], 'model':'test-model'}}}
+                await app._run_refinement_job_unlocked(record,config)
             blocks = {block['segment_ids'][0]: block for block in record.metadata['ai_reviews']}
             self.assertEqual(blocks[1]['corrected'],'校对1')
             self.assertEqual(blocks[2]['corrected'],'校对2')
@@ -145,10 +146,8 @@ class RefinementCheckpointTests(unittest.IsolatedAsyncioTestCase):
                 return [{'segment_ids':[s['id']],'corrected':s['raw']} for s in segments]
             with patch.object(app,'polish_timestamped_segments_resilient',new=AsyncMock(side_effect=finish)) as call:
                 await app._run_refinement_job_unlocked(record,CONFIG)
-                call.assert_awaited_once()
-                self.assertEqual(len(call.await_args.args[0]), 60)
-                self.assertEqual(call.await_args.args[2]['ai']['correction_provider']['cli_timeout_seconds'],
-                                 app.REFINEMENT_MAX_REQUEST_SECONDS)
+                self.assertGreater(call.await_count, 1)
+                self.assertEqual(sorted(s['id'] for c in call.await_args_list for s in c.args[0]), list(range(1,61)))
             context=context_for(record,record.segments[25:35],1048576)
             self.assertIn('前文',context);self.assertIn('后文',context)
             self.assertGreater(len(context),2000)

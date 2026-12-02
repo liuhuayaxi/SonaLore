@@ -28,6 +28,7 @@ from .course_download import stream_audio
 from .replay_bridge import replay_bridge_router
 from .course_import_status import VGA_FALLBACK_WARNING, lesson_import_statuses, recording_inventory, video_ids
 from .ai_preferences import ai_preferences, PROVIDER_FIELDS
+from .api_protocol import api_mode, saved_provider
 from .smartclass_vga import extract_courseware
 from . import smartclass_pending as pending_rules
 
@@ -236,10 +237,10 @@ async def defaults():
         records = response.json().get("records", [])
         for record in records:
             provider = record.get("batch_options", {}).get("ai", {}).get("summary_provider")
-            if provider and provider.get("model"):
-                options["summary_provider"] = {k: v for k, v in provider.items() if k != "api_key"}
+            if isinstance(provider, dict) and saved_provider(provider).get("model"):
+                options["summary_provider"] = {k: v for k, v in saved_provider(provider).items() if k in PROVIDER_FIELDS}
                 correction = record.get("batch_options", {}).get("ai", {}).get("correction_provider") or provider
-                options.setdefault("correction_provider", {k: v for k, v in correction.items() if k != "api_key"})
+                options["correction_provider"] = {k: v for k, v in saved_provider(correction).items() if k in PROVIDER_FIELDS}
                 break
     options.setdefault("generate_summary", True)
     options.setdefault("ai_correction", True)
@@ -690,12 +691,21 @@ async def put_import_rules(request: Request):
 @app.post("/api/options")
 async def set_options(request: Request):
     data = await request.json()
-    for name in ("summary_provider", "correction_provider"):
-        provider = data.get(name) or {}
-        if provider:
-            options[name] = {k: v for k, v in provider.items() if k in PROVIDER_FIELDS}
+    updates = {}
     if 'vga_extract' in data and not isinstance(data['vga_extract'], bool):
         raise HTTPException(400, 'VGA 提取选项必须为布尔值')
+    for name in ("summary_provider", "correction_provider"):
+        provider = data.get(name)
+        if provider:
+            if not isinstance(provider, dict):
+                raise HTTPException(400, 'AI 功能配置无效')
+            try:
+                mode = api_mode(provider)
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
+            updates[name] = {k: v for k, v in provider.items() if k in PROVIDER_FIELDS}
+            updates[name].update(api_mode=mode, transport='api')
+    options.update(updates)
     for key in ("summary_system_prompt", "abstract_system_prompt", "generate_summary", "ai_correction", "vga_extract"):
         if key in data:
             options[key] = data[key]

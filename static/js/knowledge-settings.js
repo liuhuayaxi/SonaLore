@@ -32,13 +32,11 @@ export async function openKnowledgeSettings(mode='knowledge') {
       ${input('max_length','每块输入预算',cfg.max_length,'number')}
       ${input('idle_seconds','空闲释放模型（秒）',cfg.idle_seconds,'number')}
       <label style="display:grid;gap:6px">重排策略<select name="reranker"><option value="none" ${cfg.reranker==='none'?'selected':''}>排名融合（实时路径）</option><option value="qwen3-4b" ${cfg.reranker==='qwen3-4b'?'selected':''}>Qwen3 Reranker 4B（按需，须先准备）</option></select></label>` : `
-      <label style="display:grid;gap:6px">生成通道<select name="transport"><option value="agy_cli" ${cfg.transport==='agy_cli'?'selected':''}>AGY CLI</option><option value="api" ${cfg.transport==='api'?'selected':''}>已配置的 API</option></select></label>
+      <label style="display:grid;gap:6px">接口格式<select name="api_mode"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses" ${cfg.api_mode==='responses'?'selected':''}>OpenAI Responses</option></select></label>
       ${input('model','速记增强模型',cfg.model)}
-      <label style="display:grid;gap:6px">推理档位<select name="cli_effort">${['low','medium','high','xhigh','max'].map(x=>`<option ${x===cfg.cli_effort?'selected':''}>${x}</option>`).join('')}</select></label>
-      ${input('cli_timeout_seconds','请求超时（秒）',cfg.cli_timeout_seconds,'number')}
       ${input('context_window','上下文窗口',cfg.context_window,'number')}
       ${input('max_output_tokens','最大输出',cfg.max_output_tokens,'number')}
-      ${input('base_url','API 地址（API 通道）',cfg.base_url)}
+      ${input('base_url','API 地址',cfg.base_url)}
       ${input('api_key','API 密钥（留空保留）','','password')}`;
     dialog.innerHTML=`<form><div style="display:flex;justify-content:space-between;align-items:center"><h2>${mode==='knowledge'?'课程知识检索设置':'速记增强设置'}</h2><button type="button" data-close class="ghost-button">关闭</button></div>
       <p>${mode==='knowledge' ? `当前计算位置：${remote?'Windows（文档、查询向量与相似度检索）':'Mac'}。文档与查询使用同一版本、维度和提示契约。${remote?'下方 Mac 位置与目录仅在改回本机后使用；Windows 模型须提前部署。':'更换模型后需要更新课程索引。'}` : '课堂问答和课后精修沿用各自设置。这里仅调整随堂速记增强。'}</p>
@@ -49,8 +47,8 @@ export async function openKnowledgeSettings(mode='knowledge') {
     const form=dialog.querySelector('form'),status=dialog.querySelector('[data-status]');
     form.onsubmit=async event=>{
       event.preventDefault();const payload=Object.fromEntries(new FormData(form));
-      for (const key of ['batch_size','max_length','idle_seconds','cli_timeout_seconds','context_window','max_output_tokens']) if (key in payload) payload[key]=Number(payload[key]);
-      if (mode!=='knowledge') {payload.cli_model=payload.model;if (!payload.api_key) delete payload.api_key;}
+      for (const key of ['batch_size','max_length','idle_seconds','context_window','max_output_tokens']) if (key in payload) payload[key]=Number(payload[key]);
+      if (mode!=='knowledge') {payload.transport="api";if (!payload.api_key) delete payload.api_key;}
       const button=form.querySelector('[type=submit]');button.disabled=true;
       try {const result=await api(mode==='knowledge'?'/api/knowledge/settings':'/api/intelligence/settings','PUT',mode==='knowledge'?{settings:payload}:{provider:payload});status.textContent=result.message || '已保存，下一次任务使用新设置';}
       catch(error){status.textContent=error.message;}finally{button.disabled=false;}

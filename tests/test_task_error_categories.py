@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, patch
 from fastapi import HTTPException
 
 import app
-from sonalore_app.agy_materials import MaterialSessionError
+from sonalore_app.api_materials import MaterialSessionError
 from tests.test_live_recovery import live_record, store_for
 
 
@@ -87,7 +87,6 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app._task_error_kind('AGY CLI 请求失败：Eligibility check failed: Get "https://www.googleapis.com/oauth2/v2/userinfo": EOF'), 'network_transport')
 
     async def test_exact_native_interruption_retries_summary_and_keeps_checkpoints(self):
-        from sonalore_app.agy_cli import _decode_output
         with tempfile.TemporaryDirectory() as directory:
             record = self.record(directory)
             checkpoint = {'phase': '识别本节新内容', 'parts': {'0': '已保存第一批'}, 'total_parts': 2}
@@ -101,7 +100,7 @@ class WrappedProviderErrorTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(json.loads(record.meta_path.read_text())['summary_job'].get('error_kind', ''), '')
                 if attempts == 1:
                     try:
-                        _decode_output(json.dumps({'event': 'result', 'result': {'status': 'FAILED', 'error': 'interrupted'}}), '')
+                        raise MaterialSessionError('连接中断', kind='network_transport', retriable=True)
                     except RuntimeError as cause:
                         raise HTTPException(502, str(cause)) from cause
                 return {'summary': {'summary': '完成'}}

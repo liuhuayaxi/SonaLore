@@ -234,8 +234,8 @@ class ParallelRecoveryTests(unittest.IsolatedAsyncioTestCase):
             record = record_at(Path(directory), ai_note_summary={})
             record.segments = [{'id': i, 'raw': f'课堂原文{i}', 'start': i - 1, 'end': i} for i in range(1, 31)]
             config = {'_parallel_refinement': True, 'ai': {'correction_provider': {
-                'transport': 'agy_cli', 'cli_model': 'gemini-3.8-flash-high',
-                'cli_effort': 'high', 'concurrency': 2, 'context_window': 256000}}}
+                'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-3.8-flash-high',
+                'extra_params': {'reasoning_effort': 'high'}, 'concurrency': 2, 'context_window': 256000}}}
             running = peak = 0
             two_running, finish = asyncio.Event(), asyncio.Event()
             async def refine(segments, *args, **kwargs):
@@ -266,4 +266,4 @@ class ParallelRecoveryTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(b['refined'] for b in blocks))
             self.assertEqual(record.metadata['ai_jobs']['refinement']['completed'], 30)
             self.assertEqual(record.metadata['ai_jobs']['refinement']['total'], 30)
-            self.assertEqual(record.metadata['ai_jobs']['refinement']['total_batches'],2)
+            self.assertEqual(record.metadata['ai_jobs']['refinement']['total_batches'],10)

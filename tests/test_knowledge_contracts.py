@@ -221,8 +221,6 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
         recovered=await store.get_note(note['id'])
         self.assertTrue(recovered['job']['retryable'])
         self.assertLessEqual(recovered['job']['backoff_seconds'],300)
-        from sonalore_app.agy_cli import _error_kind
-        self.assertEqual(_error_kind('Eligibility check failed: UNAVAILABLE (code 503): The service is currently unavailable.'),('provider_unavailable',True))
 
     def test_course_terminology_reuses_profile_and_invalidates_without_file_copy(self):
         self.settings.category_profiles={'数学':{'terminology':['数值孔径（NA）','离散傅里叶变换（DFT）']}}

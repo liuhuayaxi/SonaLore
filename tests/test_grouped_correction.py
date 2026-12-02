@@ -17,10 +17,10 @@ from types import SimpleNamespace
 import numpy as np
 
 
-def high_config():
+def high_config(model='gemini-3.8-flash-high'):
     return {'ai_correction': True, 'translation': 'off', 'ai': {
-        'correction_provider': {'transport': 'agy_cli', 'cli_model': 'gemini-3.8-flash-high',
-                                'cli_effort': 'high', 'context_window': 256000, 'concurrency': 2},
+        'correction_provider': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': model,
+                                'extra_params': {'reasoning_effort': 'high'}, 'context_window': 256000, 'concurrency': 2},
     }}
 
 
@@ -79,8 +79,8 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([(s['start'], s['end']) for s in record.segments], [(i * 60, (i + 1) * 60) for i in range(12)])
             for call in request.await_args_list:
                 provider = call.args[2]['ai']['correction_provider']
-                self.assertEqual(provider['cli_model'], 'gemini-3.8-flash-high')
-                self.assertEqual(provider['cli_effort'], 'high')
+                self.assertEqual(provider['model'], 'gemini-3.8-flash-high')
+                self.assertEqual(provider['extra_params']['reasoning_effort'], 'high')
             self.assertEqual(pipeline.events.qsize(), 12)
 
     async def test_next_batch_keeps_transcribing_while_first_batch_is_refining(self):
@@ -133,7 +133,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
             pipeline = SegmentCorrectionPipeline(record_at(Path(raw)), high_config())
             try:
                 for index in range(1, 6):
-                    await pipeline.submit(segment(index, '公式推导' * 1800))
+                    await pipeline.submit(segment(index, '公式推导' * 500))
                 await pipeline.finish()
                 self.assertGreater(request.await_count, 1)
                 for call in request.await_args_list:
@@ -169,7 +169,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 record.upsert_segment(part)
             bad = [{'segment_ids': [1], 'corrected': '半份结果'}]
             with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', new=AsyncMock(return_value=bad)):
-                result = await correct_batch_segments(record, parts, high_config())
+                result = await correct_batch_segments(record, parts, high_config('test-model'))
             self.assertTrue(all(part.get('ai_error') for part in result))
             self.assertTrue(all(not part.get('corrected') for part in result))
             self.assertEqual([part['raw'] for part in result], ['原文1', '原文2'])
@@ -189,7 +189,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 return [{'segment_ids': [items[0]['id']], 'corrected': '精修' + items[0]['raw']}]
 
             with patch('sonalore_app.batch_ai.polish_timestamped_segments_resilient', side_effect=flaky):
-                result = await correct_batch_segments(record, parts, high_config())
+                result = await correct_batch_segments(record, parts, high_config('test-model'))
 
             by_id = {part['id']: part for part in result}
             self.assertEqual(by_id[1]['corrected'], '精修原文1')
@@ -265,7 +265,7 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_correct_batch_segments_fallback_runs_remaining_concurrently(self):
         import asyncio
-        config = high_config()
+        config = high_config('test-model')
         config['ai']['correction_provider']['concurrency'] = 4
         active = 0
         peak = 0

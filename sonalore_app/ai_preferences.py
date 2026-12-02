@@ -3,13 +3,13 @@ import copy
 import json
 import os
 
+from .api_protocol import api_mode, saved_provider
 from .ai_secrets import PROVIDER_MODES, endpoint_identity
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 
 PROVIDER_FIELDS = {'base_url', 'model', 'api_mode', 'context_window', 'max_output_tokens',
-                   'concurrency', 'extra_params', 'system_prompt', 'transport',
-                   'cli_path', 'cli_model', 'cli_effort', 'cli_timeout_seconds', 'cli_proxy_url'}
+                   'concurrency', 'extra_params', 'system_prompt', 'transport'}
 SETTINGS_FIELDS = {'base_url', 'model', 'context_window', 'summary_interval', 'summary_enabled',
                    'extra_params', 'ai_correction', 'api_mode', 'history_chars', 'translation',
                    'title_prompt', 'detailed_summary_prompt', 'abstract_prompt',
@@ -37,9 +37,9 @@ def _saved_providers(settings):
         if mode in providers:
             continue
         prefix = '' if mode == 'sentence' else mode + '_'
-        legacy = {field: copy.deepcopy(settings[prefix + field]) for field in PROVIDER_FIELDS
+        legacy = {field: copy.deepcopy(settings[prefix + field]) for field in PROVIDER_FIELDS | {'provider_type'}
                   if prefix + field in settings}
-        if legacy.get('base_url') or legacy.get('model') or legacy.get('cli_model'):
+        if legacy.get('base_url') or legacy.get('model'):
             providers[mode] = legacy
     return providers
 
@@ -56,8 +56,9 @@ class AIPreferences:
         if not isinstance(value, dict):
             raise ValueError('本机 AI 配置格式无效，未用默认值覆盖')
         providers = _saved_providers(value)
-        if providers:
-            value['function_providers'] = providers
+        if isinstance(providers, dict) and providers:
+            value['function_providers'] = {mode: saved_provider(p) if isinstance(p, dict) else p
+                                           for mode, p in providers.items()}
         return value
 
     def save(self, settings, secrets):
@@ -87,19 +88,12 @@ class AIPreferences:
                 continue
             if mode not in PROVIDER_MODES or not isinstance(provider, dict):
                 raise ValueError('AI 功能配置无效')
-            transport = str(provider.get('transport') or 'api').strip().lower()
-            if 'cli_proxy_url' not in provider and providers.get(mode, {}).get('cli_proxy_url'):
-                provider = {**provider, 'cli_proxy_url':providers[mode]['cli_proxy_url']}
-            if transport not in {'api', 'agy_cli'}:
-                raise ValueError(f'{mode} AI 整理通道无效')
-            if transport == 'api':
-                endpoint_identity(provider.get('base_url'))
-                if not str(provider.get('model') or '').strip():
-                    raise ValueError(f'{mode} AI 模型不能为空，原配置已保留')
-            elif not str(provider.get('cli_model') or provider.get('model') or '').strip():
-                raise ValueError(f'{mode} AGY CLI 模型不能为空')
+            provider = {**provider, 'api_mode': api_mode(provider), 'transport': 'api'}
+            endpoint_identity(provider.get('base_url'))
+            if not str(provider.get('model') or '').strip():
+                raise ValueError(f'{mode} AI 模型不能为空，原配置已保留')
             providers[mode] = {key: value for key, value in provider.items() if key in PROVIDER_FIELDS}
-            if transport == 'api' and provider.get('api_key'):
+            if provider.get('api_key'):
                 credentials[mode] = {'base_url': provider['base_url'], 'api_key': provider['api_key']}
         if not providers:
             raise ValueError('AI 功能配置不能为空')
@@ -162,16 +156,9 @@ class AIPreferences:
                 raw = {}
             provider = {key: copy.deepcopy(value) for key, value in raw.items() if key in PROVIDER_FIELDS}
             if mode in required_modes:
-                transport = str(provider.get('transport') or 'api').strip().lower()
-                if transport not in {'api', 'agy_cli'}:
-                    raise ValueError(f'本机 {mode} AI 通道无效')
-                if transport == 'agy_cli':
-                    if not str(provider.get('cli_model') or provider.get('model') or '').strip():
-                        raise ValueError(f'本机尚未保存 {mode} 的 AGY CLI 模型，请在设置中保存后重试')
-                elif not provider.get('base_url') or not provider.get('model'):
+                if not provider.get('base_url') or not provider.get('model'):
                     raise ValueError(f'本机尚未保存 {mode} 的接口和模型，请在设置中保存后重试')
-                if transport != 'agy_cli':
-                    endpoint_identity(provider['base_url'])
+                endpoint_identity(provider['base_url'])
                 params = provider.get('extra_params', {})
                 if isinstance(params, str):
                     params = json.loads(params)

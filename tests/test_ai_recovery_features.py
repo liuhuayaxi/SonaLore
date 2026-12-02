@@ -395,7 +395,7 @@ class RegionRetryTests(unittest.IsolatedAsyncioTestCase):
     """Google's 'User location is not supported' is retried every 3 min for 30 min."""
 
     async def run_job(self, outcomes):
-        from sonalore_app.agy_materials import _material_failure
+        from sonalore_app.api_materials import MaterialSessionError
         from sonalore_app.storage import RecordingStore
         raw = tempfile.TemporaryDirectory()
         self.addCleanup(raw.cleanup)
@@ -411,7 +411,7 @@ class RegionRetryTests(unittest.IsolatedAsyncioTestCase):
         async def generate(session_id, payload):
             calls.append(session_id)
             if outcomes and outcomes.pop(0) == "region":
-                raise _material_failure("FAILED_PRECONDITION (code 400): User location is not supported for the API use.", returncode=3)
+                raise MaterialSessionError("当前网络出口地区不受支持", kind="provider_region", retriable=True)
             return {"summary": {"summary": "## 笔记", "abstract": "摘要"}}
 
         async def sleep(seconds):

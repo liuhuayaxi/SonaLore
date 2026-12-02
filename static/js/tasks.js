@@ -95,10 +95,8 @@ function friendlyError(task) {
     rate_limit: '模型服务临时限流。', provider_busy: '模型服务暂时繁忙。',
     provider_quota: '服务商余额或额度不足，请补充额度或更换模型后重试。',
     provider_auth: '模型服务认证失败，请检查该功能已保存的接口和密钥。',
-    provider_region: 'AGY/Gemini 拒绝了当前请求：User location is not supported（当前网络出口地区不受支持）。已完成的步骤会保留。',
-    agy_cli_unavailable: '本机没有可用的 agy CLI，请检查安装路径。',
-    agy_cli_config: 'AGY CLI 配置不完整，请选择模型后保存设置。',
-    material_tool_violation: 'AGY 使用了本次请求未允许的工具，本次结果未采用；已完成检查点保留，可从此处继续。',
+    provider_region: '模型服务 拒绝了当前请求：User location is not supported（当前网络出口地区不受支持）。已完成的步骤会保留。',
+    material_tool_violation: '模型使用了本次请求未允许的工具，本次结果未采用；已完成检查点保留，可从此处继续。',
     service_restart: '服务曾退出，已完成检查点保留；继续后会复用已保存内容。',
     invalid_json: '模型返回的 JSON 结构不完整，可继续重新生成。',
     invalid_segment_mapping: '模型返回的段落编号不可靠，可继续重新处理。',
@@ -172,7 +170,7 @@ function card(task, historical = false) {
   const recognition = task.family === 'mineru' ? [providerName,
     inferMetrics.mineru_version ? `MinerU ${inferMetrics.mineru_version}` : '',
     tier ? `${tier === 'advanced' ? 'Advanced' : tier} 档位` : '', inference.fallback ? '已回退本机' : ''].filter(Boolean).join(' · ') : task.family === 'asr' && task.type !== 'course_queue' ? [providerName, inferMetrics.model || inference.model || '', inferMetrics.dtype || inference.dtype || '', inferMetrics.device || inference.device || '', inference.fallback ? '已回退本机' : ''].filter(Boolean).join(' · ') : '';
-  const aiProvider = task.configured_ai_model ? `AI 通道：${task.configured_ai_transport === 'agy_cli' ? 'AGY CLI' : 'OpenAI 兼容 API'} · ${task.configured_ai_model}${task.configured_ai_effort ? ` · ${task.configured_ai_effort} 思考` : ''}` : '';
+  const aiProvider = task.configured_ai_model ? `AI 通道：API · ${task.configured_ai_model}${task.configured_ai_effort ? ` · ${task.configured_ai_effort} 思考` : ''}` : '';
   const details = [operationLabel(inference, {job_id: task.remote_job_id, state: task.remote_operation_state}, mode, task), aiProvider, recognition ? `识别环境：${recognition}` : '', resource?.detail, task.error && task.error !== error ? task.error : '',
     task.previous_error ? `上次处理失败：${task.previous_error}` : '',
     recovered ? `恢复说明：${task.recovery_reason || '后续处理已完成，旧错误保留供核对。'}` : '',

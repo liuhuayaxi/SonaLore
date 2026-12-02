@@ -44,7 +44,6 @@
 #settingsDialog .settings-advanced > .settings-group-grid { border-top: 1px solid var(--line); padding: 18px; }
 #mineruSettingsGroup > .provider-settings { margin: 20px 0; background: transparent; }
 #mineruSettingsGroup > .provider-settings > .settings-group-grid { padding: 18px; }
-#settingsDialog .provider-settings[data-transport="agy_cli"] [data-api-field], #settingsDialog .provider-settings[data-transport="api"] [data-agy-field] { display: none; }
 #settingsDialog .provider-test-result { display: block; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 #settingsDialog .settings-provider-actions { display: flex; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 #settingsDialog .chat-context-settings { padding: 0; }

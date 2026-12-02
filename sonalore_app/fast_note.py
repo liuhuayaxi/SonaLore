@@ -1,9 +1,9 @@
-"""Fast lesson note: one AGY turn writes the whole illustrated note.
+"""Fast lesson note: one API request writes the whole illustrated note.
 
 Pipeline (target < 5 min, hard cap 10 min per lesson):
 1. Non-AI: transcript blocks, lesson-scoped course files (material_scope),
    learning scope, 雨课堂 questions.
-2. One AGY request with every input up front. The writer keeps the original
+2. One API request with every input up front. The writer keeps the original
    teaching rules (TEACHING + saved system/custom prompts + learning-scope
    rules + 雨课堂 rules) and picks figures itself by writing
    ``![说明](figures/<source_id>_p<page>.png)`` for course pages it uses.
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import copy
 import json
 import re
 import time
@@ -75,18 +76,6 @@ def generation_identity(record, blocks, questions, selection, corpus, config):
     return hashlib.sha256(json.dumps(values,sort_keys=True,ensure_ascii=False,default=str).encode()).hexdigest()[:24]
 
 
-WRITER_TIMEOUT = 1800  # long lessons (e.g. 光电子学) need >10min AGY turns
-
-
-def _writer_config(config):
-    """Bound one writer turn: a stalled AGY stream fails fast as a retriable
-    read timeout instead of holding the lesson for the 30-minute default."""
-    config = json.loads(json.dumps(config, default=str))
-    provider = (config.get('ai') or {}).get('summary_provider')
-    if isinstance(provider, dict) and provider.get('transport') == 'agy_cli':
-        current = int(provider.get('cli_timeout_seconds') or 1800)
-        provider['cli_timeout_seconds'] = WRITER_TIMEOUT if current == 0 else min(current, WRITER_TIMEOUT)
-    return config
 
 
 class ProposalKept(ValueError):
@@ -105,14 +94,14 @@ def _fallback_payload(payload):
 
 
 async def generate_fast(record, config):
-    from .note_runtime import note_runtime_config, stage, body_hash, timestamp_references
+    from .note_runtime import stage, body_hash, timestamp_references
     from .batch_ai import _yuketang_questions
     from .chapters import update_automatic_chapters, labels_from_metadata
     started = time.monotonic()
     from . import note_prompts
     blocks = note_prompts.speech_blocks(transcript_blocks(record))
     initial = body_hash(record.metadata.get('ai_note_summary'))
-    config = note_runtime_config(config)
+    config = copy.deepcopy(config)
     source_blocks = [{'source': 'S' + str(i), 'start': b['start'], 'end': b['end'], 'text': b['text']} for i, b in enumerate(blocks, 1)]
     questions = await _yuketang_questions(record, source_blocks)
     if not blocks:
@@ -200,11 +189,11 @@ async def generate_fast(record, config):
             if (folder / 'markdown-batches' / 'plan.json').is_file():
                 raise AIRequestError('继续已保存的分批笔记', kind='output_truncated')
             try:
-                markdown = await request_ai_text(instructions=instructions, payload=payload, config=_writer_config(config), mode='summary', max_output_tokens=32768)
+                markdown = await request_ai_text(instructions=instructions, payload=payload, config=config, mode='summary', max_output_tokens=32768)
             except AIRequestError as exc:
                 if exc.kind not in {'network_read_timeout', 'network_transport'}:
                     raise
-                markdown = await request_ai_text(instructions=instructions, payload=payload, config=_writer_config(config), mode='summary', max_output_tokens=32768)
+                markdown = await request_ai_text(instructions=instructions, payload=payload, config=config, mode='summary', max_output_tokens=32768)
         except AIRequestError as exc:
             if exc.kind != 'output_truncated':
                 raise

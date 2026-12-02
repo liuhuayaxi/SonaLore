@@ -515,7 +515,7 @@
 <button type="button" data-ai-tab="summary">课后复习笔记</button>
 <button type="button" data-ai-tab="chat">课堂问答</button>
 </nav>
-<p class="muted">最大输出 tokens：API 按此限制输出；AGY 的课后笔记按此规划批次，实际输出上限由模型决定。超限时会尝试恢复完整续写，无法恢复则拆批继续，保留已完成结果。</p>
+<p class="muted">最大输出 tokens：课后笔记按此上限规划批次。超限时会尝试恢复完整续写，无法恢复则拆批继续，保留已完成结果。</p>
 <div class="provider-stack">
               <details class="provider-settings" data-ai-section="sentence" open>
                 <summary>
@@ -529,12 +529,10 @@
                       <span>Base URL</span>
                       <span class="provider-url-row"><input id="aiBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="sentence">测试连接</button></span><output class="provider-test-result" id="test-sentence" role="status" aria-live="polite"></output>
                     </label>
-                    <label><span>整理通道</span><select id="sentenceTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
                     <label>
-                      <span>模型名称 / AGY 模型</span>
-                      <input id="aiModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-low" autocomplete="off" />
+                      <span>模型名称</span>
+                      <input id="aiModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-xhigh" autocomplete="off" />
                     </label>
-                    <label><span>AGY 思考强度</span><select id="sentenceEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
                     <label>
                       <span>API Key <small id="keyHint"></small></span>
                       <input id="aiApiKey" type="password" placeholder="此提供商的 API Key" autocomplete="off" />
@@ -546,11 +544,7 @@
                     <label><span>最大输出 tokens</span><input id="sentenceMaxOutput" type="number" min="128" max="32768" step="128" value="8000" /></label>
                     <label>
                       <span>接口格式</span>
-                      <select id="aiApiMode" class="field-select">
-                        <option value="auto">自动识别（推荐）</option>
-                        <option value="responses">Responses API</option>
-                        <option value="chat_completions">Chat Completions API</option>
-                      </select>
+                      <select id="aiApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select>
                     </label>
                     <label class="wide">
                       <span>自定义发送参数 <small>JSON</small></span>
@@ -571,14 +565,12 @@
                 </summary>
                 <div class="provider-settings-body settings-group-grid">
                   <label class="wide"><span>Base URL</span><span class="provider-url-row"><input id="reviewBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="review">测试连接</button></span><output class="provider-test-result" id="test-review" role="status" aria-live="polite"></output></label>
-                  <label><span>整理通道</span><select id="reviewTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
-                  <label><span>模型名称 / AGY 模型</span><input id="reviewModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-low" autocomplete="off" /></label>
-                  <label><span>AGY 思考强度</span><select id="reviewEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
+                  <label><span>模型名称</span><input id="reviewModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-xhigh" autocomplete="off" /></label>
                   <label><span>Context Window </span><input id="reviewContextWindow" type="number" min="2048" max="2000000" step="1024" value="131072" /></label>
                   <label><span>最大输出 tokens </span><input id="reviewMaxOutput" type="number" min="128" max="32768" step="128" value="8000" /></label>
                   <label>
                     <span>接口格式</span>
-                    <select id="reviewApiMode" class="field-select"><option value="auto">自动识别（推荐）</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select>
+                    <select id="reviewApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select>
                   </label>
                   <label><span>API Key <small id="reviewKeyHint"></small></span><input id="reviewApiKey" type="password" placeholder="此提供商的 API Key" autocomplete="off" /></label>
                   <label class="wide"><span>自定义发送参数 <small>JSON</small></span><textarea id="reviewApiParams" class="code-input" rows="6" spellcheck="false">{
@@ -597,14 +589,12 @@
                 </summary>
                 <div class="provider-settings-body settings-group-grid">
                   <label class="wide"><span>Base URL</span><span class="provider-url-row"><input id="summaryBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="summary">测试连接</button></span><output class="provider-test-result" id="test-summary" role="status" aria-live="polite"></output></label>
-                  <label><span>整理通道</span><select id="summaryTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
-                  <label><span>模型名称 / AGY 模型</span><input id="summaryModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-medium" autocomplete="off" /></label>
-                  <label><span>AGY 思考强度</span><select id="summaryEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
+                  <label><span>模型名称</span><input id="summaryModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-xhigh" autocomplete="off" /></label>
                   <label><span>Context Window </span><input id="summaryContextWindow" type="number" min="2048" max="2000000" step="1024" value="131072" /></label>
                   <label><span>最大输出 tokens </span><input id="summaryMaxOutput" type="number" min="128" max="32768" step="128" value="16384" /></label>
                   <label>
                     <span>接口格式</span>
-                    <select id="summaryApiMode" class="field-select"><option value="auto">自动识别（推荐）</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select>
+                    <select id="summaryApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select>
                   </label>
                   <label><span>API Key <small id="summaryKeyHint"></small></span><input id="summaryApiKey" type="password" placeholder="此提供商的 API Key" autocomplete="off" /></label>
                   <label class="wide"><span>自定义发送参数 <small>JSON</small></span><textarea id="summaryApiParams" class="code-input" rows="6" spellcheck="false">{
@@ -632,12 +622,10 @@
  <summary><b>转写校对</b><span><i id="correctionBaseSummary"></i><strong id="correctionModelSummary"></strong></span></summary>
  <div class="provider-settings-body settings-group-grid">
  <label class="wide"><span>Base URL</span><span class="provider-url-row"><input id="correctionBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="correction">测试连接</button></span><output class="provider-test-result" id="test-correction" role="status"></output></label>
- <label><span>整理通道</span><select id="correctionTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
- <label><span>模型名称 / AGY 模型</span><input id="correctionModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-low" /></label>
- <label><span>AGY 思考强度</span><select id="correctionEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
+ <label><span>模型名称</span><input id="correctionModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-xhigh" /></label>
  <label><span>Context Window </span><input id="correctionContextWindow" type="number" min="2048" max="2000000" value="131072" /></label>
  <label><span>最大输出 tokens</span><input id="correctionMaxOutput" type="number" min="128" max="32768" step="128" value="8000" /></label>
- <label><span>接口格式</span><select id="correctionApiMode" class="field-select"><option value="auto">自动识别</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select></label>
+ <label><span>接口格式</span><select id="correctionApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select></label>
  <label><span>API Key</span><input id="correctionApiKey" type="password" autocomplete="off" /></label>
  <label class="wide"><span>自定义发送参数（JSON）</span><textarea id="correctionApiParams" rows="5" class="code-input">{}</textarea></label>
  <label class="wide"><span>转写校对提示词</span><textarea id="correctionPrompt" rows="7">你是课堂录音精修编辑。逐段校对识别错误、术语、标点和断句，整理成连贯自然段。完整保留所有实质陈述、公式、推导、例题、数字与不确定信息，不做摘要、不添加解释。删除无意义语气词与卡顿重复，保留有意强调。</textarea></label>
@@ -645,28 +633,23 @@
  <summary><b>长文本复核</b><span><i id="globalBaseSummary"></i><strong id="globalModelSummary"></strong></span></summary>
  <div class="provider-settings-body settings-group-grid">
  <label class="wide"><span>Base URL</span><span class="provider-url-row"><input id="globalBaseUrl" type="url" placeholder="https://api.openai.com/v1" autocomplete="off" /><button type="button" class="mini-button test-provider" data-provider="global">测试连接</button></span><output class="provider-test-result" id="test-global" role="status"></output></label>
- <label><span>整理通道</span><select id="globalTransport" class="field-select"><option value="api">OpenAI 兼容 API</option><option value="agy_cli">AGY 本地 CLI</option></select></label>
- <label><span>模型名称 / AGY 模型</span><input id="globalModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-low" /></label>
- <label><span>AGY 思考强度</span><select id="globalEffort" class="field-select"><option value="low">low（测试）</option><option value="medium">medium</option><option value="high" selected>high（正式）</option><option value="xhigh">xhigh</option><option value="max">max</option></select></label>
+ <label><span>模型名称</span><input id="globalModel" type="text" placeholder="gpt-5-mini 或 gemini-4-hydrogen-xhigh" /></label>
  <label><span>Context Window </span><input id="globalContextWindow" type="number" min="2048" max="2000000" value="131072" /></label>
  <label><span>最大输出 tokens</span><input id="globalMaxOutput" type="number" min="128" max="32768" step="128" value="8000" /></label>
- <label><span>接口格式</span><select id="globalApiMode" class="field-select"><option value="auto">自动识别</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select></label>
+ <label><span>接口格式</span><select id="globalApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select></label>
  <label><span>API Key</span><input id="globalApiKey" type="password" autocomplete="off" /></label>
  <label class="wide"><span>自定义发送参数（JSON）</span><textarea id="globalApiParams" rows="5" class="code-input">{}</textarea></label>
  <label class="wide"><span>长文本复核提示词</span><textarea id="globalPrompt" rows="7">你是课堂长文本整理编辑。结合上下文统一术语、标点、段落和指代，修复跨段断句。按照原始时间顺序保留每个实质陈述、公式、推导和例题；不得总结、压缩或编造内容。保持提供的时间标记，不生成无来源的时间戳。</textarea></label>
  <label class="wide"><span>API 最大并发请求数 </span><input id="globalConcurrency" type="number" min="1" max="8" step="1" value="2" /></label></div></details>
               <details class="provider-settings hidden" data-ai-section="chat" open>
-                <summary><b>课堂问答</b><span><i id="chatProviderSummary">AGY CLI</i><strong id="chatModelSummary">读取配置中…</strong></span></summary>
+                <summary><b>课堂问答</b><span><i id="chatProviderSummary">API</i><strong id="chatModelSummary">读取配置中…</strong></span></summary>
                 <div class="provider-settings-body settings-group-grid">
-                  <label><span>对话通道</span><select id="chatTransport" class="field-select"><option value="agy_cli">AGY 本地 CLI</option><option value="api">OpenAI 兼容 API</option></select></label>
                   <label><span>模型</span><input id="chatModel" type="text" list="chatModelOptions" autocomplete="off" /><datalist id="chatModelOptions"></datalist></label>
-                  <div class="chat-effort-setting"><div class="chat-effort-heading"><label for="chatEffort">AGY 思考强度</label><output id="chatEffortValue" for="chatEffort">high</output></div><input id="chatEffort" type="range" min="0" max="4" step="1" value="2" aria-valuetext="high" /><div class="chat-effort-ticks" aria-hidden="true"><span>low</span><span>medium</span><span>high</span><span>xhigh</span><span>max</span></div></div>
-                  <label><span>AGY 超时（秒）</span><input id="chatTimeout" type="number" min="30" max="7200" value="180" /></label>
                   <label><span>Context Window</span><input id="chatContextWindow" type="number" min="2048" max="2000000" value="1048576" /></label>
                   <label><span>最大输出 tokens</span><input id="chatMaxOutput" type="number" min="128" max="32768" value="4096" /></label>
                   <label class="wide chat-api-field"><span>Base URL</span><input id="chatBaseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>
                   <label class="chat-api-field"><span>API Key <small id="chatKeyHint"></small></span><input id="chatApiKey" type="password" autocomplete="off" /></label>
-                  <label class="chat-api-field"><span>接口格式</span><select id="chatApiMode" class="field-select"><option value="auto">自动识别</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select></label>
+                  <label class="chat-api-field"><span>接口格式</span><select id="chatApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select></label>
                   <label class="wide chat-api-field"><span>自定义参数（JSON）</span><textarea id="chatApiParams" class="code-input" rows="3">{}</textarea></label>
                   <div class="wide chat-context-settings"><b>发送给 AI 的内容</b><p class="setting-hint">课程名称与完整转写始终包含。</p><div class="chat-context-options">
                     <label><input type="checkbox" data-chat-context="course_background" checked />课程背景与课程提示词</label>
@@ -676,22 +659,19 @@
                     <label><input type="checkbox" data-chat-context="live_preview" checked />尚未定稿的滚动转写</label>
                   </div></div>
                   <label class="wide"><span>课堂问答提示词</span><textarea id="chatPrompt" rows="12" maxlength="20000"></textarea></label>
-                  <div class="wide chat-settings-actions"><button id="chatResetPrompt" class="mini-button" type="button">恢复默认提示词</button><button id="chatRefreshModels" class="mini-button" type="button">刷新 AGY 模型</button><button id="chatSaveSettings" class="mini-button primary-mini-button" type="button">保存课堂问答设置</button></div>
+                  <div class="wide chat-settings-actions"><button id="chatResetPrompt" class="mini-button" type="button">恢复默认提示词</button><button id="chatRefreshModels" class="mini-button" type="button">刷新模型列表</button><button id="chatSaveSettings" class="mini-button primary-mini-button" type="button">保存课堂问答设置</button></div>
                   <output id="chatSettingsStatus" class="wide setting-hint" role="status" aria-live="polite"></output>
                 </div>
               </details>
               <details class="provider-settings hidden" data-ai-section="intelligence" open>
-                <summary><b>随堂速记与对齐增强</b><span><i id="intelProviderSummary">AGY CLI</i><strong id="intelModelSummary">gemini-4-hydrogen-medium</strong></span></summary>
+                <summary><b>随堂速记与对齐增强</b><span><i id="intelProviderSummary">API</i><strong id="intelModelSummary">读取配置中…</strong></span></summary>
                 <div class="provider-settings-body settings-group-grid">
-                  <label><span>处理通道</span><select id="intelTransport" class="field-select"><option value="agy_cli">AGY 本地 CLI</option><option value="api">OpenAI 兼容 API</option></select></label>
-                  <label><span>模型</span><input id="intelModel" type="text" placeholder="gemini-4-hydrogen-medium" autocomplete="off" /></label>
-                  <div class="chat-effort-setting"><div class="chat-effort-heading"><label for="intelEffort">AGY 思考强度</label><output id="intelEffortValue" for="intelEffort">high</output></div><input id="intelEffort" type="range" min="0" max="4" step="1" value="2" aria-valuetext="high" /><div class="chat-effort-ticks" aria-hidden="true"><span>low</span><span>medium</span><span>high</span><span>xhigh</span><span>max</span></div></div>
-                  <label><span>AGY 超时（秒）</span><input id="intelTimeout" type="number" min="30" max="7200" value="180" /></label>
+                  <label><span>模型</span><input id="intelModel" type="text" placeholder="gemini-4-hydrogen-xhigh" autocomplete="off" /></label>
                   <label><span>Context Window</span><input id="intelContextWindow" type="number" min="2048" max="2000000" value="1048576" /></label>
                   <label><span>最大输出 tokens</span><input id="intelMaxOutput" type="number" min="128" max="32768" value="4096" /></label>
                   <label class="wide chat-api-field"><span>Base URL</span><input id="intelBaseUrl" type="url" placeholder="https://api.example.com/v1" autocomplete="off" /></label>
                   <label class="chat-api-field"><span>API Key <small id="intelKeyHint"></small></span><input id="intelApiKey" type="password" autocomplete="off" /></label>
-                  <label class="chat-api-field"><span>接口格式</span><select id="intelApiMode" class="field-select"><option value="auto">自动识别</option><option value="responses">Responses API</option><option value="chat_completions">Chat Completions API</option></select></label>
+                  <label class="chat-api-field"><span>接口格式</span><select id="intelApiMode" class="field-select"><option value="chat_completions">OpenAI 兼容（Chat Completions）</option><option value="responses">OpenAI Responses</option></select></label>
                   <label class="wide chat-api-field"><span>自定义参数（JSON）</span><textarea id="intelApiParams" class="code-input" rows="3">{}</textarea></label>
                   <label class="wide"><span>速记对齐与事实核查提示词</span><textarea id="intelPrompt" rows="8" maxlength="20000"></textarea></label>
                   <div class="wide chat-settings-actions"><button id="intelResetPrompt" class="mini-button" type="button">恢复默认提示词</button><button id="intelSaveSettings" class="mini-button primary-mini-button" type="button">保存速记增强设置</button></div>

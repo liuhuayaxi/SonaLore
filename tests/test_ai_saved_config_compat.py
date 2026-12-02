@@ -41,35 +41,33 @@ class SavedConfigCompatibilityTests(unittest.TestCase):
     def test_partial_new_map_can_reuse_explicit_legacy_sentence_and_review(self):
         self.write({'base_url':'https://saved.example/v1','model':'saved-sentence',
             'review_base_url':'https://review.example/v1','review_model':'saved-review',
-            'function_providers':{'summary':{'transport':'agy_cli','cli_model':'saved-summary-high','cli_effort':'high'}}})
+            'function_providers':{'summary':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'saved-summary-high','extra_params': {'reasoning_effort': 'high'}}}})
         result=self.preferences.task_config(required_modes=('sentence','review','summary'))
         self.assertEqual(result['ai']['model'],'saved-sentence')
         self.assertEqual(result['ai']['review_provider']['model'],'saved-review')
-        self.assertEqual(result['ai']['summary_provider']['cli_model'],'saved-summary-high')
-        self.assertEqual(result['ai']['summary_provider']['cli_effort'],'high')
+        self.assertEqual(result['ai']['summary_provider']['model'],'saved-summary-high')
+        self.assertEqual(result['ai']['summary_provider']['extra_params']['reasoning_effort'],'high')
 
     def test_explicit_canonical_mode_is_not_overridden_by_legacy_duplicate(self):
         self.write({'base_url':'https://old.example/v1','model':'old-model',
-            'function_providers':{'sentence':{'transport':'agy_cli','cli_model':'saved-low','cli_effort':'high'}}})
-        result=self.preferences.task_config(required_modes=('sentence',))
-        self.assertEqual(result['ai']['transport'],'agy_cli')
-        self.assertEqual(result['ai']['cli_model'],'saved-low')
-        self.assertNotIn('base_url',result['ai'])
+            'function_providers':{'sentence':{'transport':'retired-cli','model':'saved-low','extra_params': {'reasoning_effort': 'high'}}}})
+        with self.assertRaisesRegex(ValueError,'尚未保存 sentence'):
+            self.preferences.task_config(required_modes=('sentence',))
         self.write({'base_url':'https://old.example/v1','model':'old-model','function_providers':{'sentence':{}}})
         with self.assertRaisesRegex(ValueError,'尚未保存 sentence'):
             self.preferences.task_config(required_modes=('sentence',))
 
     def test_summary_model_is_never_borrowed_for_missing_sentence(self):
-        self.write({'function_providers':{'summary':{'transport':'agy_cli','cli_model':'summary-only'}}})
+        self.write({'function_providers':{'summary':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'summary-only'}}})
         with self.assertRaisesRegex(ValueError,'尚未保存 sentence'):
             self.preferences.task_config(required_modes=('sentence',))
 
     def test_partial_save_preserves_other_modes_flags_prompts_and_bound_credentials(self):
         sentence={'base_url':'https://saved.example/v1','model':'saved-sentence','api_key':'dummy-key'}
-        review={'transport':'agy_cli','cli_model':'saved-review-high','cli_effort':'high','concurrency':6}
+        review={'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'saved-review-high','extra_params': {'reasoning_effort': 'high'},'concurrency':6}
         self.preferences.save({'ai_correction':True,'summary_enabled':True,'translation':'en',
             'detailed_summary_prompt':'saved prompt','function_providers':{'sentence':sentence,'review':review}},self.secrets)
-        saved=self.preferences.save({'function_providers':{'summary':{'transport':'agy_cli','cli_model':'saved-summary-high','cli_effort':'high'}}},self.secrets)
+        saved=self.preferences.save({'function_providers':{'summary':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'saved-summary-high','extra_params': {'reasoning_effort': 'high'}}}},self.secrets)
         self.assertEqual(saved['function_providers']['sentence']['model'],'saved-sentence')
         self.assertEqual(saved['function_providers']['review'],review)
         self.assertTrue(saved['ai_correction']);self.assertTrue(saved['summary_enabled'])
@@ -81,7 +79,7 @@ class SavedConfigCompatibilityTests(unittest.TestCase):
     def test_saving_new_mode_migrates_explicit_legacy_choices_losslessly(self):
         self.write({'base_url':'https://saved.example/v1','model':'saved-sentence','summary_enabled':True,
             'review_base_url':'https://review.example/v1','review_model':'saved-review'})
-        saved=self.preferences.save({'function_providers':{'summary':{'transport':'agy_cli','cli_model':'saved-high'}}},self.secrets)
+        saved=self.preferences.save({'function_providers':{'summary':{'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1','model':'saved-high'}}},self.secrets)
         self.assertEqual(saved['function_providers']['sentence']['model'],'saved-sentence')
         self.assertEqual(saved['function_providers']['review']['model'],'saved-review')
         self.assertTrue(saved['summary_enabled'])

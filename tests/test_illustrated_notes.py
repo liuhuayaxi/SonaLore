@@ -175,37 +175,6 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(arguments['operation_dir'].is_relative_to(record.directory/'.course-operations'))
             self.assertEqual(record.metadata['status'],'completed')
 
-    async def test_agy_vision_requires_actual_tool_read_and_fresh_cli_invocation(self):
-        from tests.agy_fixtures import available_material_sandbox
-        self.enterContext(available_material_sandbox())
-        from sonalore_app.agy_materials import request_materials
-        from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as raw:
-            root=Path(raw).resolve();picture=root/'page.png';picture.write_bytes(b'image-fixture')
-            provider={'transport':'agy_cli','context_window':256000,'cli_model':'gemini-3.8-flash-high'}
-            def process(events):
-                stdout=asyncio.StreamReader();stdout.feed_data(('\n'.join(json.dumps(e) for e in events)+'\n').encode());stdout.feed_eof()
-                stderr=asyncio.StreamReader();stderr.feed_eof()
-                return SimpleNamespace(stdout=stdout,stderr=stderr,stdin=SimpleNamespace(write=lambda _:None,drain=AsyncMock(),close=lambda:None),wait=AsyncMock(),returncode=0)
-            result={'event':'result','result':{'status':'SUCCESS','response':'{"viewed":true}','conversation_id':'fresh-review'}}
-            init={'event':'init','conversation_id':'fresh-review'}
-            read={'event':'step_update','step_update':{'state':'DONE','step_type':'tool','tool_info':{'name':'view_file','parameters':{'AbsolutePath':str(picture)}}}}
-            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
-                text,receipt=await request_materials('Inspect image',root,provider,read_paths=[picture],require_images=[picture])
-                args=launch.call_args.args
-                self.assertNotIn('--continue',args);self.assertNotIn('--conversation',args);self.assertNotIn('--dangerously-skip-permissions',args)
-                self.assertIn('--sandbox',args);self.assertEqual(receipt['viewed_files'],[str(picture)]);self.assertEqual(receipt['sandbox_version'],2)
-            structured={'status':'needs_revision','viewed_pages':[1],'issues':[{'page':1,'severity':'blocking','problem':'formula','evidence':'actual image','suggestion':'fix'}]}
-            result['result'].update(response='{"status":"passed"}\n{"second":"finish text"}',structured_output=structured)
-            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])) as launch:
-                text,receipt=await request_materials('Inspect image',root,provider,read_paths=[picture],require_images=[picture],schema={'type':'object'})
-                self.assertEqual(json.loads(text),structured)
-                self.assertTrue(receipt['structured_output_used']);self.assertIn('--json-schema',launch.call_args.args)
-            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,result])):
-                with self.assertRaisesRegex(RuntimeError,'实际读取'):await request_materials('Claim image seen',root,provider,read_paths=[picture],require_images=[picture])
-            read['step_update']['tool_info']['output']='Permission denied'
-            with patch('sonalore_app.agy_materials.executable',return_value='/usr/bin/true'),patch('sonalore_app.agy_materials.asyncio.create_subprocess_exec',return_value=process([init,read,result])):
-                with self.assertRaisesRegex(RuntimeError,'未能实际读取'):await request_materials('Read failed',root,provider,read_paths=[picture],require_images=[picture])
 
     async def test_note_download_serves_the_saved_markdown(self):
         import app

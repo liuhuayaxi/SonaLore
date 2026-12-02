@@ -47,8 +47,8 @@ class StructuredRecoveryBoundaryTests(unittest.IsolatedAsyncioTestCase):
             'ai_correction': True,
             'translation': 'off',
             'ai': {'correction_provider': {
-                'transport': 'agy_cli',
-                'cli_model': 'gemini-3.8-flash-high',
+                'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1',
+                'model': 'test-model',
                 'context_window': 256000,
                 'concurrency': 1,
             }},

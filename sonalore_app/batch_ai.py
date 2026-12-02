@@ -14,9 +14,7 @@ from .ai import (
     context_window_for,
     concurrency_for,
     output_limit_for,
-    uses_agy_gemini,
     uses_api_gemini_correction,
-    agy_rewrite_source_budget,
     is_recoverable_structured_error,
     polish_and_translate,
     polish_timestamped_segments_resilient,
@@ -237,7 +235,7 @@ def global_source_groups(record,config):
     """Batch complete segment objects; grouping never changes output ownership."""
     window=context_window_for(config,'global')
     budget=min(context_safe_source_budget(window,fixed_overhead=1800),
-        agy_rewrite_source_budget(config,'global') if uses_agy_gemini(config,'global') else 3500)
+        3500)
     groups=[];current=[];used=0
     for segment in record.segments:
         if segment.get('ai_suppressed') or not str(segment.get('corrected') or segment.get('raw') or '').strip():continue
@@ -393,28 +391,12 @@ def note_summary_chunks(blocks: list[str], config: dict[str, Any]) -> list[str]:
         return []
     window = context_window_for(config, "summary")
     output_reserve = output_limit_for(config, "summary", 32_768)
-    # API-compatible providers need a conservative source/output balance.
-    # AGY Gemini exposes a substantially larger context window, so let the
-    # actual request-size check below use that window instead of forcing every
-    # long lecture through an arbitrary ~1.5x-output slice.
-    if uses_agy_gemini(config, "summary"):
-        source_output_budget = max(512, window - output_reserve - 2_000)
-    else:
-        source_output_budget = max(512, int((output_reserve - 512) * 1.5))
+    source_output_budget = max(512, int((output_reserve - 512) * 1.5))
 
     def request_size(text: str, *, full: bool) -> int:
         options = {**config, "_full_note": full, "_detailed_chunk": not full}
         payload = json.dumps({"previous_cumulative_summary": None, "new_transcript": text}, ensure_ascii=False)
         return estimate_tokens(summary_instructions(options)) + estimate_tokens(payload) + output_reserve + 320
-
-    def fits_cli_input(text: str, *, full: bool) -> bool:
-        if not uses_agy_gemini(config, "summary"):
-            return True
-        from .agy_cli import compose_prompt
-        options = {**config, "_full_note": full, "_detailed_chunk": not full}
-        return estimate_tokens(compose_prompt(summary_instructions(options), {
-            "previous_cumulative_summary": None, "new_transcript": text,
-        })) + 16000 <= window
 
     # Match the actual request serialization rather than counting only raw text.
     # Full-context input remains preferred, but do not choose it when a
@@ -426,7 +408,7 @@ def note_summary_chunks(blocks: list[str], config: dict[str, Any]) -> list[str]:
         forced_chunk_budget = 0
     if forced_chunk_budget > 0:
         source_output_budget = min(source_output_budget, max(512, forced_chunk_budget))
-    if not forced_chunk_budget and estimate_tokens(full_text) <= source_output_budget and request_size(full_text, full=True) <= window and fits_cli_input(full_text, full=True):
+    if not forced_chunk_budget and estimate_tokens(full_text) <= source_output_budget and request_size(full_text, full=True) <= window:
         return [full_text]
     overhead = request_size("", full=False) + 64
     if overhead + 128 >= window:
@@ -435,7 +417,7 @@ def note_summary_chunks(blocks: list[str], config: dict[str, Any]) -> list[str]:
     while True:
         chunks = chunk_text_blocks(blocks, window, max_source_tokens=budget,
                                    fixed_overhead=overhead, use_full_window=True)
-        if all(request_size(chunk, full=False) <= window and fits_cli_input(chunk, full=False) for chunk in chunks):
+        if all(request_size(chunk, full=False) <= window for chunk in chunks):
             return chunks
         if budget <= 128:
             raise ValueError("总结内容在 JSON 编码后超过上下文窗口，请调整窗口设置")
@@ -461,9 +443,9 @@ async def build_note_summary(
 ) -> dict[str, Any]:
     from .refinement import finalize_corrections
     finalize_corrections(record)
-    from .ai import provider_for_mode, provider_transport
+    from .ai import provider_for_mode
     provider = provider_for_mode(config.get('ai', {}), 'summary')
-    if provider_transport(provider) == 'agy_cli' or all(
+    if all(
         str(provider.get(field) or '').strip() for field in ('base_url', 'model')
     ):
         from .fast_note import generate_fast

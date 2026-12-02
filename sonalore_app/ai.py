@@ -18,8 +18,9 @@ from uuid import uuid4
 import httpx
 
 from .ai_secrets import ai_secret_store, endpoint_identity
-from .ai_limits import account_gate, agy_account_gate, agy_account_identity, shared_gate
-from .ai_activity import bind_ai_session, track_ai_request, report_ai_activity
+from .ai_limits import account_gate, shared_gate
+from .api_protocol import api_mode
+from .ai_activity import track_ai_request, report_ai_activity
 from .context_budget import (
     DEFAULT_CONTEXT_WINDOW,
     context_safe_source_budget,
@@ -46,14 +47,6 @@ TRANSIENT_AI_KINDS = {
     "rate_limit", "provider_busy", "provider_unavailable", "network_dns", "network_connect",
     "network_connect_timeout", "network_read_timeout", "network_transport",
 }
-
-
-def provider_transport(provider: dict[str, Any]) -> str:
-    """Return the configured transport, keeping old API settings compatible."""
-    value = str(provider.get("transport") or provider.get("provider_type") or "api").strip().lower()
-    if value in {"agy", "agy-cli", "agy_cli", "antigravity", "antigravity-cli"}:
-        return "agy_cli"
-    return "api"
 
 
 class AIRequestError(RuntimeError):
@@ -225,6 +218,8 @@ def extract_chat_text(payload: dict[str, Any], *, allow_reasoning_fallback: bool
 def validate_completion(payload: Any) -> None:
     if not isinstance(payload, dict):
         raise RuntimeError("AI 接口返回的 JSON 不是对象")
+    if payload.get("status") == "incomplete" and (payload.get("incomplete_details") or {}).get("reason") == "max_output_tokens":
+        raise AIRequestError("AI 输出被截断（达到长度上限）", kind="output_truncated")
     if payload.get("status") in {"incomplete", "failed", "cancelled"}:
         raise AIRequestError(
             "AI 输出未完成，请提高输出 token 上限或让程序缩小处理分块后重试",
@@ -492,9 +487,6 @@ def _is_pure_filler_segment(text: str) -> bool:
 def _provider_has_endpoint(provider: Any) -> bool:
     if not isinstance(provider, dict):
         return False
-    transport = provider_transport(provider)
-    if transport == "agy_cli":
-        return bool(str(provider.get("cli_model") or provider.get("model") or "").strip())
     return bool(str(provider.get("base_url") or provider.get("model") or "").strip())
 
 
@@ -511,8 +503,6 @@ def lightweight_mode_for(config: dict[str, Any] | None, fallback: str = "summary
 
 def select_model(ai: dict[str, Any], mode: str | bool = "sentence") -> str:
     provider = provider_for_mode(ai, mode)
-    if provider_transport(provider) == "agy_cli":
-        return str(provider.get("cli_model") or provider.get("model") or "gemini-4-hydrogen-medium")
     return str(provider.get("model") or os.getenv("AI_MODEL") or "gpt-5-mini")
 
 
@@ -522,20 +512,11 @@ def context_window_for(config: dict[str, Any], mode: str = "sentence") -> int:
     return normalize_context_window(provider.get("context_window", DEFAULT_CONTEXT_WINDOW))
 
 
-def uses_agy_gemini(config: dict[str, Any], mode: str) -> bool:
-    ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
-    provider = provider_for_mode(ai, mode)
-    model = str(provider.get("cli_model") or provider.get("model") or "").lower()
-    return provider_transport(provider) == "agy_cli" and model.startswith("gemini-")
-
-
 def uses_long_context_gemini(config: dict[str, Any], mode: str) -> bool:
-    if uses_agy_gemini(config, mode):
-        return True
     ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
     provider = provider_for_mode(ai, mode)
     return (
-        provider_transport(provider) == "api"
+        provider.get("transport", "api") == "api"
         and bool(str(provider.get("base_url") or "").strip())
         and str(provider.get("model") or "").strip().lower().startswith("gemini-")
         and context_window_for(config, mode) >= 65_536
@@ -547,7 +528,7 @@ def uses_api_gemini_correction(config: dict[str, Any], mode: str = "correction")
         return False
     provider = provider_for_mode(config.get("ai") or {}, mode)
     return (
-        provider_transport(provider) == "api"
+        provider.get("transport", "api") == "api"
         and bool(str(provider.get("base_url") or "").strip())
         and str(provider.get("model") or "").strip().lower().startswith("gemini-")
     )
@@ -603,13 +584,6 @@ def correction_split_error() -> AIRequestError:
     )
 
 
-def agy_rewrite_source_budget(config: dict[str, Any], mode: str) -> int:
-    # Whole-transcript correction emits nearly as much text as it consumes.
-    # AGY has no --max-output-tokens flag; don't borrow the API-only 8k output
-    # setting, and don't treat a long input window as unlimited output either.
-    return max(128, min(24_000, (context_window_for(config, mode) - 8_000) // 2))
-
-
 def api_rewrite_source_budget(config: dict[str, Any], mode: str, ceiling: int) -> int:
     output = output_limit_for(config, mode, 32_768)
     return max(128, min(ceiling, int((output - 384) * 0.45),
@@ -656,8 +630,7 @@ def _extra_params(ai: dict[str, Any]) -> dict[str, Any]:
 
 def provider_credentials(config, mode):
     provider = provider_for_mode(config.get("ai", {}), mode)
-    if provider_transport(provider) == "agy_cli":
-        return "", ""
+    api_mode(provider)
     base = str(provider.get("base_url") or os.getenv("AI_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1")
     identity = endpoint_identity(base)
     key = str(provider.get("api_key") or "")
@@ -739,12 +712,8 @@ async def request_ai_text(
     provider = provider_for_mode(config.get("ai", {}), mode)
     concurrency = concurrency_for(config, mode)
     base_url, credential = provider_credentials(config, mode)
-    if provider_transport(provider) == "agy_cli":
-        identity = agy_account_identity()
-        total = agy_account_gate()
-    else:
-        identity = (endpoint_identity(base_url), hashlib.sha256(credential.encode()).hexdigest())
-        total = account_gate(base_url, credential)
+    identity = (endpoint_identity(base_url), hashlib.sha256(credential.encode()).hexdigest())
+    total = account_gate(base_url, credential)
     # Each function retains its own gate; changing a cap resizes the same pool.
     function = shared_gate(('function', mode, *identity), concurrency)
     with track_ai_request():
@@ -763,13 +732,6 @@ async def _request_ai_text_unlimited(
     """Call Responses/Chat and return the model's complete text output."""
     ai = config.get("ai") if isinstance(config.get("ai"), dict) else {}
     provider = provider_for_mode(ai, mode)
-    if provider_transport(provider) == "agy_cli":
-        from .agy_cli import request_text
-
-        # This CLI has no supported hard output-token flag. Callers must size
-        # complete batches conservatively and split on output_truncated;
-        # max_output_tokens here is a planning budget, not an enforced cap.
-        return await request_text(instructions, payload, provider)
     base_url, api_key = provider_credentials(config, mode)
     model = select_model(ai, mode)
     context_window = context_window_for(config, mode)
@@ -810,6 +772,9 @@ async def _request_ai_text_unlimited(
         **safe_extra,
     }
 
+    effort = response_body.pop("reasoning_effort", None)
+    if effort is not None:
+        response_body.setdefault("reasoning", {"effort": effort})
     chat_extra = dict(safe_extra)
     reasoning = chat_extra.pop("reasoning", None)
     # `reasoning` and `text` are Responses-specific options. SiliconFlow's
@@ -821,6 +786,7 @@ async def _request_ai_text_unlimited(
     chat_extra.pop("text", None)
     chat_extra.pop("store", None)
     if single_attempt and config.get("_correction_json_response"):
+        response_body.setdefault("text", {"format": {"type": "json_object"}})
         chat_extra.setdefault("response_format", {"type": "json_object"})
     chat_body: dict[str, Any] = {
         "model": model,
@@ -842,53 +808,41 @@ async def _request_ai_text_unlimited(
     if single_attempt and isinstance(affinity, str) and re.fullmatch(r"[a-f0-9]{64}", affinity):
         headers["X-Session-ID"] = "sonalore-correction-" + affinity
         headers["User-Agent"] = "SonaLore/1 (transcript-correction)"
-    api_mode = str(provider.get("api_mode") or "auto").lower()
-    if api_mode not in {"auto", "responses", "chat_completions"}:
-        raise ValueError("接口格式必须是 auto、responses 或 chat_completions")
-
-    prefer_chat = api_mode == "chat_completions" or (
-        api_mode == "auto" and (siliconflow or base_url.rstrip("/").endswith("/chat/completions"))
-    )
-    formats = ["chat"] if prefer_chat else ["responses", "chat"] if api_mode == "auto" else ["responses"]
+    chat = api_mode(provider) == "chat_completions"
     async with shared_ai_client(_api_read_timeout(mode)) as client:
-        for wire_format in formats:
-            chat = wire_format == "chat"
-            request_url = chat_completions_url(base_url) if chat else responses_url(base_url)
-            api_name = "Chat Completions API" if chat else "Responses API"
-            logger.info("AI request provider=%s base_url=%s model=%s api=%s",
-                        provider_kind, safe_url, model, api_name)
-            response = await _post_ai_request(
-                client, url=request_url, body=chat_body if chat else response_body, headers=headers,
-                provider_kind=provider_kind, base_url=base_url, model=model, api_name=api_name,
-                attempts=1 if single_attempt else 4,
+        request_url = chat_completions_url(base_url) if chat else responses_url(base_url)
+        api_name = "Chat Completions API" if chat else "Responses API"
+        logger.info("AI request provider=%s base_url=%s model=%s api=%s",
+                    provider_kind, safe_url, model, api_name)
+        response = await _post_ai_request(
+            client, url=request_url, body=chat_body if chat else response_body, headers=headers,
+            provider_kind=provider_kind, base_url=base_url, model=model, api_name=api_name,
+            attempts=1 if single_attempt else 4,
+        )
+        if response.is_error:
+            error = _upstream_error(response=response, provider_kind=provider_kind,
+                                    base_url=base_url, model=model, api_name=api_name)
+            if single_attempt:
+                error.retriable = False
+            raise error
+        try:
+            response_payload = response.json()
+        except ValueError:
+            raise RuntimeError(
+                f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, status={response.status_code}）"
+            ) from None
+        output_text = (
+            extract_chat_text(response_payload, allow_reasoning_fallback=not model.lower().startswith("gemini-"))
+            if chat else extract_output_text(response_payload)
+        ).strip()
+        if not output_text or (api_key and api_key in output_text):
+            raise RuntimeError(
+                f"{api_name} 没有返回文字（provider={provider_kind}, base_url={safe_url}, "
+                f"model={model}, status={response.status_code}）"
             )
-            if not chat and api_mode == "auto" and response.status_code in {404, 405}:
-                continue
-            if response.is_error:
-                error = _upstream_error(response=response, provider_kind=provider_kind,
-                                        base_url=base_url, model=model, api_name=api_name)
-                if single_attempt:
-                    error.retriable = False
-                raise error
-            try:
-                response_payload = response.json()
-            except ValueError:
-                raise RuntimeError(
-                    f"{api_name} 返回了无法解析的 JSON（provider={provider_kind}, status={response.status_code}）"
-                ) from None
-            output_text = (
-                extract_chat_text(response_payload, allow_reasoning_fallback=not model.lower().startswith("gemini-"))
-                if chat else extract_output_text(response_payload)
-            ).strip()
-            if not output_text or (api_key and api_key in output_text):
-                raise RuntimeError(
-                    f"{api_name} 没有返回文字（provider={provider_kind}, base_url={safe_url}, "
-                    f"model={model}, status={response.status_code}）"
-                )
-            ident = _api_request_id(response, api_key)
-            last_api_request_id.set(ident)
-            bind_ai_session(ident)
-            return output_text
+        ident = _api_request_id(response, api_key)
+        last_api_request_id.set(ident)
+        return output_text
 
 
 async def request_ai_json(
@@ -1049,7 +1003,7 @@ async def polish_and_translate(
         if config.get('_knowledge_assist_enabled'):
             from .transcription_assist.validation import protect_correction,correction_provenance
             provider=provider_for_mode(config.get('ai') or {},mode)
-            result['correction_provenance']=correction_provenance(raw_text,result['corrected'],config,model=provider.get('cli_model') or provider.get('model'))
+            result['correction_provenance']=correction_provenance(raw_text,result['corrected'],config,model=provider.get('model'))
             result['corrected'], candidate = protect_correction({'raw': raw_text}, result['corrected'], config.get('_knowledge_evidence'))
             if candidate:
                 result['correction_review'] = candidate
@@ -1156,7 +1110,7 @@ async def polish_timestamped_segments(
                 continue
             original = '\n'.join(by_id[i] for i in ids)
             provider=provider_for_mode(config.get('ai') or {},mode)
-            block['correction_provenance']=correction_provenance(original,block.get('corrected'),config,ids,provider.get('cli_model') or provider.get('model'))
+            block['correction_provenance']=correction_provenance(original,block.get('corrected'),config,ids,provider.get('model'))
             block['corrected'], candidate = protect_correction({'raw':original,'segment_ids':ids}, block.get('corrected'), config.get('_knowledge_evidence'))
             if candidate:
                 block['correction_review'] = candidate
@@ -1322,7 +1276,7 @@ async def polish_timestamped_segments_resilient(
         block = {"segment_ids": [int(segment["id"])], "corrected": corrected}
         if config.get('_knowledge_assist_enabled'):
             provider=provider_for_mode(config.get('ai') or {},mode)
-            block['correction_provenance']=correction_provenance(raw,proposed,config,[int(segment['id'])],provider.get('cli_model') or provider.get('model'))
+            block['correction_provenance']=correction_provenance(raw,proposed,config,[int(segment['id'])],provider.get('model'))
         if candidate:
             block['correction_review'] = candidate
         if mode=='global' and str(config.get('translation','off'))!='off':

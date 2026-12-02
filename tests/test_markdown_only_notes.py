@@ -66,7 +66,7 @@ class FastMarkdownNoteTests(unittest.IsolatedAsyncioTestCase):
     async def test_strict_scope_formula_gating_is_disabled_by_default_and_opt_in(self):
         prefs = AIPreferences(self.root / 's.json')
         secrets = AISecretStore(self.root / 'k.json')
-        prefs.save({'function_providers': {'summary': {'transport': 'agy_cli', 'cli_model': 'gemini-4-hydrogen-medium'}}}, secrets)
+        prefs.save({'function_providers': {'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'gemini-4-hydrogen-medium'}}}, secrets)
         self.assertFalse(prefs.task_config({'note_strict_scope_enabled': True})['note_strict_scope_enabled'])
         prefs.save({'function_providers': {}, 'note_strict_scope_enabled': True}, secrets)
         self.assertTrue(prefs.task_config()['note_strict_scope_enabled'])

@@ -1062,7 +1062,6 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
   // ==================== Intelligence & Knowledge Settings ====================
 
-  const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 
   async function loadIntelligenceSettings() {
     const elModel = $("#intelModel");
@@ -1070,20 +1069,15 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
     try {
       const data = await api("/api/intelligence/settings");
       const p = data.provider || {};
-      if ($("#intelTransport")) $("#intelTransport").value = p.transport || "agy_cli";
-      if (elModel) elModel.value = p.model || "gemini-4-hydrogen-medium";
-      const effortIdx = EFFORT_LEVELS.indexOf(p.cli_effort || "high");
-      if ($("#intelEffort")) $("#intelEffort").value = effortIdx >= 0 ? effortIdx : 2;
-      if ($("#intelEffortValue")) $("#intelEffortValue").textContent = p.cli_effort || "high";
-      if ($("#intelTimeout")) $("#intelTimeout").value = p.cli_timeout_seconds || 180;
+      if (elModel) elModel.value = p.model || "";
       if ($("#intelContextWindow")) $("#intelContextWindow").value = p.context_window || 1048576;
       if ($("#intelMaxOutput")) $("#intelMaxOutput").value = p.max_output_tokens || 4096;
       if ($("#intelBaseUrl")) $("#intelBaseUrl").value = p.base_url || "";
-      if ($("#intelApiMode")) $("#intelApiMode").value = p.api_mode || "auto";
+      if ($("#intelApiMode")) $("#intelApiMode").value = p.api_mode || "chat_completions";
       if ($("#intelApiParams")) $("#intelApiParams").value = typeof p.extra_params === "string" ? p.extra_params : JSON.stringify(p.extra_params || {}, null, 2);
       if ($("#intelPrompt")) $("#intelPrompt").value = p.system_prompt || "";
-      if ($("#intelProviderSummary")) $("#intelProviderSummary").textContent = p.transport === "agy_cli" ? "AGY CLI" : (p.base_url || "API");
-      if ($("#intelModelSummary")) $("#intelModelSummary").textContent = p.model || "gemini-4-hydrogen-medium";
+      if ($("#intelProviderSummary")) $("#intelProviderSummary").textContent = p.base_url || "API";
+      if ($("#intelModelSummary")) $("#intelModelSummary").textContent = p.model || "";
     } catch {
       // Quiet fallback
     }
@@ -1093,25 +1087,21 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
     const statusEl = $("#intelSettingsStatus");
     try {
       if (statusEl) statusEl.textContent = "正在保存…";
-      const effort = EFFORT_LEVELS[Number($("#intelEffort")?.value)] || "high";
       const provider = {
-        transport: $("#intelTransport")?.value || "agy_cli",
-        model: $("#intelModel")?.value?.trim() || "gemini-4-hydrogen-medium",
-        cli_model: $("#intelModel")?.value?.trim() || "gemini-4-hydrogen-medium",
-        cli_effort: effort,
-        cli_timeout_seconds: Number($("#intelTimeout")?.value) || 180,
+        transport: "api",
+        model: $("#intelModel")?.value?.trim() || "",
         context_window: Number($("#intelContextWindow")?.value) || 1048576,
         max_output_tokens: Number($("#intelMaxOutput")?.value) || 4096,
         system_prompt: $("#intelPrompt")?.value || "",
         base_url: $("#intelBaseUrl")?.value?.trim() || "",
-        api_mode: $("#intelApiMode")?.value || "auto",
+        api_mode: $("#intelApiMode")?.value || "chat_completions",
         extra_params: $("#intelApiParams")?.value || "{}",
       };
       if ($("#intelApiKey")?.value?.trim()) {
         provider.api_key = $("#intelApiKey").value.trim();
       }
 
-      await api("/api/intelligence/settings", jsonPost({ provider }));
+      await api("/api/intelligence/settings", { ...jsonPost({ provider }), method: "PUT" });
       if (statusEl) statusEl.textContent = "设置已保存到本机";
       toast("随堂速记增强设置已保存");
       void loadIntelligenceSettings();
@@ -1191,10 +1181,6 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
   // Hook settings UI events
   $("#intelSaveSettings")?.addEventListener("click", () => void saveIntelligenceSettings());
-  $("#intelEffort")?.addEventListener("input", (e) => {
-    const val = EFFORT_LEVELS[Number(e.target.value)] || "high";
-    if ($("#intelEffortValue")) $("#intelEffortValue").textContent = val;
-  });
   $("#intelResetPrompt")?.addEventListener("click", () => {
     if ($("#intelPrompt")) {
       $("#intelPrompt").value = "你是课堂速记整理与智能扩充助手。根据学生在课上记下的速记、当前课堂真实转写与课程参考资料，将速记整理为条理清晰的课堂笔记。严格区分课堂事实、教材内容与 AI 推理补充，每一条课堂或教材事实必须严格引用提供的依据。";

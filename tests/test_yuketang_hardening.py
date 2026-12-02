@@ -307,13 +307,13 @@ class FastFallbackTests(unittest.IsolatedAsyncioTestCase):
     async def test_fast_payload_can_split_and_resume_without_full_bank(self):
         from sonalore_app.fast_note import _fallback_payload
         from sonalore_app.note_markdown_batches import write_batches
-        from sonalore_app.agy_cli import last_session_id
+        from sonalore_app.ai import last_api_request_id
         payload = _fallback_payload({'transcript': [{'source': 'S1', 'text': '第一段'}, {'source': 'S2', 'text': '第二段'}],
                                       'yuketang_questions': [{'题干': 'large bank'}]})
         calls = []
         async def write(**kwargs):
             calls.append(kwargs['payload'])
-            last_session_id.set('synthetic-writer-' + str(len(calls)))
+            last_api_request_id.set('synthetic-writer-' + str(len(calls)))
             return '\n'.join(f'<!-- knowledge:{key} -->课堂正文<!-- /knowledge:{key} -->' for key in kwargs['payload']['required_knowledge_ids'])
         with tempfile.TemporaryDirectory() as temporary:
             with patch('sonalore_app.note_markdown_batches.request_ai_text', side_effect=write):

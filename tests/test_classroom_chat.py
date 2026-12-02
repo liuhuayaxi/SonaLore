@@ -17,7 +17,7 @@ from sonalore_app.ai_preferences import AIPreferences
 from sonalore_app.ai_secrets import AISecretStore
 from sonalore_app.classroom_chat import (
     DEFAULT_CHAT_PROMPT, DEFAULT_PROVIDER, build_question, chat_settings,
-    classroom_chat_router, list_agy_models,
+    classroom_chat_router,
 )
 
 
@@ -87,14 +87,14 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
                                                        'conversation_id': conversation_id})
 
     async def test_default_full_context_and_fresh_followup_are_saved(self):
-        self.assertEqual((await self.client.get('/api/ai/classroom-chat/settings')).json()['provider']['model'], 'gemini-4-hydrogen-medium')
+        self.assertEqual((await self.client.get('/api/ai/classroom-chat/settings')).json()['provider']['model'], DEFAULT_PROVIDER['model'])
         call = AsyncMock(return_value=r'先用 **折射定律**，公式为 $n_1\sin\theta_1=n_2\sin\theta_2$。')
         with patch('sonalore_app.classroom_chat.request_ai_text', call):
             first = await self.ask()
             self.assertEqual(first.status_code, 200, first.text)
             sent = call.call_args.kwargs
             self.assertEqual(sent['mode'], 'chat')
-            self.assertEqual(sent['config']['ai']['chat_provider']['model'], 'gemini-4-hydrogen-medium')
+            self.assertEqual(sent['config']['ai']['chat_provider']['model'], DEFAULT_PROVIDER['model'])
             self.assertEqual([b['text'] for b in sent['payload']['transcript']],
                              ['精修：从介质一到介质二，n1 sin θ1 = n2 sin θ2。', '最新内容是临界角'])
             self.assertEqual(len(sent['payload']['live_preview']), 1)
@@ -158,10 +158,10 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_settings_override_browser_and_other_settings_preserve_chat(self):
         response = await self.client.put('/api/ai/classroom-chat/settings', json={
-            'provider': {'model': 'claude-sonnet-4-6', 'cli_model': 'claude-sonnet-4-6', 'system_prompt': '先给一句话答案'},
+            'provider': {'model': 'claude-sonnet-4-6', 'system_prompt': '先给一句话答案'},
             'context': {'history': False, 'summary': False}})
         self.assertEqual(response.status_code, 200, response.text)
-        self.preferences.save({'function_providers': {'summary': {'transport': 'agy_cli', 'model': 'other-model'}}}, self.secrets)
+        self.preferences.save({'function_providers': {'summary': {'transport': 'api', 'api_mode': 'chat_completions', 'base_url': 'https://gateway.invalid/v1', 'model': 'other-model'}}}, self.secrets)
         saved = chat_settings(self.preferences)
         self.assertEqual(saved['provider']['model'], 'claude-sonnet-4-6')
         self.assertFalse(saved['context']['summary'])
@@ -224,12 +224,6 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload['course_background']['ai_system_prompt'], '最新课程校对提示词')
         self.assertEqual(payload['terminology'], ['新术语'])
 
-    def test_model_catalog_parses_actual_cli_format(self):
-        output = SimpleNamespace(stdout='Fetching available models...\ngemini-3.8-flash-high\tGemini 3.8 Flash (High)\nclaude-sonnet-4-6\tClaude Sonnet 4.6 (Thinking)\n', stderr='')
-        with patch('sonalore_app.agy_cli.executable', return_value='/fake/agy'), patch('sonalore_app.classroom_chat.subprocess.run', return_value=output) as run:
-            models = list_agy_models(DEFAULT_PROVIDER)
-        self.assertEqual(models[1]['id'], 'claude-sonnet-4-6')
-        self.assertEqual(run.call_args.args[0], ['/fake/agy', 'models'])
 
 
 if __name__ == '__main__':

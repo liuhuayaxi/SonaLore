@@ -24,7 +24,6 @@ class Activity:
     def snapshot(self) -> dict[str, Any]:
         now = time.monotonic()
         active = [request for request in self.requests if request.active]
-        for request in active:request.refresh_session()
         priority = {"waiting": 0, "connecting": 1, "processing": 2,'reading':2,'thinking':2,'provider_busy':2,'upstream_retry':2, "receiving": 3, "checking": 4}
         latest = max(active, key=lambda request: (priority.get(request.phase, 0), request.updated), default=None)
         # Age the request whose phase is displayed. A newly queued sibling
@@ -50,21 +49,13 @@ class RequestActivity:
         self.started = self.updated
         self.output_chars = 0
         self.active = True
-        self.label='';self.pages=[];self.session=None;self.session_stats={}
+        self.label='';self.pages=[]
         activity.requests.append(self)
-
-    def refresh_session(self):
-        if self.session is None:return
-        stats=self.session.snapshot()
-        if stats.get('last_event_at',0)>self.session_stats.get('last_event_at',0):
-            self.phase=stats['phase']
-            self.updated=time.monotonic()-max(0,time.time()-stats['last_event_at'])
-        self.session_stats=stats
 
     def snapshot(self,now):
         return {'label':self.label,'pages':self.pages,'phase':self.phase,
             'elapsed_seconds':int(max(0,now-self.started)),'idle_seconds':int(max(0,now-self.updated)),
-            'output_chars':self.output_chars,**{k:v for k,v in self.session_stats.items() if k not in {'phase','last_event_at'}}}
+            'output_chars':self.output_chars}
 
     def update(self, phase: str, *, output_chars: int | None = None) -> None:
         self.phase = phase
@@ -104,14 +95,6 @@ def report_ai_activity(phase: str, *, output_chars: int | None = None) -> None:
     request = _request.get()
     if request is not None:
         request.update(phase, output_chars=output_chars)
-
-
-def bind_ai_session(session_id):
-    request=_request.get()
-    if request is None or request.session is not None:return
-    from .agy_activity import SessionActivity
-    try:request.session=SessionActivity(session_id)
-    except ValueError:pass
 
 
 def task_ai_activity(task_id: str) -> dict[str, Any] | None:

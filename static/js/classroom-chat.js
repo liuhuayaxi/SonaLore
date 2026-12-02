@@ -3,7 +3,6 @@ import { createClassroomIntelligence } from "./classroom-intelligence.js?v=sonal
 import {createVisiblePoll, classroomPanelVisible} from './visible-poll.js';
 
 const $ = (selector) => document.querySelector(selector);
-const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"];
 const messageFor = (payload) => typeof payload.detail === "string" ? payload.detail : payload.detail?.message || "请求未完成，请重试";
 const stamp = (seconds) => {
   const n = Math.max(0, Math.floor(Number(seconds) || 0));
@@ -252,36 +251,22 @@ export function createClassroomChat({ openSettings, toast }) {
   }
   function fillSettings() {
     const p = settings.provider;
-    const map = {Transport: "transport", Model: "model", Timeout: "cli_timeout_seconds", ContextWindow: "context_window", MaxOutput: "max_output_tokens", BaseUrl: "base_url", ApiMode: "api_mode", Prompt: "system_prompt"};
-    for (const [suffix, key] of Object.entries(map)) $("#chat" + suffix).value = p[key] ?? (suffix === "ApiMode" ? "auto" : "");
-    const effortIndex = EFFORT_LEVELS.indexOf(p.cli_effort || "high");
-    $("#chatEffort").value = effortIndex < 0 ? 2 : effortIndex;
-    renderEffort();
+    const map = {Model: "model", ContextWindow: "context_window", MaxOutput: "max_output_tokens", BaseUrl: "base_url", ApiMode: "api_mode", Prompt: "system_prompt"};
+    for (const [suffix, key] of Object.entries(map)) $("#chat" + suffix).value = p[key] ?? (suffix === "ApiMode" ? "chat_completions" : "");
     $("#chatApiParams").value = typeof p.extra_params === "string" ? p.extra_params : JSON.stringify(p.extra_params || {}, null, 2);
     $("#chatApiKey").value = "";
     $("#chatKeyHint").textContent = settings.saved_key ? "· 已保存在本机" : "";
     document.querySelectorAll("[data-chat-context]").forEach(input => input.checked = settings.context[input.dataset.chatContext]);
-    $("#chatProviderSummary").textContent = p.transport === "agy_cli" ? "AGY CLI" : p.base_url;
+    $("#chatProviderSummary").textContent = p.base_url;
     $("#chatModelSummary").textContent = p.model;
-    updateTransport(); renderModels(); controls();
-  }
-  function renderEffort() {
-    const level = EFFORT_LEVELS[Number($("#chatEffort").value)] || "high";
-    $("#chatEffortValue").textContent = level;
-    $("#chatEffort").setAttribute("aria-valuetext", level);
-    document.querySelectorAll(".chat-effort-ticks span").forEach(tick => tick.toggleAttribute("data-selected", tick.textContent === level));
-  }
-  function updateTransport() {
-    $("[data-ai-section=chat]").dataset.transport = $("#chatTransport").value;
-    document.querySelectorAll(".chat-api-field").forEach(label => label.classList.toggle("hidden", $("#chatTransport").value !== "api"));
+    renderModels(); controls();
   }
   function renderModels() {
     if (!settings) return;
     const current = settings.provider.model;
     const entries = [...models];
     if (!entries.some(item => item.id === current)) entries.unshift({id: current,
-      name: models.length ? `${current}（当前配置，未列出）` : current,
-      unavailable: settings.provider.transport === "agy_cli" && models.length > 0});
+      name: models.length ? `${current}（当前配置，未列出）` : current});
     e.ModelSelect.replaceChildren(...entries.map(item => { const option = new Option(item.name, item.id); option.disabled = Boolean(item.unavailable); return option; }));
     e.ModelSelect.value = current;
     $("#chatModelOptions").replaceChildren(...models.map(item => new Option(item.name, item.id)));
@@ -346,8 +331,6 @@ export function createClassroomChat({ openSettings, toast }) {
   });
   e.Settings.addEventListener("click", () => openSettings($("#chatModel")));
   e.RefreshModels.addEventListener("click", () => void loadModels(true));
-  $("#chatTransport").addEventListener("change", updateTransport);
-  $("#chatEffort").addEventListener("input", renderEffort);
   $("#chatResetPrompt").addEventListener("click", () => {
     $("#chatPrompt").value = defaultPrompt; settingsDirty = true;
     settingsEditVersion++;
@@ -356,9 +339,9 @@ export function createClassroomChat({ openSettings, toast }) {
   $("[data-ai-section=chat]").addEventListener("input", () => { settingsDirty = true; settingsEditVersion++; e.SettingsStatus.textContent = "有尚未保存的课堂问答设置"; });
   e.SaveSettings.addEventListener("click", () => {
     if (!settings || settingsSaving) return;
-    const transport = $("#chatTransport").value, model = $("#chatModel").value.trim();
-    const provider = {transport, model, cli_model: model, cli_effort: EFFORT_LEVELS[Number($("#chatEffort").value)],
-      cli_timeout_seconds: $("#chatTimeout").value, context_window: $("#chatContextWindow").value,
+    const model = $("#chatModel").value.trim();
+    const provider = {transport: "api", model,
+      context_window: $("#chatContextWindow").value,
       max_output_tokens: $("#chatMaxOutput").value, system_prompt: $("#chatPrompt").value,
       base_url: $("#chatBaseUrl").value, api_mode: $("#chatApiMode").value, extra_params: $("#chatApiParams").value};
     if ($("#chatApiKey").value.trim()) provider.api_key = $("#chatApiKey").value.trim();
@@ -368,7 +351,7 @@ export function createClassroomChat({ openSettings, toast }) {
   e.ModelSelect.addEventListener("change", async () => {
     if (!settings || settingsSaving) return;
     const model = e.ModelSelect.value;
-    if (await persist({provider: {model, cli_model: model}}, !settingsDirty)) toast("课堂问答模型已切换");
+    if (await persist({provider: {model}}, !settingsDirty)) toast("课堂问答模型已切换");
   });
   const conversationPoll = createVisiblePoll({run: refreshConversation,
     enabled: () => sessionId && classroomPanelVisible($('#chatPanel')),

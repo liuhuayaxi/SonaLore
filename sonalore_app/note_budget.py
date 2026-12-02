@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from .ai import context_window_for, estimate_tokens, output_limit_for, provider_for_mode, provider_transport
+from .ai import context_window_for, estimate_tokens, output_limit_for
 
 PROTOCOL_RESERVE = 16_000
 NOTE_OUTPUT_TOKENS = 32_768
@@ -11,11 +11,6 @@ BATCH_POLICY = 'complete-evidence-input-and-output-v2'
 
 
 def output_budget(config, requested=NOTE_OUTPUT_TOKENS):
-    provider = provider_for_mode(config.get('ai', {}), 'summary')
-    # Context must still reserve room for AGY output beyond the target: the
-    # CLI has no output-token flag and thinking also consumes output tokens.
-    if provider_transport(provider) == 'agy_cli':
-        return min(requested, NOTE_OUTPUT_TOKENS)
     return output_limit_for(config, 'summary', requested)
 
 
