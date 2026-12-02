@@ -117,9 +117,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
     input: $("#scribbleInput"),
     saveBtn: $("#saveScribbleBtn"),
     autoEnhance: $("#scribbleAutoEnhance"),
-    anchorCurrent: $("#anchorCurrent"),
-    anchorPrevious: $("#anchorPrevious"),
-    anchorManual: $("#anchorManual"),
+    anchor: $("#scribbleAnchor"),
     manualInputs: $("#manualTimeInputs"),
     manualStart: $("#manualStartTime"),
     manualEnd: $("#manualEndTime"),
@@ -166,9 +164,6 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
   function setAnchor(anchor) {
     selectedAnchor = anchor;
-    if (scribblesEls.anchorCurrent) scribblesEls.anchorCurrent.classList.toggle("active", anchor === "current");
-    if (scribblesEls.anchorPrevious) scribblesEls.anchorPrevious.classList.toggle("active", anchor === "previous");
-    if (scribblesEls.anchorManual) scribblesEls.anchorManual.classList.toggle("active", anchor === "manual");
     if (scribblesEls.manualInputs) {
       scribblesEls.manualInputs.classList.toggle("hidden", anchor !== "manual");
     }
@@ -191,6 +186,8 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
   function updateComposerControls() {
     const ready = Boolean(currentSessionId);
+    if (panels.scribbles) panels.scribbles.dataset.session = ready ? "ready" : "idle";
+    if (scribblesEls.exportBtn) scribblesEls.exportBtn.disabled = !ready;
     if (scribblesEls.input) scribblesEls.input.disabled = !ready;
     const hasText = Boolean(scribblesEls.input?.value.trim());
     if (scribblesEls.saveBtn) {
@@ -398,9 +395,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
     if (!notes.length) {
       if (scribblesEls.empty) scribblesEls.empty.classList.remove("hidden");
-      // Clean list except empty state
-      const cards = scribblesEls.list.querySelectorAll(".scribble-card");
-      cards.forEach(c => c.remove());
+      scribblesEls.list.replaceChildren();
       return;
     }
 
@@ -436,16 +431,16 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
       // Time badge
       const timeBadge = document.createElement("span");
       timeBadge.className = "scribble-time-badge";
-      const s = note.start !== null && note.start !== undefined ? stamp(note.start) : "";
-      const e = note.end !== null && note.end !== undefined ? stamp(note.end) : "";
-      timeBadge.textContent = s && e ? `${s}–${e}` : s || "随堂速记";
+      const s = note.start !== null && note.start !== undefined ? stamp(note.start).replace(/^00:/, "") : "";
+      const e = note.end !== null && note.end !== undefined ? stamp(note.end).replace(/^00:/, "") : "";
+      timeBadge.textContent = s && e && s !== e ? `${s}–${e}` : s || "随堂速记";
       badges.append(timeBadge);
 
       // Status badge
       if (note.status === "pending") {
         const statusBadge = document.createElement("span");
         statusBadge.className = "scribble-status-badge pending";
-        statusBadge.textContent = "⚡ 对齐增强中…";
+        statusBadge.textContent = "对齐增强中…";
         badges.append(statusBadge);
       } else if (note.status === "enhanced") {
         const statusBadge = document.createElement("span");
@@ -455,14 +450,14 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
       } else if (note.status === "failed") {
         const statusBadge = document.createElement("span");
         statusBadge.className = "scribble-status-badge failed";
-        statusBadge.textContent = "⚠️ 增强待重试";
+        statusBadge.textContent = "增强待重试";
         badges.append(statusBadge);
       }
 
       if (note.locked) {
         const lockedBadge = document.createElement("span");
         lockedBadge.className = "scribble-status-badge locked";
-        lockedBadge.textContent = "🔒 已锁定";
+        lockedBadge.textContent = "已锁定";
         badges.append(lockedBadge);
       }
 
@@ -472,6 +467,19 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
       const tools = document.createElement("div");
       tools.className = "scribble-card-tools";
 
+      const options = document.createElement("details");
+      options.className = "panel-more-actions note-options";
+      options.name = "scribble-entry-options";
+      const toggle = document.createElement("summary");
+      toggle.textContent = "•••";
+      toggle.setAttribute("aria-label", `${timeBadge.textContent} 的速记操作`);
+      const menu = document.createElement("div");
+      menu.className = "panel-more-actions-menu";
+      menu.addEventListener("click", event => {
+        if (event.target.closest("button")) options.open = false;
+      });
+      options.append(toggle, menu);
+
       const lockBtn = document.createElement("button");
       lockBtn.type = "button";
       lockBtn.className = "card-tool-btn";
@@ -480,7 +488,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
       lockBtn.addEventListener("click", () => {
         void patchNote(note.id, { locked: !note.locked, expected_revision: note.revision });
       });
-      tools.append(lockBtn);
+      menu.append(lockBtn);
 
       if (!isEditing && !note.locked) {
         const editBtn = document.createElement("button");
@@ -494,6 +502,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
         tools.append(editBtn);
       }
 
+      tools.append(options);
       header.append(tools);
       card.append(header);
 
@@ -553,7 +562,8 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
         const rawP = document.createElement("p");
         rawP.className = "scribble-raw-text";
         rawP.textContent = note.raw || note.text || "";
-        rawBlock.append(rawLabel, rawP);
+        if (note.suggestion || (note.content && note.content !== note.raw)) rawBlock.append(rawLabel);
+        rawBlock.append(rawP);
         card.append(rawBlock);
 
         // Content section (if different from raw or enhanced)
@@ -766,7 +776,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
           enhanceBtn.addEventListener("click", () => {
             void triggerEnhance(note.id);
           });
-          actionsBar.append(enhanceBtn);
+          menu.append(enhanceBtn);
         }
 
         // Undo button (if history exists)
@@ -779,7 +789,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
           undoBtn.addEventListener("click", () => {
             void applyNoteAction(note.id, "undo", note.revision);
           });
-          actionsBar.append(undoBtn);
+          menu.append(undoBtn);
         }
 
         if (actionsBar.children.length > 0) {
@@ -963,6 +973,7 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
 
     currentSession = session;
     currentSessionId = nextId;
+    if (scribblesEls.status) scribblesEls.status.textContent = "";
     scribblesVersion++; relatedVersion++; sourcesLoadedFor = '';
     notes = []; relatedResults = []; sourceHint = {};
 
@@ -981,10 +992,18 @@ export function createClassroomIntelligence({ toast = () => {}, openSettings = (
   if (tabs.related) tabs.related.addEventListener("click", () => switchTab("related"));
   if (tabs.chat) tabs.chat.addEventListener("click", () => switchTab("chat"));
 
+  panels.scribbles?.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const details = event.target.closest("details.panel-more-actions[open]");
+    if (details) {
+      details.open = false;
+      details.querySelector("summary").focus();
+      event.stopPropagation();
+    }
+  });
+
   // Anchors
-  if (scribblesEls.anchorCurrent) scribblesEls.anchorCurrent.addEventListener("click", () => setAnchor("current"));
-  if (scribblesEls.anchorPrevious) scribblesEls.anchorPrevious.addEventListener("click", () => setAnchor("previous"));
-  if (scribblesEls.anchorManual) scribblesEls.anchorManual.addEventListener("click", () => setAnchor("manual"));
+  scribblesEls.anchor?.addEventListener("change", () => setAnchor(scribblesEls.anchor.value));
 
   // Composer
   if (scribblesEls.input) {

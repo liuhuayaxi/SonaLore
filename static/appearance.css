@@ -140,7 +140,7 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 /* Shared controls and selected states. */
 :is(.app-nav a, .theme-toggle, .header-settings, .ui-button, .mini-button, .ghost-button,
   .secondary-button, .end-button, .workspace-tabs button, .task-tabs button,
-  .view-tab, .side-rail-tab, .ai-settings-tabs button, .library-downloads a,
+  .view-tab, .ai-settings-tabs button, .library-downloads a,
   .library-card-actions button, .reader-toolbar button, .pv-controls button, .pv-system,
   .settings-navigation button),
 #settingsDialog .ai-settings-tabs button {
@@ -148,19 +148,19 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 }
 :is(.theme-toggle, .header-settings) { min-height: 36px; background: transparent; border-color: transparent; }
 :is(.app-nav a, .theme-toggle, .header-settings, .workspace-tabs button, .task-tabs button,
-  .view-tab, .side-rail-tab, .ai-settings-tabs button):hover:not(:disabled) {
+  .view-tab, .ai-settings-tabs button):hover:not(:disabled) {
   background: color-mix(in srgb, var(--green) 9%, transparent);
   color: var(--green-dark);
 }
 :is(.app-nav a, .workspace-tabs button, .task-tabs button)[aria-current="page"],
-:is(.view-tab, .side-rail-tab, .ai-settings-tabs button, .settings-navigation button).active,
+:is(.view-tab, .ai-settings-tabs button, .settings-navigation button).active,
 #settingsDialog .ai-settings-tabs button.active {
   border-color: transparent;
   background: var(--card);
   color: var(--green-dark);
   box-shadow: var(--pill-shadow);
 }
-:is(.workspace-tabs, .task-tabs, .view-tabs, .side-rail-tabs) {
+:is(.workspace-tabs, .task-tabs, .view-tabs) {
   gap: 5px;
   padding: 5px;
   border: 1px solid var(--line);
@@ -270,7 +270,6 @@ input[type="search"], #librarySearch { border-radius: 999px; }
 .workbench-page .view-tabs { border-bottom: 0; padding: 0; }
 .workbench-page .panel-heading { padding-bottom: 12px; gap: 8px; }
 .workbench-page .panel-actions .ghost-button { min-height: 30px; padding: 4px 8px; border-color: transparent; background: transparent; }
-.side-rail-tabs { padding: 8px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: var(--surface); }
 #emptyState:not(.hidden) + #transcript:empty { display: none; }
 #emptyState { min-height: 200px; }
 .workbench-page #emptyState p { margin: 20px 0 4px; font-size: 18px; font-weight: 600; color: var(--ink); }

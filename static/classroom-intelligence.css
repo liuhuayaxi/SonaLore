@@ -17,54 +17,40 @@
 
 .side-rail-tabs {
   display: flex;
+  flex: none;
   align-items: stretch;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  padding: 4px 6px;
   gap: 4px;
-  flex-shrink: 0;
+  padding: 0 12px;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
 }
-
 .side-rail-tab {
+  position: relative;
+  display: inline-flex;
   flex: 1;
-  display: flex;
-  align-items: center;
   justify-content: center;
+  align-items: center;
   gap: 6px;
-  padding: 8px 10px;
-  border: none;
+  min-height: 45px;
+  padding: 6px 2px;
+  border: 0;
   background: transparent;
   color: var(--muted);
-  font-family: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all 0.15s ease-in-out;
-  user-select: none;
+  font: 500 13px/1.4 var(--font-sans);
   white-space: nowrap;
 }
-
-.side-rail-tab:hover {
-  background: rgba(0, 0, 0, 0.04);
-  color: var(--ink);
+.side-rail-tab:hover { color: var(--brand); }
+.side-rail-tab.active { color: var(--brand-strong); font-weight: 650; }
+.side-rail-tab.active::after {
+  content: "";
+  position: absolute;
+  bottom: -1px;
+  width: 26px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--brand);
 }
-
-html[data-theme="dark"] .side-rail-tab:hover {
-  background: rgba(255, 255, 255, 0.06);
-}
-
-.side-rail-tab.active {
-  background: var(--card);
-  color: var(--ink);
-  font-weight: 600;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
-}
-
-.side-rail-tab:focus-visible {
-  outline: 2px solid var(--green);
-  outline-offset: -1px;
-}
+.side-rail-tab:focus-visible { outline-offset: -3px; }
 
 .side-tab-icon {
   font-size: 13px;
@@ -107,48 +93,95 @@ html[data-theme="dark"] .side-rail-tab:hover {
 
 /* ==================== Scribbles (速记) Panel ==================== */
 
-.scribbles-panel {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
-
+.scribbles-panel { position: relative; overflow-y: auto; }
 .scribbles-header {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
   gap: 8px;
-  flex-shrink: 0;
+  padding: 17px 18px 9px;
 }
-
-.scribbles-title-group {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.scribbles-title-group h2 {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 0;
-  color: var(--ink);
-}
-
-.scribbles-status-text {
-  font-size: 11px;
+.scribbles-header h2 { margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -.035em; }
+.scribbles-status-text { margin: 7px 2px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.scribbles-status-text:empty { display: none; }
+:is(.scribbles-options, .note-options) > summary {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+  border-radius: 8px;
   color: var(--muted);
-  line-height: 1;
+  cursor: pointer;
+  letter-spacing: 2px;
+  font-size: 11px;
 }
-
-.scribbles-header-tools {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+:is(.scribbles-options, .note-options) > summary:hover { background: var(--surface); color: var(--ink); }
+.note-options > summary { width: 28px; height: 24px; }
+.note-options .panel-more-actions-menu button {
+  min-height: 32px; border: 0; padding: 5px 10px; text-align: start;
+  background: transparent; color: var(--ink); font: 13px/1.4 var(--font-sans);
 }
+.note-options .panel-more-actions-menu button:hover { background: var(--surface); }
+.scribbles-options .panel-more-actions-menu { min-width: 174px; }
+.scribbles-options .auto-enhance-toggle {
+  display: flex; align-items: center; gap: 7px;
+  padding: 8px 6px 12px; border-bottom: 1px solid var(--line);
+  font-size: 12px; color: var(--ink); cursor: pointer;
+}
+.scribbles-options .auto-enhance-toggle input { margin: 0; }
+.scribbles-panel[data-session="idle"] :is(.scribbles-header h2, .scribbles-composer, .scribbles-history),
+.scribbles-panel[data-session="ready"] .notebook-welcome { display: none; }
+.scribbles-panel[data-session="idle"] .scribbles-header { justify-content: flex-end; padding-block: 8px 0; }
 
+.notebook-welcome {
+  display: flex; flex: 1 0 auto; align-items: center; flex-direction: column;
+  justify-content: center; text-align: center;
+  padding: 20px 16px clamp(40px, 9vh, 85px);
+}
+.notebook-welcome h2 { margin: 12px 0 7px; font-size: 23px; line-height: 1.35; letter-spacing: -.05em; }
+.notebook-welcome p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.notebook-welcome a {
+  display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; padding: 6px 10px;
+  border-radius: 6px; color: var(--brand); font-size: 13px; font-weight: 600; text-decoration: none;
+}
+.notebook-welcome a:hover { background: var(--brand-soft); }
+.notebook-art { position: relative; flex: none; width: min(228px, 100%); height: 146px; isolation: isolate; }
+.notebook-art::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(to right, var(--brand-line) 1px, transparent 1px) 50% 50% / 15px 15px,
+    linear-gradient(var(--brand-line) 1px, transparent 1px) 50% 50% / 15px 15px;
+  opacity: .64;
+  mask-image: radial-gradient(ellipse, black 22%, transparent 70%);
+}
+.notebook-cover {
+  position: absolute; top: 20px; left: calc(50% - 48px); width: 78px; height: 101px; transform: rotate(-12deg);
+  border: 1px solid #224479; border-radius: 3px 8px 8px 3px;
+  background: linear-gradient(90deg, #234577 0 7px, #779bd2 8px, transparent 9px),
+    repeating-linear-gradient(0deg, #ffffff0c 0 1px, transparent 1px 3px),
+    linear-gradient(120deg, #5a87c8, #365c98);
+  box-shadow: 0 2px 0 #e5edf7, 0 4px 0 #afc1d7, 0 6px 0 #234577, 2px 13px 13px -5px #18396355;
+}
+.notebook-cover::after {
+  content: ""; position: absolute; right: 10px; top: -1px; bottom: -3px; width: 5px;
+  border-inline: 1px solid #213e6a; border-radius: 2px; background: #2a4a7a;
+}
+.notebook-label {
+  position: absolute; inset: 23px auto auto 17px; width: 32px; height: 22px; border-radius: 2px;
+  background: linear-gradient(#7386a1 0 0) 5px 8px / 21px 1px no-repeat,
+    linear-gradient(#b3c0d2 0 0) 5px 13px / 13px 1px no-repeat, #f1f4f8;
+}
+.notebook-pencil {
+  position: absolute; left: calc(50% + 39px); top: 30px; width: 7px; height: 84px;
+  transform: rotate(16deg); border-radius: 3px 3px 0 0;
+  background: linear-gradient(to bottom, #e0bdb2 0 6px, #aebed1 6px 11px, transparent 11px),
+    linear-gradient(90deg, #315987 0 2px, #6f9acb 2px 5px, #4c78ad 5px);
+  box-shadow: 2px 3px 3px #1f3f661f;
+}
+.notebook-pencil::after {
+  content: ""; position: absolute; inset: 100% 0 auto; height: 12px;
+  background: linear-gradient(#dac3a5 0 65%, #38445a 65%); clip-path: polygon(0 0,100% 0,50% 100%);
+}
 /* Secondary panel actions stay available without competing with the heading. */
 .panel-more-actions { position: relative; flex: 0 0 auto; }
 .panel-more-actions > summary { list-style: none; cursor: pointer; }
@@ -170,191 +203,59 @@ html[data-theme="dark"] .side-rail-tab:hover {
 }
 .panel-more-actions-menu .ghost-button { width: 100%; justify-content: flex-start; text-align: left; }
 
-/* Composer */
-.scribbles-composer {
-  padding: 12px 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--line);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  flex-shrink: 0;
+/* The writing area and its controls form one sheet of lined paper. */
+.scribbles-composer { flex: none; padding: 0 18px; }
+.scribble-sheet {
+  border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+  box-shadow: 0 2px 5px rgb(19 40 68 / .045);
 }
-
+.scribble-sheet:focus-within { border-color: var(--brand-line); box-shadow: 0 0 0 2px var(--focus-ring); }
 .scribbles-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  min-height: 64px;
-  max-height: 160px;
-  resize: vertical;
-  padding: 8px 10px;
-  font-family: inherit;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ink);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  outline: none;
-  transition: border-color 0.15s ease;
+  display: block; width: calc(100% - 26px); margin: 6px 13px 0; padding: 0 2px;
+  min-height: 94px; max-height: 170px; resize: vertical;
+  font: 14px/30px var(--font-sans); color: var(--ink); border: 0; border-radius: 0;
+  background: repeating-linear-gradient(transparent 0 29px, var(--line) 29px 30px);
 }
-
-.scribbles-textarea:focus {
-  border-color: var(--green);
-  box-shadow: 0 0 0 2px var(--focus-ring);
-}
-
-.scribble-anchor-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.anchor-options {
-  display: inline-flex;
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  gap: 2px;
-}
-
-.anchor-btn {
-  border: none;
-  background: transparent;
-  padding: 3px 8px;
-  font-size: 11px;
-  color: var(--muted);
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.1s;
-}
-
-.anchor-btn:hover {
-  color: var(--ink);
-}
-
-.anchor-btn.active {
-  background: var(--green-soft);
-  color: var(--green-dark);
-  font-weight: 600;
-}
-
-.manual-time-inputs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.time-input-field {
-  width: 54px;
-  padding: 3px 6px;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--card);
-  color: var(--ink);
-  text-align: center;
-}
-
+.scribbles-textarea:focus-visible { outline: none; }
+.scribbles-textarea::placeholder { color: var(--muted); }
 .scribble-composer-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: 6px; padding: 8px 10px;
 }
-
-.auto-enhance-toggle {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--muted);
-  cursor: pointer;
+.anchor-picker { justify-self: start; position: relative; display: inline-flex; align-items: center; }
+.anchor-picker svg { position: absolute; left: 6px; color: var(--muted); pointer-events: none; }
+.anchor-picker select {
+  min-height: 32px; padding: 4px 23px 4px 27px !important; border: 0 !important; border-radius: 5px !important;
+  background-color: transparent !important; background-position: right 5px center !important;
+  box-shadow: none; color: var(--muted) !important; font-size: 12px;
 }
-
-.auto-enhance-toggle input {
-  margin: 0;
-  accent-color: var(--green);
+.anchor-picker select:focus-visible { outline: 2px solid var(--brand) !important; outline-offset: 1px; }
+.scribble-save {
+  grid-column: 2; grid-row: 1;
+  display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; min-height: 32px;
+  border: 0; border-radius: 7px; background: var(--brand); color: var(--on-accent); font-weight: 600; font-size: 13px;
 }
+.scribble-save span { font: 14px/1 var(--font-mono); opacity: .75; }
+.scribble-save:hover:not(:disabled) { background: var(--brand-strong); }
+.scribble-save:disabled { background: var(--surface); color: var(--muted); opacity: 1; }
+.manual-time-inputs { grid-column: 1 / -1; grid-row: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 2px 2px; font-size: 12px; color: var(--muted); }
+.time-input-field { width: 62px; padding: 5px; border: 1px solid var(--line); border-radius: 5px; font: 12px/1.4 var(--font-mono); text-align: center; color: var(--ink); background: var(--surface); }
 
-.composer-buttons {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.composer-hint {
-  font-size: 10px;
-  color: var(--muted);
-}
-
-/* Cards List */
-.scribbles-list {
-  flex: 1;
-  min-height: 0;
-  padding: 12px 14px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
-.scribbles-empty {
-  margin: 36px 0;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.8;
-  padding: 0 16px;
-}
-
-.scribbles-empty-icon {
-  font-size: 28px;
-  margin-bottom: 8px;
-  display: block;
-  opacity: 0.7;
-}
-
-/* Note Card */
+.scribbles-history { flex: 1; min-height: 100px; padding: 20px 18px 16px; overflow-y: auto; overscroll-behavior: contain; }
+.scribbles-history h3 { display: flex; gap: 10px; align-items: center; margin: 0 0 14px; font-size: 13px; font-weight: 600; }
+.scribbles-history h3::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+.scribbles-empty { margin: 0; color: var(--muted); font-size: 13px; }
+.scribbles-list { display: grid; min-width: 0; }
 .scribble-card {
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-sm);
-  padding: 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
-  position: relative;
+  position: relative; min-width: 0; margin-inline-start: 3px;
+  display: grid; align-content: start; gap: 8px; padding: 0 0 22px 14px;
+  border-inline-start: 1px solid var(--line); color: var(--ink);
 }
-
-.scribble-card:hover {
-  border-color: #c9ced4;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+.scribble-card:last-child { border-color: transparent; }
+.scribble-card::before {
+  content: ""; position: absolute; top: 7px; left: -3.5px; width: 6px; height: 6px;
+  border-radius: 50%; background: var(--brand); box-shadow: 0 0 0 2px var(--card);
 }
-
-html[data-theme="dark"] .scribble-card:hover {
-  border-color: #3e444d;
-}
-
-.scribble-card.locked {
-  border-left: 3px solid var(--green);
-}
-
-.scribble-card.pending {
-  border-color: var(--green-line);
-  background: linear-gradient(to bottom, var(--card), var(--surface));
-}
-
 .scribble-card-header {
   display: flex;
   align-items: center;
@@ -370,15 +271,7 @@ html[data-theme="dark"] .scribble-card:hover {
   flex-wrap: wrap;
 }
 
-.scribble-time-badge {
-  font-family: var(--font-mono);
-  padding: 1px 6px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: 10px;
-}
+.scribble-time-badge { color: var(--brand); font: 600 12px/1.6 var(--font-mono); font-variant-numeric: tabular-nums; }
 
 .scribble-status-badge {
   padding: 1px 6px;

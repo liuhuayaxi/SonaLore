@@ -7,13 +7,13 @@
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261202-studio"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261202-studio" />
+    <link rel="modulepreload" href="/static/app.js?v=20261202-studio-notebook" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
     <link rel="stylesheet" href="/static/ui.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
-    <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261014-knowledge-1" />
+    <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261202-notebook" />
     <link rel="stylesheet" href="/static/settings-layout.css?v=20261020-note-review-switch" />
     <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
@@ -29,7 +29,7 @@
     if (fullNoteReader) document.body.classList.add('note-reader-mode');
   });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261202-studio">
+<link rel="stylesheet" href="/static/appearance.css?v=20261202-notebook">
 </head>
   <body class="workbench-page">
     <header class="app-header">
@@ -261,52 +261,52 @@
           </nav>
 
           <!-- Tab 1: 速记 (Scribbles) -->
-          <div id="scribblesPanel" class="side-rail-panel scribbles-panel" role="tabpanel" aria-labelledby="sideTabScribbles">
-            <div class="scribbles-header">
-              <div class="scribbles-title-group">
-                <h2>随堂速记</h2>
-                <span id="scribblesStatus" class="scribbles-status-text" role="status">原话即时存，AI自动对齐</span>
+          <div id="scribblesPanel" class="side-rail-panel scribbles-panel" data-session="idle" role="tabpanel" aria-labelledby="sideTabScribbles">
+            <header class="scribbles-header">
+              <h2>随堂速记</h2>
+              <details class="panel-more-actions scribbles-options">
+                <summary aria-label="速记选项" title="速记选项"><span aria-hidden="true">•••</span></summary>
+                <div class="panel-more-actions-menu">
+                  <label class="auto-enhance-toggle"><input id="scribbleAutoEnhance" type="checkbox" checked>自动结合资料增强</label>
+                  <button class="ghost-button mini-button" type="button" data-knowledge-settings="intelligence">增强设置</button>
+                  <button id="exportScribblesBtn" class="ghost-button mini-button" type="button" disabled>导出 Markdown</button>
+                </div>
+              </details>
+            </header>
+            <div class="notebook-welcome">
+              <div class="notebook-art" aria-hidden="true">
+                <div class="notebook-cover"><i class="notebook-label"></i></div>
+                <i class="notebook-pencil"></i>
               </div>
-            <details class="panel-more-actions">
-              <summary class="ghost-button mini-button">更多</summary>
-              <div class="panel-more-actions-menu" role="menu">
-                <button class="ghost-button mini-button" type="button" data-knowledge-settings="intelligence" title="速记增强设置">增强设置</button>
-                <button id="exportScribblesBtn" class="ghost-button mini-button" type="button" title="导出速记 Markdown">导出 Markdown</button>
-              </div>
-            </details>
+              <h2>随堂速记</h2>
+              <p>开始录音后，就能给要点和疑问<br>标上课堂时间。</p>
+              <a href="#recordButton">前往录音 <span aria-hidden="true">→</span></a>
             </div>
-
             <div class="scribbles-composer">
-              <label class="visually-hidden" for="scribbleInput">记录速记</label>
-              <textarea id="scribbleInput" class="scribbles-textarea" rows="2" maxlength="8000" placeholder="记录老师当前要点、公式或疑问（Enter 保存，支持后续自动对齐）…" disabled></textarea>
-              <div class="scribble-anchor-row">
-                <div class="anchor-options" role="group" aria-label="时间锚点类型">
-                  <button id="anchorCurrent" class="anchor-btn active" type="button" title="当前讲授时间">当前讲授</button>
-                  <button id="anchorPrevious" class="anchor-btn" type="button" title="上一段讲授时间">刚才讲授</button>
-                  <button id="anchorManual" class="anchor-btn" type="button" title="手动指定时间区间">指定时间</button>
-                </div>
-                <div id="manualTimeInputs" class="manual-time-inputs hidden">
-                  <label>起 <input id="manualStartTime" class="time-input-field" placeholder="00:00" /></label>
-                  <label>止 <input id="manualEndTime" class="time-input-field" placeholder="00:00" /></label>
-                </div>
-              </div>
-              <div class="scribble-composer-actions">
-                <label class="auto-enhance-toggle">
-                  <input id="scribbleAutoEnhance" type="checkbox" checked />
-                  <span>AI 自动结合资料增强</span>
-                </label>
-                <div class="composer-buttons">
-                  <span class="composer-hint">Enter / ⌘Enter 保存</span>
-                  <button id="saveScribbleBtn" class="ui-button primary mini-button" type="button" disabled>记下速记</button>
+              <div class="scribble-sheet">
+                <label class="visually-hidden" for="scribbleInput">记录速记</label>
+                <textarea id="scribbleInput" class="scribbles-textarea" rows="3" maxlength="8000" placeholder="记下这一刻的要点或疑问…" aria-describedby="scribbleKeys" disabled></textarea>
+                <span id="scribbleKeys" class="visually-hidden">Enter 保存，Shift + Enter 换行</span>
+                <div class="scribble-composer-actions">
+                  <label class="anchor-picker" title="选择速记对应的课堂时间">
+                    <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 5.5v4.8l3 1.7"/></svg>
+                    <select id="scribbleAnchor" aria-label="速记对应的课堂时间">
+                      <option value="current">当前讲授</option><option value="previous">刚才讲授</option><option value="manual">指定时间</option>
+                    </select>
+                  </label>
+                  <div id="manualTimeInputs" class="manual-time-inputs hidden">
+                    <label>从 <input id="manualStartTime" class="time-input-field" placeholder="00:00" /></label>
+                    <label>至 <input id="manualEndTime" class="time-input-field" placeholder="00:00" /></label>
+                  </div>
+                  <button id="saveScribbleBtn" class="scribble-save" type="button" title="Enter 保存，Shift + Enter 换行" disabled>保存 <span aria-hidden="true">↵</span></button>
                 </div>
               </div>
+              <p id="scribblesStatus" class="scribbles-status-text" role="status"></p>
             </div>
-
-            <div id="scribblesList" class="scribbles-list" role="feed" aria-label="速记列表" aria-live="polite">
-              <div id="scribblesEmpty" class="scribbles-empty">
-                <span class="scribbles-empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg></span>
-                <p>课堂随手记，原话先存下。<br>系统会自动与讲授转写和教材资料对齐核实。</p>
-              </div>
+            <div class="scribbles-history">
+              <h3>本堂记录</h3>
+              <p id="scribblesEmpty" class="scribbles-empty">暂无速记</p>
+              <div id="scribblesList" class="scribbles-list" role="feed" aria-label="本堂速记" aria-live="polite"></div>
             </div>
           </div>
 
@@ -981,6 +981,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261202-studio" type="module"></script>
+    <script src="/static/app.js?v=20261202-studio-notebook" type="module"></script>
   </body>
 </html>

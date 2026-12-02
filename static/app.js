@@ -18,7 +18,7 @@ import { IDEASHELL_SERVERS, normalizeIdeashellServer } from "./js/ideashell-conf
 import { autoPushLabel, createEditAutoPushToggle, ideashellConnected } from "./js/ideashell-push-status.js?v=20261129-edit-push";
 import { createMineruSettings } from "./js/mineru-settings.js?v=20261031-browser-fixes-1";
 import { createInferenceSettings } from "./js/inference-settings.js?v=20261015-illustrated-windows";
-import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=sonalore-rename-1";
+import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=20261202-notebook";
 import { createClassroomChat } from "./js/classroom-chat.js?v=20261201-cpa";
 import { createSettingsNavigation } from "./js/settings-navigation.js?v=sonalore-rename-1";
 import { createLibraryBackup } from "./js/library-backup.js?v=sonalore-rename-1";

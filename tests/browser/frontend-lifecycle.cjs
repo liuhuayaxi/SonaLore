@@ -400,7 +400,7 @@ async function main(){
     });
     await scenario('14-manual-anchor-validation-and-save-status',async(page,s,context,origin)=>{
       await scribbles(page,origin);await page.locator('#scribbleAutoEnhance').uncheck();
-      await page.locator('#anchorManual').click();await page.locator('#scribbleInput').fill('保留这份时间草稿');
+      await page.locator('#scribbleAnchor').selectOption('manual');await page.locator('#scribbleInput').fill('保留这份时间草稿');
       for(const invalid of ['abc','-1','1:99','Infinity']) {
         await page.locator('#manualStartTime').fill(invalid);await page.locator('#saveScribbleBtn').click();
         assert.match(await page.locator('#scribblesStatus').textContent(),/时间格式无效/);
