@@ -4,9 +4,39 @@ import {createVisiblePoll} from './visible-poll.js';
 import {createCoursewareSuggestions, initAutoConvertToggle} from './courseware-suggestions.js?v=sonalore-rename-1';
 
 const $ = (id) => document.getElementById(id);
+const viewButtons = [...document.querySelectorAll('.material-views [data-material-view]')];
+const params = new URLSearchParams(location.search);
 const storageKey = 'sonalore-ideashell-settings-v1';
-const embedded = new URLSearchParams(location.search).get('embedded') === '1';
-const state = {category: new URLSearchParams(location.search).get('category') || '未分类', files: [], reviewNotes: [], categories: [], selected: null, preview: null, sharedFolder: false, fileAction: null, replacing: null, uploading: false, syncing: false, managing: false, categoryAction: null, epoch: 0, modalEpoch: 0};
+const embedded = params.get('embedded') === '1';
+const state = {category: params.get('category') || '未分类', files: [], reviewNotes: [], categories: [], selected: null, preview: null, sharedFolder: false, fileAction: null, replacing: null, uploading: false, syncing: false, managing: false, categoryAction: null, epoch: 0, modalEpoch: 0};
+
+function showMaterialView(view) {
+  const active = viewButtons.some(button => button.dataset.materialView === view) ? view : 'files';
+  for (const button of viewButtons) {
+    const selected = button.dataset.materialView === active;
+    $(button.getAttribute('aria-controls')).hidden = !selected;
+    if (selected) button.setAttribute('aria-current', 'page'); else button.removeAttribute('aria-current');
+  }
+  return active;
+}
+
+function updateMaterialURL(category, view) {
+  const url = new URL(location.href);
+  if (view || category !== url.searchParams.get('category')) url.searchParams.delete('asset');
+  if (category) url.searchParams.set('category', category);
+  if (view === 'files') url.searchParams.delete('view');
+  else if (view) url.searchParams.set('view', view);
+  history.replaceState(null, '', url);
+}
+
+showMaterialView(params.has('asset') ? 'files' : params.get('view'));
+for (const button of viewButtons) {
+  button.addEventListener('click', () => {
+    const view = showMaterialView(button.dataset.materialView);
+    updateMaterialURL(state.category, view);
+    if (embedded && window.parent !== window) window.parent.postMessage({type:'sonalore:material-view', view}, location.origin);
+  });
+}
 let polling, connectionTimer, toastTimer, previewTimer;
 let loadRequest = null, reloadRequested = false, coursesSignature = '', filesSignature = '';
 let previewEpoch = 0, matchesEpoch = 0;
@@ -129,9 +159,9 @@ async function load() {
       state.files = data.files; state.categories = data.categories; state.sharedFolder = Boolean(data.shared_folder);
       if (state.category !== data.category) {
         state.category = data.category;
-        history.replaceState(null, '', `/course-files?${query({category: state.category})}`);
+        updateMaterialURL(state.category);
       }
-      $('courseTitle').textContent = state.category + ' · PDF 资料库';
+      $('courseTitle').textContent = state.category + ' · 课程资料库';
       $('courseMeta').textContent = state.sharedFolder ? '与本机课程文件夹实时同步，原件在外层，AI 友好型文件单独保存。' : '原件与 PDF 成对保存，和课堂笔记建立关联。';
       $('directory').textContent = `保存位置：${data.directory}`;
       $('capabilities').textContent = `Word / PPT / Excel 转 PDF：${data.capabilities.office ? '已具备转换工具' : '需安装 LibreOffice'} · MinerU 识别：${data.capabilities.mineru ? '可用' : '需配置 MinerU'}`;
@@ -155,7 +185,7 @@ $('courses').addEventListener('click', event => {
   const button = event.target.closest('[data-category]');
   if (!button || state.uploading || state.syncing || state.managing) return;
   state.category = button.dataset.category;
-  history.replaceState(null, '', `/course-files?${query({category: state.category})}`);
+  updateMaterialURL(state.category);
   $('search').value = ''; notice('uploadStatus', ''); load();
 });
 $('newCourseForm').addEventListener('submit', async event => {
@@ -165,7 +195,7 @@ $('newCourseForm').addEventListener('submit', async event => {
   await busy(event.submitter, async () => {
     const data = await api('/api/library/categories', {name});
     state.category = data.category; $('newCourse').value = '';
-    history.replaceState(null, '', `/course-files?${query({category: state.category})}`); await load();
+    updateMaterialURL(state.category); await load();
   });
 });
 function openCategoryDialog(action) {
@@ -205,7 +235,6 @@ $('categoryForm').addEventListener('submit', async event => {
   if (action === 'rename' && name === category) { closeCategoryDialog(); return; }
   state.managing = true;
   state.epoch++;
-  clearTimeout(pollTimer);
   updateCategoryControls();
   const controls = [...$('categoryForm').querySelectorAll('button,input')];
   controls.forEach(node => node.disabled = true);
@@ -219,7 +248,7 @@ $('categoryForm').addEventListener('submit', async event => {
     state.selected = null;
     invalidatePreview();
     $('search').value = ''; $('kindFilter').value = '';
-    history.replaceState(null, '', `/course-files?${query({category: state.category})}`);
+    updateMaterialURL(state.category);
     notice('uploadStatus', '');
     renderCourses(); renderFiles();
     $('courseTitle').textContent = state.category;

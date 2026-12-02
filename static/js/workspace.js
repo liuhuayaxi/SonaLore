@@ -6,8 +6,8 @@ let category = params.get('category') || '', records = [], tasks = [], categorie
 const PAGE_SIZE = 20;
 let activeRequest = null, refreshQueued = false, moreQueued = false;
 let loadedPages = 1, loadingMore = false, paginationError = '';
-let currentTab = 'overview';
-const routes = {records:'/library', notes:'/library', materials:'/course-files', homework:'/static/homework.html', review:'/course-files'};
+let currentTab = 'overview', materialView = 'files';
+const routes = {records:'/library', materials:'/course-files', homework:'/static/homework.html'};
 const query = values => new URLSearchParams({category, ...values}).toString();
 const hasNote = record => Boolean(record.has_note || record.ai_note_summary?.summary || record.has_ai_summary);
 let recordTotal = 0, noteTotal = 0, nextOffset = null;
@@ -23,7 +23,9 @@ function replace(id, html) {
   target.innerHTML = html;
   rendered.set(id, html);
   if (identity) [...target.querySelectorAll('button')].find(button => (button.dataset.recording || button.dataset.chat) === identity)?.focus({preventScroll:true});
-  else if (focusedId) { const next = document.getElementById(focusedId); if (next) { next.focus({preventScroll:true}); if ('value' in next && focusedValue) next.value = focusedValue; } }
+  else if (focused?.hasAttribute('data-course')) {
+    [...target.children].find(button => button.dataset.course === focused.dataset.course)?.focus({preventScroll:true});
+  } else if (focusedId) { const next = document.getElementById(focusedId); if (next) { next.focus({preventScroll:true}); if ('value' in next && focusedValue) next.value = focusedValue; } }
 }
 function dateParts(record) {
   const date = new Date(record.recorded_at || record.started_at || '');
@@ -35,9 +37,17 @@ function dateParts(record) {
 function recordRow(record, chat = false) {
   const date = dateParts(record);
   const duration = record.duration > 0 ? `${Math.max(1, Math.round(record.duration / 60))} 分钟` : '';
-  const detail = [category ? '' : record.category, date.full, duration, hasNote(record) ? '笔记已就绪' : record.status === 'completed' ? '转写已完成' : '处理中'].filter(Boolean).join(' · ');
+  const detail = [date.full, duration, hasNote(record) ? '笔记已就绪' : record.status === 'completed' ? '转写已完成' : '处理中'].filter(Boolean).join(' · ');
   const chapter = record.chapters?.length ? record.chapters.join('；') : record.chapter || '章节待确认';
-  return `<button class="workspace-record" ${chat ? 'data-chat' : 'data-recording'}="${esc(record.id)}" aria-label="${chat ? '提问' : '打开课堂记录'}：${esc(record.title || '未命名课堂')}"><span class="workspace-record-date" aria-hidden="true"><strong>${esc(date.day)}</strong><span>${esc(date.month)}</span></span><span class="workspace-record-body"><span class="workspace-record-title">${esc(record.title || '未命名课堂')}</span><span class="workspace-record-chapter">${esc(chapter)}</span><span class="workspace-record-meta">${esc(detail)}</span></span><span class="workspace-record-arrow" aria-hidden="true">${chat ? '提问 →' : '↗'}</span></button>`;
+  const course = !category && record.category ? `<span class="workspace-record-course">${esc(record.category)}</span>` : '';
+  return `<button class="workspace-record" ${chat ? 'data-chat' : 'data-recording'}="${esc(record.id)}" aria-label="${chat ? '提问' : '打开课堂记录'}：${esc(record.title || '未命名课堂')}">
+    <span class="workspace-record-date" aria-hidden="true"><strong>${esc(date.day)}</strong><span>${esc(date.month)}</span></span>
+    <span class="workspace-record-paper"><span class="workspace-record-body">${course}
+      <span class="workspace-record-title">${esc(record.title || '未命名课堂')}</span>
+      <span class="workspace-record-chapter">${esc(chapter)}</span>
+      <span class="workspace-record-meta">${esc(detail)}</span>
+    </span><span class="workspace-record-arrow" aria-hidden="true">${chat ? '提问 →' : '↗'}</span></span>
+  </button>`;
 }
 function render() {
   $('workspaceTitle').textContent = category || '全部课程';
@@ -45,7 +55,15 @@ function render() {
   const ids = new Set(lessons.map(record => record.id));
   const related = tasks.filter(task => !category || task.category === category || ids.has(recordingId(task)));
   const pending = related.filter(task => isCurrentTask(task) && (activeStatuses.has(task.status) || attentionStatuses.has(task.status)));
-  $('workspaceMeta').textContent = `${recordTotal} 堂课堂 · ${noteTotal} 份笔记${tasksLoaded ? ` · ${pending.length} 项待处理` : ''}`;
+  const metrics = [[recordTotal, '节课'], [noteTotal, '份笔记']];
+  if (tasksLoaded) metrics.push([pending.length, '项待处理']);
+  if (recordsLoaded) {
+    replace('workspaceMeta', metrics.map(([count, label]) => `<span><strong>${esc(String(count))}</strong> ${label}</span>`).join(' '));
+  }
+  for (const button of $('workspaceCourseList').children) {
+    if (button.dataset.course === category) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
   replace('workspaceRecent', lessons.slice(0,5).map(record => recordRow(record)).join('') || '<p class="workspace-empty">暂无课堂记录</p>');
   const shown = (pending.length ? pending : related.filter(task => task.status === 'completed')).slice(0, pending.length ? 4 : 3);
   $('workspaceTaskHeading').textContent = pending.length ? '待处理任务' : '最近任务';
@@ -55,19 +73,22 @@ function render() {
   replace('workspaceQuestions', (lessons.map(record => recordRow(record,true)).join('') || '<p class="workspace-empty">暂无课堂记录</p>') + pagination);
   $('workspaceQuestions').setAttribute('aria-busy', String(loadingMore));
   if (!recordsLoaded) {
-    $('workspaceMeta').textContent = '正在读取课程…';
+    replace('workspaceMeta', '正在读取课程…');
     replace('workspaceRecent', '<p class="workspace-empty">正在读取…</p>');
     replace('workspaceQuestions', '<p class="workspace-empty">正在读取…</p>');
   }
   $('microphoneSource').href = '/?' + query({});
   $('uploadSource').href = '/?' + query({source:'upload'});
 }
-function tab(name, recording, {preserveFrame = false} = {}) {
+function tab(name, recording, {preserveFrame = false, view = 'files'} = {}) {
+  if (name === 'notes') name = 'records'; // Keep bookmarked classroom notes in the combined library.
   if (!['overview','review',...Object.keys(routes)].includes(name)) return;
   currentTab = name;
   const address = new URLSearchParams(location.search);
   if (category) address.set('category', category); else address.delete('category');
   if (name === 'overview') address.delete('tab'); else address.set('tab', name);
+  materialView = name === 'materials' && ['search','exercises'].includes(view) ? view : 'files';
+  if (materialView === 'files') address.delete('view'); else address.set('view', materialView);
   history.replaceState(null, '', '/workspace' + (address.size ? '?' + address : ''));
   $('workspaceOverview').hidden = name !== 'overview';
   $('workspaceReview').hidden = name !== 'review';
@@ -77,7 +98,11 @@ function tab(name, recording, {preserveFrame = false} = {}) {
     if (button.dataset.tab === name) button.setAttribute('aria-current','page');
     else button.removeAttribute('aria-current');
   });
-  if (!preserveFrame && name !== 'overview' && name !== 'review') setFrameSource($('workspaceFrame'), routes[name] + '?' + query({embedded:'1', ...(recording ? {recording} : {})}));
+  if (name !== 'overview' && name !== 'review') {
+    const source = routes[name] + '?' + query({embedded:'1', ...(materialView !== 'files' ? {view:materialView} : {}), ...(recording ? {recording} : {})});
+    if (preserveFrame) $('workspaceFrame').dataset.requestedSource = source;
+    else setFrameSource($('workspaceFrame'), source);
+  }
 }
 // Avoid tearing down a live iframe when the selected destination is unchanged.
 // dataset stores the requested URL; frame.src may be absolute in a browser.
@@ -162,6 +187,11 @@ $('workspaceNoteDialog').addEventListener('close', () => {
 });
 window.addEventListener('message', event => {
   if (event.origin === location.origin && event.source === $('workspaceFrame').contentWindow
+      && currentTab === 'materials' && event.data?.type === 'sonalore:material-view') {
+    tab('materials', undefined, {preserveFrame:true, view:event.data.view});
+    return;
+  }
+  if (event.origin === location.origin && event.source === $('workspaceFrame').contentWindow
       && event.data?.type === 'sonalore:open-task-center') {
     timeline();
     return;
@@ -244,6 +274,7 @@ async function load() {
       recordsLoaded = true;
       categories = [...new Set([...(data.categories || []), ...records.map(record => record.category), ...(category ? [category] : [])].filter(Boolean))];
       replace('workspaceCourse', [`<option value="" ${!category ? 'selected' : ''}>全部课程</option>`, ...categories.map(name => `<option value="${esc(name)}" ${name===category ? 'selected' : ''}>${esc(name)}</option>`)].join(''));
+      replace('workspaceCourseList', ['', ...categories].map(name => `<button type="button" data-course="${esc(name)}"><span aria-hidden="true" class="course-initial">${esc(Array.from(name)[0] || '全')}</span>${esc(name || '全部课程')}</button>`).join(''));
       $('workspaceCourse').disabled = false;
     }
     if (result[1].status === 'fulfilled') { tasks = result[1].value.tasks || []; tasksLoaded = true; }
@@ -252,7 +283,7 @@ async function load() {
     $('workspaceError').hidden = !failures.length;
     $('workspaceError').textContent = failures.length ? `${failures.join('、')}读取失败，正在重试。` : '';
     if (!recordsLoaded) {
-      $('workspaceMeta').textContent = '暂时无法读取课程';
+      replace('workspaceMeta', '暂时无法读取课程');
       replace('workspaceRecent','<p class="workspace-empty">课堂记录暂不可用</p>');
       replace('workspaceQuestions','<p class="workspace-empty">课堂记录暂不可用</p>');
     }
@@ -308,7 +339,7 @@ function changeCourse(nextCategory, {preserveFrame = false} = {}) {
   recordTotal = noteTotal = 0; nextOffset = null;
   $('workspaceError').hidden = true;
   try { localStorage.setItem('sonalore-last-course-v1',category); } catch { /* optional preference */ }
-  render(); tab(currentTab, undefined, {preserveFrame}); void load();
+  render(); tab(currentTab, undefined, {preserveFrame, view:materialView}); void load();
 }
 $('workspaceCourse').addEventListener('change', () => changeCourse($('workspaceCourse').value));
 $('workspaceFrame').addEventListener('load', () => {
@@ -334,24 +365,20 @@ $('workspaceFrame').addEventListener('load', () => {
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
+  if (button.hasAttribute('data-course')) { changeCourse(button.dataset.course); return; }
   if (button.hasAttribute('data-more-records')) { void loadMore(); return; }
-  if (button.dataset.tab) tab(button.dataset.tab);
+  if (button.dataset.tab) tab(button.dataset.tab, undefined, {view:button.dataset.materialView});
   if (button.dataset.recording) openClassroomNote(button.dataset.recording,button);
   if (button.dataset.chat) {
     openClassroomChat(button.dataset.chat);
   }
-  if (button.hasAttribute('data-external-review')) {
-    tab('review'); $('workspaceReview').hidden = true; $('workspaceFrame').hidden = false;
-    setFrameSource($('workspaceFrame'), '/course-files?' + query({embedded:'1'}));
-  }
-  if (button.hasAttribute('data-timeline')) timeline();
   if (button.hasAttribute('data-close-note')) requestNoteClose();
   if (button.dataset.close) $(button.dataset.close).close();
 });
 $('workspaceTasks').addEventListener('click',timeline);
 $('newClass').addEventListener('click', () => $('newClassDialog').showModal());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) void load(); else clearTimeout(timer); });
-tab(params.get('tab') || 'overview');
+tab(params.get('tab') || 'overview', undefined, {view:params.get('view')});
 void load();
 
 const libraryEvents = new EventSource('/api/library/events');

@@ -580,12 +580,12 @@ async function fixtures(route) {
   await scenario('课程首页总数跨分页保持准确',async(page,context,origin)=>{
     syntheticRecords=Array.from({length:45},(_,i)=>({...record,id:`course-${i}`,title:`合成课堂 ${i}`,category:i<42?record.category:'第二课程'}));
     await page.goto(origin+'/workspace');
-    await page.waitForFunction(()=>document.getElementById('workspaceMeta').textContent.includes('45 堂课堂'));
+    await page.waitForFunction(()=>document.getElementById('workspaceMeta').textContent.includes('45 节课'));
     await page.locator('#workspaceTabs [data-tab="review"]').click();
     await page.locator('[data-more-records]').click();
     await page.waitForFunction(()=>document.querySelectorAll('[data-chat]').length===40);
-    await page.locator('#workspaceCourse').selectOption('第二课程');
-    await page.waitForFunction(()=>document.getElementById('workspaceMeta').textContent.includes('3 堂课堂'));
+    await page.locator('#workspaceCourseList [data-course="第二课程"]').click();
+    await page.waitForFunction(()=>document.getElementById('workspaceMeta').textContent.includes('3 节课'));
     assert.match(await page.locator('#workspaceMeta').innerText(),/3 份笔记/);
   });
   await scenario('未知同步结果默认核对，普通重试不会选择新建',async(page,context,origin)=>{

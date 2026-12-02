@@ -2,9 +2,9 @@
 (() => {
   const storageKey = "sonalore-theme";
   const themes = {
-    light: { label: "白纸", icon: "☀", next: "sepia", color: "#f7f8f5" },
+    light: { label: "白纸", icon: "☀", next: "sepia", color: "#f3f6fb" },
     sepia: { label: "暖纸", icon: "◐", next: "dark", color: "#f1ede2" },
-    dark: { label: "深色", icon: "☾", next: "light", color: "#000000" },
+    dark: { label: "深色", icon: "☾", next: "light", color: "#0c1421" },
   };
   const root = document.documentElement;
   const media = window.matchMedia?.("(prefers-color-scheme: dark)");

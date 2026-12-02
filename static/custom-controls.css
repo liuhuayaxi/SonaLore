@@ -30,15 +30,10 @@ select {
   transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
 
   /* 自定义 chevron 箭头：强行锁定 no-repeat，杜绝任何 shorthand 导致的底纹重复平铺 */
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%2366746a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-image: url("./select-chevron.svg") !important;
   background-repeat: no-repeat !important;
   background-position: right 11px center !important;
   background-size: 12px 12px !important;
-}
-
-/* 深色模式下的下拉箭头 */
-html[data-theme="dark"] select {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23b8bfb9' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
 }
 
 /* 交互状态：Hover & Focus */
@@ -61,15 +56,8 @@ select:disabled {
   color: var(--muted) !important;
   cursor: not-allowed !important;
   opacity: 0.8 !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23b5b5b5' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
-  background-repeat: no-repeat !important;
-  background-position: right 11px center !important;
-  background-size: 12px 12px !important;
 }
 
-html[data-theme="dark"] select:disabled {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%23555960' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
-}
 
 /* ─────────────────────────────────────────────────────────────
    页面各场景定制微调

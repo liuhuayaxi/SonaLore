@@ -170,8 +170,8 @@ test('outside regenerateSummaryDialog DOM and script tags are wired with fresh c
   ]) {
     assert.ok(html.includes(id), `missing ${id} in index.html`);
   }
-  assert.match(html, /\/static\/app\.js\?v=20261201-cpa/);
-  assert.match(html, /\/static\/styles\.css\?v=20261129-regenerate-materials/);
-  assert.match(appJs, /regenerate-materials\.js\?v=20261129-regenerate-materials/);
+  assert.match(html, /\/static\/app\.js\?v=20261202-studio/);
+  assert.match(html, /\/static\/styles\.css\?v=20261202-studio/);
+  assert.match(appJs, /regenerate-materials\.js\?v=20261202-studio/);
   assert.match(appJs, /promptOverrides\.onAccepted\?\./);
 });

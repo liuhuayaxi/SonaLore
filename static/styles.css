@@ -10,7 +10,7 @@ button, select, summary, input[type="range"] { cursor: pointer; }
 .status-badge { display: flex; align-items: center; gap: 9px; color: var(--muted); border: 0; background: var(--surface); padding: 8px 10px; border-radius: 8px; font-size: var(--text-sm); width: 100%; justify-content: flex-start; margin-bottom: 12px; }
 .status-dot { width: 8px; height: 8px; border-radius: 50%; background: #b5aaa0; flex: 0 0 auto; }
 .status-badge.loading .status-dot { animation: breathe 1.4s infinite; background: #e0a83c; }
-.status-badge.idle .status-dot { background: #8ea55e; box-shadow: 0 0 0 4px rgba(142,165,94,.12); }
+.status-badge.idle .status-dot { background: #6292cb; box-shadow: 0 0 0 4px rgba(94,150,218,.12); }
 .status-badge.ready .status-dot { background: #2ca270; box-shadow: 0 0 0 4px rgba(44,162,112,.13); }
 .status-badge.error .status-dot { background: #d9534f; }
 .service-update-notice { margin: -5px 0 12px; padding: 9px 10px; border: 1px solid var(--danger-line); border-radius: 8px; color: var(--danger); background: var(--danger-soft); font-size: var(--text-xs); line-height: 1.5; }
@@ -168,9 +168,6 @@ select { font: inherit; color: var(--ink); }
 .empty-state { flex: 1; display: grid; place-content: center; justify-items: center; color: var(--muted); text-align: center; padding: 48px 20px; min-height: 340px; }
 .empty-state p { margin: 14px 0 4px; color: var(--ink); font-family: inherit; font-size: 15px; font-weight: 600; }
 .empty-state small { font-size: var(--text-sm); line-height: 1.8; max-width: 360px; }
-.empty-orbit { width: 52px; height: 52px; border: 1px solid var(--green-line); border-radius: var(--radius); display: grid; place-items: center; position: relative; background: var(--green-soft); }
-.empty-orbit::after { content: ""; position: absolute; width: 70px; height: 27px; border: 1px solid var(--green-line); border-radius: 50%; transform: rotate(-23deg); opacity: .72; }
-.empty-orbit span { width: 18px; height: 22px; border-radius: 3px; background: transparent; border: 2px solid var(--green); }
 .transcript { display: grid; gap: 14px; padding: 20px 2px 8px; overflow-y: auto; max-height: calc(100dvh - 210px); }
 .segment { position: relative; padding-left: 36px; }
 .periodic-review { margin: 7px 0 13px; padding: 15px 15px 15px 49px; border: 1px solid var(--green-line); border-radius: 11px; background: var(--green-soft); }

@@ -147,7 +147,7 @@ export function createRegenerateMaterialsController({
       empty.className = 'regenerate-materials-empty';
       empty.textContent = state.loadError
         ? '课程资料读取失败，可关闭后重试。'
-        : '当前课程资料库暂无可选课件，可先到“PDF 资料库”上传后再勾选。';
+        : '当前课程资料库暂无可选课件，可先到“课程资料库”上传后再勾选。';
       listEl.append(empty);
       return;
     }

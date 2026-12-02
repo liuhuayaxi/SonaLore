@@ -12,7 +12,9 @@ test('task center stays in the primary navigation of every workbench page', () =
     const html = fs.readFileSync(path.join(__dirname, '../static', page), 'utf8');
     const nav = html.match(/<nav class="app-nav"[^>]*>[\s\S]*?<\/nav>/)?.[0] || '';
     const current = page === 'tasks.html' ? ' aria-current="page"' : '';
-    assert.ok(nav.includes(`<a href="/tasks"${current}>任务中心</a>`), page);
+    const taskLink = nav.match(/<a href="\/tasks"([^>]*)>([\s\S]*?)<\/a>/);
+    assert.equal(taskLink?.[1], current, page);
+    assert.equal(taskLink[2].replace(/<[^>]+>/g, '').trim(), '任务中心', page);
   }
 });
 test('single action honors rejected acceptance and displays its reason', async () => {

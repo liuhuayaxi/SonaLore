@@ -8,7 +8,7 @@ import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=
 import { createNoteAutosave } from "./js/note-autosave.js?v=sonalore-rename-1";
 import { downloadNoteMarkdown } from "./js/note-download.js?v=20261129-markdown-notes";
 import { chapterValue, chapterLabel, createChapterControls } from './js/recording-chapters.js?v=20261031-browser-fixes-2';
-import { createRegenerateMaterialsController } from './js/regenerate-materials.js?v=20261129-regenerate-materials';
+import { createRegenerateMaterialsController } from './js/regenerate-materials.js?v=20261202-studio';
 import { DEFAULT_NOTE_SUMMARY_PROMPT } from "./js/default-prompts.js?v=20261015-learning-scope-1";
 import { resample } from "./js/audio.js";
 import { createSummaryView } from "./js/summary-view.js?v=20261119-paper";
@@ -759,7 +759,7 @@ function switchView(view) {
   for (const [tab, active] of [[els.transcriptTab, transcript], [els.summaryTab, summary], [els.libraryTab, library]]) {
     tab.setAttribute("aria-pressed", String(active));
   }
-  els.panelTitle.textContent = library ? "课堂记录" : summary ? "课堂实时提纲" : "当前笔记";
+  els.panelTitle.textContent = library ? "课堂记录" : summary ? "课堂实时提纲" : "实时转写";
   els.copyButton.classList.toggle("hidden", !transcript);
   els.clearButton.classList.toggle("hidden", !transcript);
   document.body.classList.toggle("library-page", library);
@@ -2580,9 +2580,9 @@ function drawMeter(now = performance.now()) {
   if (!drawMeter.gradient || drawMeter.width !== width) {
     drawMeter.width = width;
     drawMeter.gradient = context.createLinearGradient(0, 0, width, 0);
-    drawMeter.gradient.addColorStop(0, "rgba(185,231,118,.38)");
-    drawMeter.gradient.addColorStop(.5, "rgba(185,231,118,.95)");
-    drawMeter.gradient.addColorStop(1, "rgba(239,121,95,.75)");
+    drawMeter.gradient.addColorStop(0, "rgba(121,189,255,.38)");
+    drawMeter.gradient.addColorStop(.5, "rgba(121,189,255,.95)");
+    drawMeter.gradient.addColorStop(1, "rgba(185,217,255,.85)");
   }
   context.clearRect(0, 0, width, height);
   context.strokeStyle = drawMeter.gradient;
@@ -2602,7 +2602,7 @@ function drawIdleMeter(now = performance.now()) {
   const context = canvas.getContext("2d");
   const { width, height } = resizeMeterCanvas();
   context.clearRect(0, 0, width, height);
-  context.strokeStyle = "rgba(185,231,118,.34)";
+  context.strokeStyle = "rgba(121,189,255,.34)";
   context.lineWidth = Math.max(1, Math.round((window.devicePixelRatio || 1)));
   context.beginPath();
   const breath = 1 + (Math.sin(now * .0015) + 1) * .35;
@@ -2623,6 +2623,12 @@ els.clearButton.addEventListener("click", clearAll);
 els.transcriptTab.addEventListener("click", () => switchView("transcript"));
 els.summaryTab.addEventListener("click", () => switchView("summary"));
 els.libraryTab.addEventListener("click", event => { event.preventDefault(); switchView("library"); });
+$(".header-search").addEventListener("click", event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  switchView("library");
+  $("#librarySearch").focus();
+});
 $("#workbenchNav").addEventListener("click", event => {event.preventDefault(); switchView("transcript");});
 window.addEventListener("popstate", () => {
   if (location.pathname === '/library') chapterControls.restoreLibrary(els.libraryCategory, state);
@@ -2941,7 +2947,10 @@ async function init() {
   chapterControls.restoreLibrary(els.libraryCategory, state);
   drawIdleMeter();
   startIdleMeter();
-  if (location.pathname === "/library") switchView("library");
+  if (location.pathname === "/library") {
+    switchView("library");
+    if (location.hash === "#librarySearch") $("#librarySearch").focus();
+  }
   await Promise.all([loadConfig(), loadSession(), loadLibrary(), loadIdeashellStatus(), loadAiTasks()]);
   recordingDiscard?.resume();
   if (!state.activeSession) {

@@ -118,11 +118,6 @@ export function initCourseKnowledge() {
     if (activeNav?.textContent) return activeNav.textContent.trim();
     const recordSelect = document.querySelector("#recordCategory");
     if (recordSelect?.value && recordSelect.value !== "__new__") return recordSelect.value.trim();
-    const title = $("#courseTitle")?.textContent?.trim();
-    if (title) {
-      const stripped = title.replace(/\s*·\s*PDF\s*资料库\s*$/, "").trim();
-      if (stripped && stripped !== "PDF 资料库" && stripped !== "所有课程") return stripped;
-    }
     return "未分类";
   }
 
