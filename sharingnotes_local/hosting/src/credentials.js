@@ -212,6 +212,10 @@ export async function readerAIQuota(request, env, user) {
   try {
     const own = await credentialRow(env, user.id);
     if (own.ai_ciphertext) return authResponse({ mode: "personal", vision: JSON.parse(own.ai_config).vision === true });
+    if (env.LOCAL_READER) return authResponse({
+      mode: "site", vision: false, available: false, code: "site_ai_not_configured",
+      message: quotaMessages.site_ai_not_configured,
+    });
     const now = Date.now();
     const state = await quotaSnapshot(env, user.id, now);
     let code = quotaLimit(state);
