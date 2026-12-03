@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <script src="./theme-init.js" blocking="render"></script>
+  <title>AI 连接 · 一起复习</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./connections.css">
+  <link rel="stylesheet" href="./theme.css">
+  <script type="module" src="./liquid.js"></script>
+</head>
+<body class="connections-page">
+<header class="topbar connections-topbar">
+  <a class="brand" href="./"><span class="brand-mark" aria-hidden="true">阅</span><span>一起复习<span class="brand-sub">课程笔记</span></span></a>
+  <nav class="connections-tools" aria-label="AI 连接工具">
+    <a class="quiet-button connection-back" href="./"><svg class="ui-icon notion-icon icon-mirror" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#arrow-right"/></svg>返回笔记</a>
+    <button id="connections-theme" class="icon-button" type="button" aria-label="切换阅读配色" disabled><svg class="ui-icon notion-icon theme-icon theme-icon-light" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#theme-light"/></svg><svg class="ui-icon notion-icon theme-icon theme-icon-dark" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#theme-dark"/></svg></button>
+  </nav>
+</header>
+<main class="connections-main">
+  <div class="connections-heading"><span class="connections-mark"><svg class="ui-icon notion-icon " aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#link"/></svg></span><div><h1>AI 连接</h1><p>本机用户</p></div></div>
+  <section class="connection-panel" aria-labelledby="mcp-address-title">
+    <div class="connection-section-heading"><h2 id="mcp-address-title">MCP 地址</h2><span class="connection-scope">笔记只读 · 批注与 AI 历史需单独授权</span></div>
+    <div class="connection-code-row"><code id="mcp-address"></code><button class="quiet-button" type="button" data-copy="mcp-address" aria-label="复制 MCP 地址">复制</button></div>
+    <p>在本机 MCP 客户端添加此地址，并将生成的令牌填入 Bearer 认证。</p>
+    <form id="new-connection" class="connection-panel">
+      <label>客户端名称 <input name="name" maxlength="80" required></label>
+      <fieldset>
+        <legend>授权内容</legend>
+        <label><input type="checkbox" checked disabled> 读取课程笔记</label>
+        <label><input type="checkbox" name="scope" value="annotations:read"> 读取个人批注</label>
+        <label><input type="checkbox" name="scope" value="annotations:write"> 写入个人批注</label>
+        <label><input type="checkbox" name="scope" value="ai_history:read"> 读取站内 AI 对话</label>
+      </fieldset>
+      <button type="submit" class="primary-button">生成连接令牌</button>
+    </form>
+    <div id="token-result" hidden>
+      <p>连接令牌只显示一次。</p>
+      <div class="connection-code-row"><code id="connection-token"></code><button class="quiet-button" type="button" data-copy="connection-token">复制</button></div>
+    </div>
+  </section>
+  <section class="connection-clients" aria-labelledby="clients-title">
+    <div class="connection-section-heading"><div class="connection-clients-title"><h2 id="clients-title">已授权客户端</h2><span id="connection-count" class="connection-count"></span></div><button id="reload-connections" class="quiet-button" type="button">刷新</button></div>
+    <p><button id="archive-connections" class="quiet-button" type="button" hidden>清除已撤销记录</button> <button id="restore-connections" class="quiet-button" type="button" hidden>恢复已清除记录</button></p>
+    <p id="status" class="connection-feedback" role="status" aria-live="polite"></p>
+    <div id="connections" class="connection-list" aria-busy="true"><div class="connection-empty" role="status"><span class="loading-spinner" aria-label="加载连接"></span></div></div>
+  </section>
+</main>
+<script type="module" src="./connections.js"></script>
+</body>
+</html>

@@ -37,10 +37,6 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         manager = patch.object(self.pdfs, 'schedule')
         manager.start()
         self.addCleanup(manager.stop)
-        self.settings = providers.InferenceSettings(self.root/'providers.json')
-        manager = patch.object(providers, 'inference_settings', self.settings)
-        manager.start()
-        self.addCleanup(manager.stop)
         self.courses = SimpleNamespace(
             store=SimpleNamespace(settings=SimpleNamespace(categories=[], storage_root=self.root/'library')), tasks={})
         self.headers = {'X-SonaLore-Client': 'task-center'}
@@ -146,8 +142,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         with patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
              patch('sonalore_app.task_center.find_mineru_binary', return_value=Path('/synthetic')), \
              patch('sonalore_app.task_center.discover_courses'), \
-             patch('sonalore_app.task_center.course_tasks', return_value=[]), \
-             patch.object(providers, 'remote_client', side_effect=AssertionError('remote access')):
+             patch('sonalore_app.task_center.course_tasks', return_value=[]):
             async with self.api() as client:
                 response = await client.post('/api/tasks/pdf', headers=self.headers, json={'paths': [str(source)]})
                 self.assertEqual(response.status_code, 200)
@@ -156,7 +151,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
                 legacy = self.pdfs.jobs[first['id']]
                 legacy['status'] = 'interrupted'
                 legacy.pop('inference_settings')
-                self.settings.save({**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
+                legacy['inference_settings'] = {**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'}
                 for action in ('continue', 'retry'):
                     legacy['status'] = 'interrupted'
                     response = await client.post('/api/tasks/action', headers=self.headers,
@@ -165,34 +160,6 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(response.json()['id'], first['id'])
                     self.assertEqual(response.json()['inference_settings']['mineru_provider'], 'local')
 
-    async def test_pdf_new_local_preserves_old_receipt_bundle_and_result(self):
-        source = self.root/'synthetic.pdf'
-        source.write_bytes(b'%PDF-synthetic')
-        old = self.pdfs.start([str(source)], {**REMOTE_DEFAULTS, 'mineru_provider': 'remote_only'})
-        job = self.pdfs.jobs[old['id']]
-        job['status'] = 'pending'
-        path = Path(job['files'][0]['operation']['receipt_path'])
-        operations.atomic_json(path, {'state': 'submitting', 'key': 'old-key', 'job_id': 'old-job'})
-        bundle = path.parent/'downloaded-result.zip'
-        result = path.parent/'result.txt'
-        bundle.write_bytes(b'saved-bundle')
-        result.write_bytes(b'saved-result')
-        protected = {p: p.read_bytes() for p in (path, bundle, result)}
-        with patch('sonalore_app.pdf_jobs.find_mineru_binary', return_value=Path('/synthetic')), \
-             patch('sonalore_app.task_center.discover_courses'), \
-             patch('sonalore_app.task_center.course_tasks', return_value=[]):
-            async with self.api() as client:
-                response = await client.post('/api/tasks/action', headers=self.headers,
-                    json={'id': 'pdf:'+old['id'], 'action': 'new_local', 'acknowledge_duplicate': True})
-                self.assertEqual(response.status_code, 200)
-                self.assertNotEqual(response.json()['id'], old['id'])
-                self.assertEqual(response.json()['inference_settings']['mineru_provider'], 'local')
-                feed = (await client.get('/api/tasks')).json()['tasks']
-                remote = next(x for x in feed if x['id'] == 'pdf:'+old['id'])
-                self.assertEqual(remote['remote_job_id'], 'old-job')
-                self.assertEqual(remote['remote_operation_state'], 'submitting')
-                self.assertEqual(remote['remote_operation_key'], 'old-key')
-        self.assertTrue(all(p.read_bytes() == value for p, value in protected.items()))
 
     async def test_upload_continue_retry_keep_key_and_new_local_uses_new_key(self):
         uploads = UploadJobs(None, lambda ident: None, operations.without_secrets, lambda config: None)
@@ -217,13 +184,8 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(response.json()['remote_operation_key'], old['remote_operation_key'])
                         self.assertEqual(old['config'], before_config)
                     old['status'] = 'pending'
-                    response = await client.post('/api/tasks/action', headers=self.headers,
-                        json={'id': 'upload:'+old['id'], 'action': 'new_local', 'acknowledge_duplicate': True})
-                    self.assertEqual(response.status_code, 200)
-                    self.assertNotEqual(response.json()['remote_operation_key'], old['remote_operation_key'])
-                    new = uploads.jobs[response.json()['id']]
-                    self.assertEqual(new['config']['inference_settings']['asr_provider'], 'local')
-            self.assertEqual(path.read_bytes(), protected)
+                    self.assertEqual(old['config']['inference_settings']['asr_provider'], 'local')
+        self.assertEqual(path.read_bytes(), protected)
 
     async def test_download_api_returns_saved_result_without_inference(self):
         output = self.root/'saved.pdf'
@@ -231,8 +193,7 @@ class UpgradeAPITests(unittest.IsolatedAsyncioTestCase):
         self.pdfs.jobs['done'] = {'id': 'done', 'status': 'completed', 'created_at': 1,
             'files': [{'source_name': 'synthetic.pdf', 'source_path': str(self.root/'missing.pdf'),
                        'status': 'completed', 'output_path': str(output), 'progress': 100}]}
-        with patch.object(providers, 'remote_client', side_effect=AssertionError('remote inference')), \
-             patch('sonalore_app.pdf_jobs.convert_pdf_to_ai', side_effect=AssertionError('local inference')):
+        with patch('sonalore_app.pdf_jobs.convert_pdf_to_ai', side_effect=AssertionError('local inference')):
             async with self.api() as client:
                 response = await client.get('/api/tasks/pdf/done/files/0')
         self.assertEqual(response.status_code, 200)

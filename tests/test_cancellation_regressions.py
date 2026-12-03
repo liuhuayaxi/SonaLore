@@ -10,7 +10,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from sonalore_app.conversion_control import conversion_worker
-from sonalore_app.inference_providers import RemoteASRProvider
 from sonalore_app.media_retention import file_worker
 from sonalore_app.model_runtime import ModelManager
 
@@ -256,63 +255,6 @@ class ModelCancellationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             release.set()
             await asyncio.gather(task, return_exceptions=True)
-
-
-class RemoteCancellationTests(unittest.IsolatedAsyncioTestCase):
-    async def _remote_case(self, fail):
-        entered, release, exited = (threading.Event() for _ in range(3))
-        received = {}
-        def run(kind, source, output, options, *, stop, **kwargs):
-            received["stop"] = stop
-            entered.set()
-            try:
-                if not release.wait(10):
-                    raise RuntimeError("test release timed out")
-                if fail:
-                    raise ValueError("transport stopped")
-                output.mkdir()
-                (output / "transcript.json").write_text(json.dumps({
-                    "text": "done", "language": "Chinese",
-                    "segments": [{"start": 0, "end": .01, "text": "done"}],
-                }), encoding="utf-8")
-                return {"provider": "remote"}
-            finally:
-                exited.set()
-
-        with tempfile.TemporaryDirectory() as tmp, patch(
-            "sonalore_app.inference_providers.remote_client", return_value=Mock(run=run)
-        ):
-            folder = Path(tmp)
-            task = asyncio.create_task(RemoteASRProvider().transcribe_segments(
-                [0.0] * 160, None, "", 384, {}, operation_dir=folder
-            ))
-            try:
-                await wait_for_event(entered)
-                await cancel_repeatedly(task, 8)
-                self.assertTrue(received["stop"].is_set())
-                self.assertFalse(task.done())
-                self.assertFalse(exited.is_set())
-                release.set()
-                with self.assertRaises(asyncio.CancelledError):
-                    await asyncio.wait_for(task, timeout=5)
-                self.assertTrue(exited.is_set())
-                self.assertTrue((folder / "request.json").is_file())
-                self.assertEqual((folder / "result/transcript.json").exists(), not fail)
-            finally:
-                release.set()
-                await asyncio.gather(task, return_exceptions=True)
-
-    async def test_remote_error_after_cancel_is_drained(self):
-        await self._remote_case(fail=True)
-
-    async def test_remote_completion_after_cancel_keeps_durable_result(self):
-        await self._remote_case(fail=False)
-
-    async def test_missing_operation_directory_still_fails_without_transport(self):
-        with patch("sonalore_app.inference_providers.remote_client") as client:
-            with self.assertRaises(ValueError):
-                await RemoteASRProvider().transcribe_segments([0.0] * 160, None, "", 384, {})
-            client.assert_not_called()
 
 
 class ExistingWorkerProtectionTests(unittest.IsolatedAsyncioTestCase):

@@ -84,18 +84,18 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_concurrent_same_host_probes_are_shared_and_failures_never_become_zero(self):
         sampler = resources.ResourceSampler()
-        sample = {'device': 'Windows', 'scope': 'host', 'sampled_at': time.time(),
+        sample = {'device': 'Mac', 'scope': 'host', 'sampled_at': time.time(),
                   'cpu_percent': None, 'gpu_percent': 0}
-        with patch.object(resources, 'windows_usage', return_value=sample) as observe:
-            values = await asyncio.gather(*(sampler.sample('remote', {'base_url': 'http://one'}) for _ in range(5)))
+        with patch.object(resources, 'mac_usage', return_value=sample) as observe:
+            values = await asyncio.gather(*(sampler.sample('local', {}) for _ in range(5)))
         observe.assert_called_once()
         self.assertIsNone(values[0]['cpu_percent'])
         self.assertEqual(values[0]['gpu_percent'], 0)
 
-    async def test_stale_remote_readings_are_not_presented_as_current(self):
-        with patch.object(resources, 'windows_usage', return_value={
+    async def test_stale_local_readings_are_not_presented_as_current(self):
+        with patch.object(resources, 'mac_usage', return_value={
             'sampled_at': time.time()-60, 'cpu_percent': 90, 'gpu_percent': 80}):
-            sample = await resources.ResourceSampler().sample('remote', {})
+            sample = await resources.ResourceSampler().sample('local', {})
         self.assertIsNone(sample['cpu_percent'])
         self.assertIsNone(sample['gpu_percent'])
 
@@ -107,42 +107,3 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
             data = await resources.course_resources(entries, store)
             sample.assert_not_awaited()
         self.assertIsNone(data['one']['usage'])
-
-
-spec = importlib.util.spec_from_file_location('host_usage_test', Path(__file__).resolve().parents[1]/'ai-infer-node/server/host_usage.py')
-host_usage = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(host_usage)
-
-
-class WindowsProbeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_resource_endpoint_shares_samples_without_loading_models(self):
-        app = FastAPI()
-        host_usage.install(app)
-        with patch.object(host_usage, 'observe', AsyncMock(return_value={
-                'device': 'Windows', 'scope': 'host', 'cpu_percent': 28, 'gpu_percent': 74,
-                'sampled_at': time.time()})) as observe:
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://testserver') as client:
-                responses = await asyncio.gather(*(client.get('/v1/resources/usage') for _ in range(4)))
-        observe.assert_awaited_once()
-        self.assertEqual(responses[0].json()['data']['cpu_percent'], 28)
-    async def test_cpu_is_windows_host_not_wsl_and_gpu_zero_is_valid(self):
-        async def output(*args):
-            if args[0] == 'powershell.exe':
-                self.assertIn('Win32_PerfFormattedData_PerfOS_Processor', args[-1])
-                self.assertIn("Name='_Total'", args[-1])
-                return '28'
-            self.assertIn('--query-gpu=utilization.gpu', args)
-            return '0'
-        with patch.object(host_usage.shutil, 'which', side_effect=lambda name: name), \
-                patch.object(host_usage, 'output', output):
-            value = await host_usage.observe()
-        self.assertEqual((value['cpu_percent'], value['gpu_percent']), (28, 0))
-        self.assertEqual(value['scope'], 'host')
-
-    async def test_unavailable_probes_remain_unknown(self):
-        with patch.object(host_usage.shutil, 'which', return_value=None), \
-                patch.object(host_usage.Path, 'is_file', return_value=False), \
-                patch.object(host_usage, 'output', AsyncMock(return_value='N/A')):
-            value = await host_usage.observe()
-        self.assertIsNone(value['cpu_percent'])
-        self.assertIsNone(value['gpu_percent'])

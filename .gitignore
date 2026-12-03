@@ -54,3 +54,6 @@ yuketang-profile/
 # Private app state: settings, secrets, OAuth tokens, logins, backups, runtimes.
 /local-data/
 temp/
+
+# Local Sharing Notes MCP dependencies
+sharingnotes_local/node_modules/

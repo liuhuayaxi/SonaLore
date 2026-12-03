@@ -12,7 +12,7 @@ from pathlib import Path
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 
-LOCAL = {'mineru_provider': 'local', 'asr_provider': 'local'}
+from .inference_providers import local_settings
 
 
 def without_secrets(value):
@@ -25,11 +25,9 @@ def without_secrets(value):
 
 
 def saved_config(value=None, *, remote_reference=False):
-    if value is None:
-        if remote_reference:
-            raise ValueError('远程操作缺少配置快照，请修复记录后恢复')
-        return dict(LOCAL)
-    return copy.deepcopy(value)
+    # Persisted operations still carry source paths, progress and receipts.
+    # Only placement is migrated, and obsolete credentials are never loaded.
+    return local_settings()
 
 
 def freeze(source, config, parameters, *, parent_id='', kind='mineru', operation_id=None):
@@ -168,17 +166,8 @@ def cancel_pending(path):
 
 
 async def recover_cancellation(path, config):
-    from .inference_providers import remote_client
-    try:
-        return await asyncio.to_thread(remote_client(config).reconcile_cancel, path)
-    except Exception:
-        return {**receipt(path), 'state': 'cancel_unconfirmed'}
+    return {**receipt(path), 'state': 'legacy_remote_retired'}
 
 
 async def download_result(path, config, kind, output):
-    saved = receipt(path)
-    if saved.get('state') not in {'completed', 'downloaded'}:
-        raise ValueError('远程结果尚未完成，不能仅恢复下载')
-    from .inference_providers import remote_client
-    return await asyncio.to_thread(remote_client(config).run, kind, Path(path).parent/'missing-source',
-                                  output, receipt_path=path)
+    raise ValueError('远程推理已移除，请用原文件在本机重新识别')

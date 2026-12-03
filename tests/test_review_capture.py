@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 import app
 from sonalore_app import storage
 from sonalore_app.ai_preferences import AIPreferences
-from sonalore_app.inference_providers import inference_settings
 from sonalore_app.settings_recovery import SettingsRecoveryError, backup_path, recover
 
 
@@ -89,7 +88,6 @@ class ProductionCaptureTests(unittest.TestCase):
         for name,value in [('recording_store',self.store),('ai_preferences',self.prefs),('model_manager',manager),
                            ('live_sessions',{}),('finalization_tasks',{}),('background_summary_tasks',{})]:
             self.stack.enter_context(patch.object(app,name,value))
-        self.stack.enter_context(patch.object(inference_settings,'path',self.root/'inference.json'))
         # These capture lifecycle tests own an isolated recording store. A
         # knowledge service retained by another test belongs to a different
         # root and must not intercept the synthetic sentence-level AI call.

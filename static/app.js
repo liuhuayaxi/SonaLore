@@ -17,7 +17,6 @@ import { createRecordingDiscard } from "./js/recording-discard.js?v=sonalore-ren
 import { IDEASHELL_SERVERS, normalizeIdeashellServer } from "./js/ideashell-config.js?v=20261007";
 import { autoPushLabel, createEditAutoPushToggle, ideashellConnected } from "./js/ideashell-push-status.js?v=20261129-edit-push";
 import { createMineruSettings } from "./js/mineru-settings.js?v=20261031-browser-fixes-1";
-import { createInferenceSettings } from "./js/inference-settings.js?v=20261015-illustrated-windows";
 import { createClassroomIntelligence } from "./js/classroom-intelligence.js?v=20261202-notebook";
 import { createClassroomChat } from "./js/classroom-chat.js?v=20261201-cpa";
 import { createSettingsNavigation } from "./js/settings-navigation.js?v=sonalore-rename-1";
@@ -216,15 +215,8 @@ function toast(message, duration = 2600) {
 }
 
 const mineruSettingsPanel = createMineruSettings();
-const inferenceSettingsPanel = createInferenceSettings();
-// Load the provider snapshot before a recording can open its WebSocket.  The
-// previous lazy-only load meant the first live session could omit
-// `inference_settings` and resume an older local snapshot.
-void inferenceSettingsPanel.load().catch(() => {});
-
 function openAdvancedSettings(focusTarget = null) {
   if (!mineruSettingsPanel.isReady()) mineruSettingsPanel.load();
-  if (!inferenceSettingsPanel.isReady()) void inferenceSettingsPanel.load().catch(() => {});
   const panel = focusTarget?.closest("[data-ai-section]");
   if (panel) selectAiSettings(panel.dataset.aiSection);
   settingsNavigation.reveal(focusTarget);
@@ -444,8 +436,6 @@ function sessionConfig(requireName = false) {
       ...(els.summaryEnabled.checked ? ["review"] : []),
     ] : []),
   };
-  const inference = inferenceSettingsPanel.current();
-  if (inference) config.inference_settings = inference;
   return config;
 }
 
@@ -2182,12 +2172,10 @@ async function pollHealth() {
     if (healthSignature === signature) return;
     healthSignature = signature;
     els.modelBadge.className = `status-badge ${health.status}`;
-    const remote = ['remote_only', 'remote_preferred'].includes(health.asr_provider);
-    const mode = health.asr_provider === 'remote_only' ? 'Windows' : '优先 Windows';
-    els.modelStatus.textContent = remote ? mode + ' · 识别配置' : health.detail || health.status;
+    els.modelStatus.textContent = health.detail || health.status;
     $("#recognitionStatus").textContent = recognitionText(health, state.shownSession?.inference);
-    els.footerDevice.textContent = remote ? mode + ' · Qwen3-ASR' : health.model + ' · ' + health.device;
-    state.modelReady = remote || ["ready", "idle", "loading"].includes(health.status);
+    els.footerDevice.textContent = health.model + ' · ' + health.device;
+    state.modelReady = ["ready", "idle", "loading"].includes(health.status);
     updateButtons();
   } catch (_) {
     healthStatus = "error"; healthSignature = "";
@@ -2271,7 +2259,6 @@ async function startCapture() {
     if (attempt.cancelled || state.captureStart !== attempt) throw new DOMException("录音启动已取消", "AbortError");
   };
   try {
-    await inferenceSettingsPanel.load();
     ensureCurrent();
     sessionConfig(!state.activeSession);
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("当前浏览器不支持麦克风采集，请使用最新版 Safari 或 Chrome");
@@ -2507,9 +2494,6 @@ function handleMessage(message) {
     }, true); break;
     case "ai_review": renderPeriodicReview(message.review); break;
     case "ai_summary_pending": summaryView.renderPending(message); break;
-    case "processing_location":
-      els.modelStatus.textContent = message.message || (message.available ? 'Windows 正在处理' : 'Windows 等待恢复');
-      break;
     case "ai_summary": summaryView.renderResult(message.summary); break;
     case "discard": {
       const key = String(message.id);
@@ -3018,7 +3002,7 @@ async function init() {
   }
   if (["mineru", "inference"].includes(query.get("settings"))) {
     openAdvancedSettings();
-    $(query.get("settings") === "inference" ? "#inferenceSettingsGroup" : "#mineruSettingsGroup").scrollIntoView({block: 'start'});
+    $("#mineruSettingsGroup").scrollIntoView({block: 'start'});
   }
 }
 

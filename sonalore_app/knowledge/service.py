@@ -58,9 +58,6 @@ class KnowledgeService:
     def _defer_indexing(self, category: str) -> bool:
         # Background reindexing must not repeatedly consume changing partial
         # transcripts or time out behind the ASR worker's Metal lease.
-        from ..inference_providers import inference_settings
-        if inference_settings.for_task('knowledge').get('knowledge_provider', 'local') != 'local':
-            return False
         items = getattr(self.recording_store, 'iter_list_items', None)
         if items is not None:
             return any(item.get('status') in {'active', 'recording', 'processing'}
@@ -154,23 +151,16 @@ class KnowledgeService:
         vector_candidates: list[dict[str, Any]] = []
         if embedder and hasattr(embedder, "encode_query") and hasattr(embedder, "contract"):
             try:
-                from ..inference_providers import inference_settings
-                if inference_settings.for_task('knowledge').get('knowledge_provider') == 'remote_only' and not getattr(embedder,'remote',False):
-                    raise RuntimeError('课堂省电模式禁止本机向量检索')
-                if getattr(embedder,'remote',False):
-                    vector_candidates = embedder.search(self.store,self.course_id(category),query,limit=limit*4,
-                        lesson_id=lesson_id,source_types=source_types,include_derived=include_derived)
-                else:
-                    q_vec = embedder.encode_query(query)
-                    vector_candidates = self.store.search_vectors(
-                        category=category,
-                        query_vector=q_vec,
-                        embedding_contract=embedder.contract,
-                        limit=limit * 4,
-                        lesson_id=lesson_id,
-                        source_types=source_types,
-                        include_derived=include_derived,
-                    )
+                q_vec = embedder.encode_query(query)
+                vector_candidates = self.store.search_vectors(
+                    category=category,
+                    query_vector=q_vec,
+                    embedding_contract=embedder.contract,
+                    limit=limit * 4,
+                    lesson_id=lesson_id,
+                    source_types=source_types,
+                    include_derived=include_derived,
+                )
                 self.last_vector_success = True
                 self.last_retrieval_warning = ''
             except Exception as exc:

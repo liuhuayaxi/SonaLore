@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-SqlCed47PjPjq5oU74osxsH5xL0P8yxbZDx5L9werPw='; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<script src="/sharingnotes/theme-init.js?v=1" blocking="render"></script><title>课件 · Sharing Notes</title>
+<script>
+(function () {
+  var q = new URLSearchParams(location.search);
+  var sha = q.get('sha') || '';
+  var page = parseInt(q.get('page'), 10) || 1;
+  if (q.get('images') !== '1' || !q.has('page') || !/^[a-f0-9]{64}$/.test(sha) || page < 1) return;
+  var w = parseInt(q.get('w'), 10) || 0;
+  var h = parseInt(q.get('h'), 10) || 0;
+  var root = './data/pages/' + sha + '/';
+  var abandoned = false;
+  var thumb = new Image();
+  var full = new Image();
+  thumb.className = 'pv-thumb';
+  full.className = 'pv-full';
+  thumb.alt = full.alt = '';
+  thumb.decoding = full.decoding = 'async';
+  thumb.draggable = full.draggable = false;
+  thumb.fetchPriority = 'high';
+  full.fetchPriority = 'high';
+  var box = document.createElement('div');
+  box.className = 'pv-page pv-in-range pv-early';
+  box.dataset.page = String(page);
+  box.setAttribute('aria-label', '第 ' + page + ' 页');
+  if (w > 0 && h > 0) box.style.setProperty('--pv-ar', w + ' / ' + h);
+  box.append(thumb);
+  function cancel() { abandoned = true; thumb.removeAttribute('src'); full.removeAttribute('src'); thumb.remove(); full.remove(); }
+  function paint(img) {
+    if (abandoned) return;
+    var status = document.querySelector('[data-pv="status"]');
+    if (status) status.hidden = true;
+    if (img.naturalWidth) box.style.setProperty('--pv-ar', img.naturalWidth + ' / ' + img.naturalHeight);
+    var pages = document.querySelector('[data-pv="pages"]');
+    if (pages && !box.isConnected) pages.append(box);
+  }
+  function startFull() { if (!abandoned && !full.getAttribute('src')) full.src = root + page + '.webp?cache=private'; }
+  thumb.addEventListener('load', function () { box.classList.add('pv-preview'); paint(thumb); startFull(); });
+  thumb.addEventListener('error', startFull);
+  full.addEventListener('load', function () {
+    if (abandoned) return;
+    if (!full.isConnected) box.append(full);
+    box.classList.add('pv-rendered');
+    thumb.remove();
+    paint(full);
+  });
+  full.addEventListener('error', function () { window.__pvEarly.failed = true; });
+  var manifest = fetch(root + 'manifest.json?cache=private').then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  window.__pvEarly = { sha: sha, page: page, box: box, full: full, thumb: thumb, manifest: manifest, failed: false, cancel: cancel, at: performance.now() };
+  thumb.src = root + 't' + page + '.webp?cache=private';
+})();
+</script>
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./pdf-viewer.css?v=qa-2">
+<link rel="stylesheet" href="./theme.css?v=qa-ai-1">
+<script type="module" src="./liquid.js?v=fa4"></script>
+<link rel="modulepreload" href="./pdf-viewer-page.js?v=guest-1" fetchpriority="low"><link rel="modulepreload" href="./pdf-page-viewer.js?v=qa-1" fetchpriority="low">
+</head>
+<body>
+<div id="viewer">
+  <header class="pv-bar">
+    <span class="pv-title" data-pv="title">课件</span>
+    <span class="pv-range" data-pv="range" hidden></span>
+    <span class="pv-note" data-pv="note" hidden></span>
+    <form class="pv-controls" data-pv="form">
+      <button type="button" data-pv="prev" aria-label="上一页">‹<span class="pv-wide"> 上一页</span></button>
+      <input data-pv="input" type="number" min="1" inputmode="numeric" aria-label="页码"> / <span data-pv="total">?</span>
+      <button type="button" data-pv="next" aria-label="下一页"><span class="pv-wide">下一页 </span>›</button>
+      <span class="pv-zoom"><button type="button" data-pv="zoom-out" aria-label="缩小">−</button><output data-pv="zoom">100%</output><button type="button" data-pv="zoom-in" aria-label="放大">+</button><button type="button" data-pv="zoom-fit" aria-label="适合宽度" title="按窗口宽度适配"><span class="pv-wide">适合宽度</span><span class="pv-compact" aria-hidden="true">↔</span></button></span>
+    </form>
+    <a class="pv-system" data-pv="system" href="#" hidden download>下载</a>
+  </header>
+  <p class="pv-status" data-pv="status" role="status"><span class="loading-spinner" role="img" aria-label="加载课件"></span></p>
+  <main class="pv-stage" data-pv="stage"><div class="pv-pages" data-pv="pages" aria-label="课件页面"></div></main>
+</div>
+<script type="module" src="./pdf-viewer-page.js?v=guest-1" fetchpriority="low"></script>
+</body>
+</html>

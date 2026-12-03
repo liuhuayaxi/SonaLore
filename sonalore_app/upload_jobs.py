@@ -65,12 +65,7 @@ class UploadJobs:
         return record
 
     def create(self, source, filename, config, record=None):
-        from .inference_providers import inference_settings
-        config = copy.deepcopy(config)
-        if record and record.metadata.get('batch_options', {}).get('inference_settings'):
-            config['inference_settings'] = copy.deepcopy(record.metadata['batch_options']['inference_settings'])
-        if not record or not record.metadata.get('batch_options', {}).get('inference_settings'):
-            config['inference_settings'] = saved_config() if record else inference_settings.for_new_task('asr', config.get('inference_settings'))
+        config = {**copy.deepcopy(config), 'inference_settings': saved_config()}
         if record:
             for job in self.jobs.values():
                 identity = job.get('recording_id') or job.get('config', {}).get('_upload_recording_id')
@@ -161,6 +156,8 @@ class UploadJobs:
         try:
             provider = saved_config(config.get('inference_settings'), remote_reference=bool(config.get('_remote_operation_key') and config.get('inference_settings', {}).get('asr_provider') != 'local'))
             async with execution_lock(self.lock, provider, 'asr'):
+                config = {**config, 'inference_settings': provider}
+                job['config']['inference_settings'] = provider
                 job.update(status='running', error='')
                 self.save()
                 record = self.record_for(job)
@@ -205,47 +202,21 @@ class UploadJobs:
                 task.cancel()
             else:
                 job.update(status=target, stage='已停止，进度保留')
-        elif action in {'continue', 'retry', 'download'}:
+        elif action in {'continue', 'retry'}:
             if task and not task.done():
                 raise ValueError('任务正在运行或停止')
-            if job['status'] == 'completed' and action != 'download':
+            if job['status'] == 'completed':
                 raise ValueError('任务已经完成')
-            saved_folder = job['config'].get('_remote_operation_dir')
-            if saved_folder and cancel_pending(Path(saved_folder)/'receipt.json'):
-                result = await recover_cancellation(Path(saved_folder)/'receipt.json', job['config']['inference_settings'])
-                job.update(status='paused', stage='取消状态已对账：' + result['state'])
-                self.save()
-                return self.snapshot(job)
-            if action == 'download':
-                folder = Path(job['config'].get('_remote_operation_dir', ''))
-                saved = self.remote_receipt(job)
-                if saved.get('state') not in {'completed', 'downloaded'}:
-                    raise ValueError('远程结果尚未完成')
-                from .inference_providers import remote_client
-                result = await asyncio.to_thread(remote_client(job['config']['inference_settings']).run,
-                    'asr', folder/'audio.wav', folder/'result', receipt_path=folder/'receipt.json')
-                job.update(inference=result, stage='远程结果已下载，可恢复旧操作进行本地归档')
-                self.save()
-                return self.snapshot(job)
             record = self.record_for(job)
             if record:
                 self.require_available(record.id)
             if not record and not Path(job['source_path']).is_file():
                 raise ValueError('上传原件已不存在，请重新上传')
-            saved = self.remote_receipt(job)
-            if action == 'download' and saved.get('state') not in {'completed', 'downloaded'}:
-                raise ValueError('远程结果尚未完成')
-            if saved.get('state') in {'failed', 'canceled'}:
-                raise ValueError('旧操作已终止；请明确新建识别任务')
-            job.update(status='queued', error='', stage='等待对账并继续转写')
+            job.update(status='queued', error='', stage='等待本机继续转写')
             self.schedule(job)
         elif action in {'new_local', 'new_recognition'}:
-            if action=='new_local':
-                from .inference_providers import inference_settings
-                if inference_settings.read().get('classroom_power_saving'):
-                    raise ValueError('课堂省电模式禁止新建 Mac 识别；请先在推理位置中明确关闭省电模式')
             if task and not task.done():
-                raise ValueError('请先暂停旧任务；它可能仍在 Windows 运行')
+                raise ValueError('请先暂停正在执行的识别任务')
             source = Path(job['source_path']) if job['source_path'] else None
             if source is None or not source.is_file():
                 record = self.record_for(job)

@@ -1,0 +1,107 @@
+const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
+const { test } = require('node:test');
+
+const origin = 'http://localhost';
+const userId = 'local-reader';
+const meta = { id: '0123456789abcdef0123', title: '平凹腔', course: '激光原理',
+  date: '2026-12-02', version: '123456abcdef', chapters: ['谐振腔'], abstract: '', sourceCount: 0,
+  file: 'notes/0123456789abcdef0123-123456abcdef.json' };
+const note = { ...meta, markdown: '# 谐振腔\n\n平凹腔的束腰位于平面镜。', sources: [] };
+const assets = path => path === '/data/catalog.json' ? Response.json({ courses: [meta.course], notes: [meta] })
+  : path === '/data/' + meta.file ? Response.json(note) : new Response(null, { status: 404 });
+
+async function fixture(t, upstream) {
+  const [{ sqlite }, { readerAPI }] = await Promise.all([
+    import('../sharingnotes_local/hosting/sqlite.js'), import('../sharingnotes_local/hosting/server.js'),
+  ]);
+  const db = sqlite(':memory:');
+  t.after(() => db.close());
+  const handle = await readerAPI(db, 'test-credential-key-with-at-least-thirty-two-characters', upstream);
+  const run = (path, method = 'GET', body, headers = {}) => handle(new Request(origin + path, {
+    method, headers: { Origin: origin, 'Content-Type': 'application/json',
+      Accept: 'application/x-ndjson', 'X-Reader-Id': userId, ...headers },
+    body: body ? JSON.stringify(path === '/mcp' ? body : { userId, ...body }) : undefined,
+  }), assets, { waitUntil() {} });
+  return { db, run };
+}
+
+test('local Sharing Notes discovers the note through the original indexed search', async t => {
+  const { run } = await fixture(t);
+  const response = await run('/api/search?q=' + encodeURIComponent('平面镜'));
+  assert.equal(response.status, 200);
+  const { results } = await response.json();
+  assert.equal(results[0].id, meta.id);
+  assert.match(results[0].url, /^\/sharingnotes\/\?note=/);
+  const report = await run('/api/study-report');
+  assert.equal(report.status, 200);
+  assert.equal((await report.json()).totals.calls, 0);
+});
+
+for (const type of ['chat-completions', 'responses']) {
+  test('local Sharing Notes streams and stores a ' + type + ' conversation', async t => {
+    const frame = data => 'data: ' + (typeof data === 'string' ? data : JSON.stringify(data)) + '\n\n';
+    const upload = 'data:image/png;base64,iVBORw0KGgo=';
+    let upstreamCalls = 0;
+    const { db, run } = await fixture(t, async (url, options) => {
+      upstreamCalls++;
+      assert.match(url, type === 'responses' ? /\/responses$/ : /\/chat\/completions$/);
+      assert.equal(options.headers.Authorization, 'Bearer fixture-key');
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.model, 'fixture-model');
+      assert.equal(payload.stream, true);
+      assert.match(JSON.stringify(payload), /平面镜/);
+      assert.ok(JSON.stringify(payload).includes(upload));
+      const content = type === 'responses'
+        ? frame({ type: 'response.output_text.delta', delta: '束腰在平面镜。' }) +
+          frame({ type: 'response.completed', response: { usage: { total_tokens: 42 } } })
+        : frame({ choices: [{ delta: { content: '束腰在平面镜。' }, finish_reason: 'stop' }] }) +
+          frame({ choices: [], usage: { total_tokens: 42 } }) + frame('[DONE]');
+      return new Response(content, { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    const credential = await run('/api/credentials', 'PUT', {
+      revision: 0, ai: { type, baseUrl: 'https://provider.example.com/v1',
+        model: 'fixture-model', apiKey: 'fixture-key', vision: true },
+    });
+    assert.equal(credential.status, 200);
+    assert.doesNotMatch(await credential.text(), /fixture-key/);
+    const threadId = randomUUID();
+    const response = await run('/api/ai', 'POST', {
+      threadId, turnId: randomUUID(), question: '束腰位置？', images: [upload],
+      context: { noteId: meta.id, title: meta.title, text: note.markdown },
+    });
+    const frames = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+    assert.equal(upstreamCalls, 1, JSON.stringify(frames));
+    assert.equal(frames.find(event => event.type === 'delta')?.text, '束腰在平面镜。', JSON.stringify(frames));
+    assert.equal(frames.at(-1).type, 'done', JSON.stringify(frames));
+    const saved = await run('/api/ai/history?thread=' + threadId);
+    assert.equal(saved.status, 200);
+    assert.equal((await saved.json()).turns[0].answer, '束腰在平面镜。');
+    const usage = await run('/api/ai/usage');
+    assert.equal((await usage.json()).personal.tokens, 42);
+    const share = await run('/api/ai/share', 'POST', { threadId });
+    assert.match((await share.json()).link, /^\/sharingnotes\/ai-share\//);
+    const row = await db.prepare('SELECT answer_ciphertext FROM reader_ai_turns').first();
+    assert.doesNotMatch(row.answer_ciphertext, /束腰/);
+  });
+}
+
+test('local MCP credentials enforce scopes and can be revoked', async t => {
+  const { run } = await fixture(t);
+  const create = await run('/api/connections', 'POST', { name: 'Reader fixture', scopes: [] });
+  assert.equal(create.status, 201);
+  const { token, id } = await create.json();
+  assert.doesNotMatch(JSON.stringify(await (await run('/api/connections')).json()), new RegExp(token));
+
+  const listTools = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+  const headers = { Accept: 'application/json, text/event-stream' };
+  assert.equal((await run('/mcp', 'POST', listTools, headers)).status, 401);
+  const authorized = { ...headers, Authorization: 'Bearer ' + token };
+  const response = await run('/mcp', 'POST', listTools, authorized);
+  assert.equal(response.status, 200);
+  const names = (await response.json()).result.tools.map(tool => tool.name);
+  assert.ok(names.includes('read_note'));
+  assert.ok(!names.includes('create_annotation') && !names.includes('list_ai_conversations'));
+  assert.equal((await run('/api/connections', 'POST', { id })).status, 200);
+  assert.equal((await run('/mcp', 'POST', listTools, authorized)).status, 401);
+});
