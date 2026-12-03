@@ -46,15 +46,34 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 ::selection { background: color-mix(in srgb, var(--green) 20%, var(--card)); }
 
 @media screen {
-  body {
-    min-height: 100dvh;
-    background-image:
+  html {
+    --page-light:
+      linear-gradient(var(--paper), transparent 72px),
       radial-gradient(52vw 46vh at 12% -6%, var(--ambient-sky), transparent 74%),
       radial-gradient(44vw 40vh at 97% 3%, var(--ambient-blue), transparent 73%),
       radial-gradient(58vw 52vh at 78% 108%, var(--ambient-indigo), transparent 75%);
+    background-image: var(--page-light);
     background-attachment: fixed;
   }
-  body.workspace-embedded { background-image: none; }
+  body { min-height: 100dvh; background-color: transparent; }
+  html:is(.settings-embedded, .note-reader-mode, .note-reader-open, :has(body.workspace-embedded)) {
+    --page-light: none;
+  }
+  /* Continue the page canvas across the fixed gap as content scrolls behind it. */
+  html:not(.settings-embedded, .note-reader-mode, .note-reader-open)
+    body:has(> .app-header):not(.workspace-embedded, .workspace-note-open)::before {
+    content: "";
+    position: fixed;
+    z-index: 19;
+    inset: 0 0 auto;
+    height: calc(var(--bar-gap) + 24px);
+    background-color: var(--paper);
+    background-image: var(--page-light);
+    background-attachment: fixed;
+    -webkit-mask-image: linear-gradient(#000 var(--bar-gap), transparent);
+    mask-image: linear-gradient(#000 var(--bar-gap), transparent);
+    pointer-events: none;
+  }
 }
 
 /* Navigation, sidebars and reader controls float over opaque content. */
@@ -72,6 +91,22 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
   }
 }
 .app-header, .pv-bar { top: var(--bar-gap); margin: var(--bar-gap) var(--bar-gap) 0; }
+.app-header {
+  --header-tint: color-mix(in srgb, var(--card) 70%, var(--paper));
+  border-color: color-mix(in srgb, var(--ink) 13%, transparent);
+  background: var(--header-tint) padding-box;
+  box-shadow: 0 8px 24px -16px color-mix(in srgb, var(--ink) 38%, transparent);
+}
+:root[data-theme="dark"] .app-header { box-shadow: 0 8px 24px -16px rgb(0 0 0 / .68); }
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .app-header {
+    background: linear-gradient(
+      color-mix(in srgb, var(--header-tint) 94%, transparent),
+      color-mix(in srgb, var(--header-tint) 82%, transparent)) padding-box;
+    -webkit-backdrop-filter: blur(18px) saturate(1.15);
+    backdrop-filter: blur(18px) saturate(1.15);
+  }
+}
 .app-header-inner { width: min(1480px, calc(100% - 32px)); min-height: var(--bar-height); padding-block: 8px; gap: 18px; }
 .app-header-tools { gap: 8px; }
 .app-nav { gap: 4px; padding: 3px 4px; }
@@ -141,9 +176,7 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 :is(.app-nav a, .theme-toggle, .header-settings, .ui-button, .mini-button, .ghost-button,
   .secondary-button, .end-button, .workspace-tabs button, .task-tabs button,
   .view-tab, .ai-settings-tabs button, .library-downloads a,
-  .library-card-actions button, .reader-toolbar button, .pv-controls button, .pv-system,
-  .settings-navigation button),
-#settingsDialog .ai-settings-tabs button {
+  .library-card-actions button, .reader-toolbar button, .pv-controls button, .pv-system) {
   border-radius: 999px;
 }
 :is(.theme-toggle, .header-settings) { min-height: 36px; background: transparent; border-color: transparent; }
@@ -152,14 +185,15 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
   background: color-mix(in srgb, var(--green) 9%, transparent);
   color: var(--green-dark);
 }
-:is(.app-nav a, .workspace-tabs button, .task-tabs button)[aria-current="page"],
-:is(.view-tab, .ai-settings-tabs button, .settings-navigation button).active,
-#settingsDialog .ai-settings-tabs button.active {
+:is(.workspace-tabs button, .task-tabs button)[aria-current="page"],
+:is(.view-tab, .ai-settings-tabs button).active {
   border-color: transparent;
   background: var(--card);
   color: var(--green-dark);
   box-shadow: var(--pill-shadow);
 }
+.app-nav a { border-radius: 10px; }
+.app-nav a[aria-current="page"] { border-color: transparent; background: var(--green-soft); }
 :is(.workspace-tabs, .task-tabs, .view-tabs) {
   gap: 5px;
   padding: 5px;
@@ -167,8 +201,6 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--green-soft) 62%, var(--paper));
 }
-.settings-navigation { background: color-mix(in srgb, var(--paper) 75%, var(--green-soft)); }
-#settingsDialog .ai-settings-tabs { border-radius: var(--radius); background: var(--surface); }
 .workspace-tabs button, .task-tabs button { padding: 8px 14px; }
 .workspace-tabs button { border-bottom: 0; }
 .course-nav button.selected { border-color: transparent; background: var(--card); box-shadow: var(--pill-shadow); }
@@ -440,7 +472,7 @@ html.settings-embedded #settingsDialog.settings-dialog {
 }
 
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
-  body { background-image: none; }
+  html { --page-light: none; }
   :is(.app-header, .pv-bar, .note-dialog-header, .course-sidebar, .note-toc,
     .ui-dialog, .settings-dialog.settings, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer) {
     background: var(--card);
@@ -449,10 +481,15 @@ html.settings-embedded #settingsDialog.settings-dialog {
     box-shadow: var(--elevation-1);
   }
   :is(.app-header, .pv-bar, .note-dialog-header, .course-sidebar, .note-toc)::before { display: none; }
+  .app-header { border-color: var(--line); box-shadow: none; }
   dialog::backdrop { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   :is(.app-header, .pv-bar, .note-dialog-header, .course-sidebar, .note-toc)::before { display: none; }
   :is(.settings-bridge-loading, .pv-status, #taskList > .task-empty)::before { animation: none !important; }
+}
+
+@media (forced-colors: active) {
+  .app-nav a[aria-current="page"]:not(:focus-visible) { outline: 1px solid Highlight; outline-offset: -1px; }
 }
