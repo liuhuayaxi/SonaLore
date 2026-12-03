@@ -33,7 +33,7 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 - **本地优先** — 录音、笔记与课程资料默认存储在本机，语音模型可在 Apple Silicon GPU 上运行。
 - **保留知识来源** — 录音时间戳、原始转写、精修结果与课件页共同构建可追溯的学习资料。
-- **灵活的模型选择** — 本地与远程推理可配置，AI 精修、总结、翻译和问答分别选择模型。
+- **灵活的模型选择** — 语音识别、PDF 识别和向量检索在 Mac 上计算。AI 精修、总结、翻译和问答可分别选择模型。
 - **持续积累** — 以课程为单位管理资料、课堂记录与习题，增量更新知识索引。
 
 ## 产品预览
@@ -82,13 +82,13 @@ A local-first AI workspace for transcription, intelligent notes, and course know
     </td>
     <td valign="top">
       <h3>⚡ 可恢复任务流水线</h3>
-      下载、转写、精修与文档解析统一调度；支持任务恢复、失败重试及本地/远程推理。
+      下载、转写、精修与文档解析统一调度，支持任务恢复和失败重试。
     </td>
   </tr>
   <tr>
     <td valign="top">
       <h3>🔗 笔记与资料同步</h3>
-      导出 Markdown，连接 IdeaShell（闪念贝壳）、发布至 SharingNotes，可选 Google Drive 备份。
+      导出 Markdown、用本地 Sharing Notes 复习，也可连接 IdeaShell（闪念贝壳）和 Google Drive。
     </td>
     <td valign="top">
       <h3>🔒 数据由你掌控</h3>
@@ -99,7 +99,7 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 ## 快速开始
 
-**主服务：** macOS（Apple Silicon） · **远程推理节点：** Windows / Linux
+**运行平台** · macOS（Apple Silicon）
 
 安装 [uv](https://docs.astral.sh/uv/)，然后在任意检出目录从源码启动：
 
@@ -111,7 +111,9 @@ cd SonaLore
 
 打开 **[http://127.0.0.1:8765](http://127.0.0.1:8765)**，即可进入工作台。也可以直接双击启动脚本。
 
-应用默认将配置、模型和私有状态保存在检出目录中。资料库可在设置中选择；远程推理默认关闭，如需启用，请填写自己的网关地址。
+应用默认将配置、模型和私有状态保存在检出目录中。资料库可在设置中选择。打开工作台顶栏的「复习笔记」即可进入 [本地 Sharing Notes](http://127.0.0.1:8765/sharingnotes/)。它使用 Sharing Notes 的原版界面和 Liquid Glass，从当前资料库读取笔记、课堂原文、课件和已选为发布的习题。阅读进度、个人批注和 AI 历史保存在本机。
+
+Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更新版本。打开「设置 → AI」填写个人 API 地址、模型和密钥，支持 Chat Completions 与 Responses。启动器在首次运行时安装 MCP 组件，也可以手动运行 `npm ci --prefix sharingnotes_local --ignore-scripts`。在「设置 → 本机 → AI 连接」生成本机 MCP 客户端的授权令牌。原有 Sharing Notes 对外发布配置可以继续用于已经部署的站点。
 
 启动器检查所需依赖。首次使用本地 ASR 时，按需准备模型：
 
@@ -122,12 +124,11 @@ cd SonaLore
 基础录音和本地语音转写不需要 AI API Key。在设置中配置文本 AI 服务即可启用精修、总结和课堂问答；文档识别所需的 MinerU 4 可通过 `scripts/install_mineru4.command` 安装。
 
 <details>
-<summary><b>停止服务、远程推理与高级配置</b></summary>
+<summary><b>停止服务与升级配置</b></summary>
 
 - 停止服务：`./stop_sonalore.command`。
 - 工作台、课程回放与任务 API 共用 8765 端口。
-- 在设置中选择本地 ASR 或可选 Windows / Linux 推理节点。远程节点不是完整的 Windows 桌面客户端。
-- 本地 ASR 使用 MLX 和 Apple Silicon GPU，目前不支持 Apple Neural Engine 推理或自动说话人分离。
+- 本地 ASR 使用 MLX 和 Apple Silicon GPU，目前不支持 Apple Neural Engine 推理或自动说话人分离。旧版远程任务使用已保存的音频或原文件在本机继续处理，已完成的正文和笔记仍可查看。
 - AI 支持 OpenAI Responses 和 Chat Completions 兼容接口。详情见[智能课堂使用与恢复](docs/智能课堂-使用与恢复.md)。
 
 从旧版升级时，先用旧版停止脚本关闭服务，保留原检出中的 `local-data/`、`app-settings.json`、`models/` 和录音目录，再用新脚本启动。如果移动了检出目录，请同步更新配置中指向该目录的绝对路径和启动快捷方式。新配置使用 `SONALORE_*` 和 `X-SonaLore-Client`；旧环境变量、请求头和课程资料元数据仍可读取。浏览器在同一个服务地址上会保留原来的草稿和偏好。
@@ -165,7 +166,7 @@ flowchart LR
 | PDF 解析和课程资料 | [课程资料库](docs/课程资料库设计与使用.md) |
 | 雨课堂习题 | [题库同步](docs/雨课堂题库.md) |
 | SmartClass 回放 | [回放跳转](docs/SmartClass油猴回放跳转.md) |
-| 图文笔记和远程节点 | [操作与部署](docs/ILLUSTRATED_NOTES_AND_WINDOWS.md) |
+| 图文笔记与复习 | [使用说明](docs/ILLUSTRATED_NOTES.md) |
 | 后台任务与恢复 | [任务中心](docs/TASK_CENTER.md) |
 | 云端备份 | [Google Drive 备份](docs/google-drive-backup.md) |
 
@@ -176,7 +177,6 @@ flowchart LR
 SonaLore/
 ├── app.py             # 应用入口与任务编排
 ├── sonalore_app/      # ASR、AI、知识检索与数据管理
-├── ai-infer-node/     # 远程推理节点
 ├── static/            # Web 工作台
 ├── scripts/           # 启动、模型和维护工具
 ├── prompts/           # AI 提示词
@@ -189,7 +189,6 @@ SonaLore/
 ```bash
 .venv/bin/python -m unittest discover -s tests -q
 node --test tests/*.cjs
-.venv/bin/python -m unittest discover -s ai-infer-node/tests -v
 ```
 
 浏览器验收见[测试文档](tests/browser/README.md)，持续集成见 [GitHub Actions](https://github.com/liuhuayaxi/SonaLore/actions/workflows/tests.yml)。
@@ -198,9 +197,17 @@ node --test tests/*.cjs
 
 ## 隐私与数据
 
-本地优先不等于全部功能离线。启用外部 AI、远程推理、教学平台或第三方同步时，对应资料会按配置发送到目标服务。请谨慎配置访问凭证、API Key 和备份权限，勿公开分享包含凭证的备份文件。
+本地优先不等于全部功能离线。启用外部 AI、教学平台或第三方同步时，对应资料会按配置发送到目标服务。请谨慎配置访问凭证、API Key 和备份权限，勿公开分享包含凭证的备份文件。
+
+## 许可证
+
+SonaLore 项目自有代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE)（`PolyForm-Noncommercial-1.0.0`）。学生个人学习、学校及其他教育机构可按许可条款免费使用。非商业用途可以使用、修改和分发代码，分发时须随附许可文本或官方许可链接，并保留适用的版权声明。
+
+公开许可证未涵盖的商业用途须事先取得权利人的书面授权。可通过 [GitHub Issues](https://github.com/liuhuayaxi/SonaLore/issues) 联系项目维护者。随仓库分发的第三方组件沿用各自的许可证。
 
 ## 致谢
+
+本地 Sharing Notes 界面及阅读逻辑来自 Sharing Notes（源码基于 `7a726e2`），与外部站点分别部署。
 
 感谢 [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR)、[MLX](https://github.com/ml-explore/mlx)、[MinerU](https://github.com/opendatalab/MinerU) 等项目提供的技术基础。各模型、依赖及第三方服务遵循各自的许可和使用条款。
 

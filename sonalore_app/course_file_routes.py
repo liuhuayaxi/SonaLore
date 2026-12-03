@@ -574,13 +574,9 @@ class CourseFileAPI:
                 return {'file': item}
             from .inference_providers import inference_settings, runtime_fingerprint
             provider = saved_config(previous.get('inference_settings'), remote_reference=bool(previous.get('operation'))) if resume else inference_settings.for_task('mineru', provider_override)
-            if resume and previous.get('operation'):
-                source = Path(previous['operation']['blob_path'])
-                current_digest = previous['operation']['source_sha256']
-            else:
-                item, source = self.store.file(category, asset_id)
-                current_digest = await asyncio.to_thread(digest_file, source)
-                item['sha256'] = current_digest
+            item, source = self.store.file(category, asset_id)
+            current_digest = await asyncio.to_thread(digest_file, source)
+            item['sha256'] = current_digest
             legacy_upgrade = needs_mineru_upgrade(previous) or bool(previous.get('legacy_upgrade'))
             settings = previous.get('mineru_settings') if resume else None
             if settings is None:
@@ -598,15 +594,12 @@ class CourseFileAPI:
                     existing = None
                 if existing and await asyncio.to_thread(digest_file, existing) == previous.get('output_sha256'):
                     return {'file': item, 'reused': True}
-            operation = previous.get('operation') if resume else None
-            if provider['mineru_provider'] != 'local' and operation is None:
-                operation = freeze(source, provider, settings, parent_id=asset_id)
-            operation_id = operation['operation_id'] if operation else ((previous.get('operation_id') or uuid.uuid4().hex) if resume else uuid.uuid4().hex)
+            operation_id = uuid.uuid4().hex
             item["conversion"] = {**previous, "status": "queued", "stage": "等待 MinerU 识别",
                                   "mineru_settings": settings,
                                   "legacy_upgrade": legacy_upgrade,
                                   'source_sha256': current_digest, 'runtime_fingerprint': current_runtime,
-                                  'operation_id': operation_id, 'operation': operation,
+                                  'operation_id': operation_id, 'operation': None,
                                   "inference_settings": provider,
                                   "progress": 0, "progress_estimate": None, "error": "", "external": False,
                                   "task_hidden": False,
@@ -635,23 +628,7 @@ class CourseFileAPI:
             return {"file": item}
 
     async def conversion_action(self, category, asset_id, action):
-        if action in {'continue', 'retry', 'download'}:
-            item, _ = self.store.get(category, asset_id)
-            state = item.get('conversion', {})
-            path = state.get('operation', {}).get('receipt_path') if state.get('operation') else None
-            saved = receipt(path)
-            if path and cancel_pending(path):
-                state['remote_operation'] = await recover_cancellation(path, saved_config(state.get('inference_settings'), remote_reference=True))
-                state.update(status='paused', stage='取消状态已对账；旧结果与收据保留')
-                self.store.save(category, item)
-                return {'file': item}
-            if action == 'download':
-                state['inference'] = await download_result(path, state['inference_settings'], 'mineru', Path(path).parent/'downloaded-output')
-                state.update(status='pending', stage='远程结果已下载；继续可进行本地打包')
-                self.store.save(category, item)
-                return {'file': item}
-            if saved.get('state') in {'failed', 'canceled'}:
-                raise ValueError('旧操作已终止；请明确新建识别，旧收据保留')
+        if action in {'continue', 'retry'}:
             return await self.start_conversion(category, asset_id, force=True, resume=True)
         if action in {'new_local', 'new_recognition'}:
             return await self.start_conversion(category, asset_id, force=True,
@@ -756,7 +733,7 @@ class CourseFileAPI:
                     "stage": "原件在识别时发生变化，请重新识别" if changed else "MinerU 识别完成",
                     "name": output.name, "progress": 100, "created_at": item["conversion"].get("created_at", local_now()),
                     'source_sha256': source_digest, 'output_sha256': digest_file(output),
-                    'runtime_fingerprint': runtime_identity, 'operation_id': operation_id, 'operation': operation,
+                    'runtime_fingerprint': runtime_identity, 'operation_id': operation_id, 'operation': None,
                     "sha256": digest_file(output), "updated_at": local_now(), **report}
                 if provider is not None:
                     item['conversion']['inference_settings'] = provider

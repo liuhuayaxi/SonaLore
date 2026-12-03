@@ -4,11 +4,9 @@ import asyncio
 import copy
 import json
 import time
-import uuid
 import wave
 from collections import deque
 from pathlib import Path
-from .paths import PRIVATE_ROOT
 from .remote_operations import saved_config, without_secrets
 from typing import Any
 
@@ -81,40 +79,12 @@ class TranscriptionSession:
         self.recording: RecordingRecord | None = None
         self.accepting_audio = False
         self.recovered = False
-        self.remote_lease_task = None
-        self.remote_lease_routing = None
-        self.remote_lease_id = None
 
     async def send(self, payload: dict[str, Any]) -> None:
         try:
             await self.ws.send_json(payload)
         except (RuntimeError, OSError, WebSocketDisconnect):
             pass
-
-    async def remote_lease_loop(self, recording):
-        from .remote_classroom import request
-        cfg=self.config.get('inference_settings') or {}
-        lease_id=recording.id+'-'+uuid.uuid4().hex[:12]
-        self.remote_lease_id=lease_id
-        try:
-            while self.accepting_audio and self.recording is recording:
-                try:
-                    result=await asyncio.to_thread(request,cfg,'/v1/classroom/begin',{'session_id':lease_id},10)
-                    await self.send({'type':'processing_location','provider':'remote','available':True,'message':result['message']})
-                except Exception:
-                    await self.send({'type':'processing_location','provider':'remote','available':False,'message':'Windows 暂不可用；录音继续保存，片段等待补转'})
-                await asyncio.sleep(20)
-        finally:
-            try:await asyncio.to_thread(request,cfg,'/v1/classroom/end',{'session_id':lease_id},5)
-            except Exception:pass
-
-    async def release_remote_compute(self):
-        if self.config.get('inference_settings',{}).get('asr_provider','local')=='local':return
-        from .remote_classroom import request
-        try:
-            await asyncio.to_thread(request,self.config['inference_settings'],'/v1/classroom/end',
-                {'session_id':self.remote_lease_id or self.recording.id},10)
-        except Exception:pass
 
     def track(self, coro: Any) -> None:
         task = asyncio.create_task(coro)
@@ -165,7 +135,6 @@ class TranscriptionSession:
             return True
         self.config.update(clean)
         self.persist_capture_config()
-        self.refresh_remote_lease()
         return False
 
     def apply_pending_config(self) -> None:
@@ -173,7 +142,6 @@ class TranscriptionSession:
             self.config.update(self.pending_config)
             self.pending_config.clear()
             self.persist_capture_config()
-            self.refresh_remote_lease()
 
     def persist_capture_config(self):
         """Save the route at an audio boundary so a crash tail keeps its owner."""
@@ -183,16 +151,6 @@ class TranscriptionSession:
         if self.recording.metadata.get('capture_config_snapshot') != snapshot:
             self.recording.metadata['capture_config_snapshot'] = snapshot
             self.recording.save_metadata()
-
-    def refresh_remote_lease(self):
-        """Apply routing at audio boundaries without altering accepted clips."""
-        remote=self.config.get('inference_settings',{}).get('asr_provider','local')!='local'
-        routing=self.config.get('inference_settings') or {}
-        if self.remote_lease_task and (not remote or self.remote_lease_routing!=routing):
-            self.remote_lease_task.cancel();self.remote_lease_task=None
-        if remote and self.accepting_audio and self.recording and not (self.remote_lease_task and not self.remote_lease_task.done()):
-            self.remote_lease_routing=copy.deepcopy(routing)
-            self.remote_lease_task=asyncio.create_task(self.remote_lease_loop(self.recording))
 
     def add_preroll(self, chunk: np.ndarray) -> None:
         self.preroll.append(chunk)
@@ -237,8 +195,7 @@ class TranscriptionSession:
             self.silence_samples = 0
             self.voiced_samples += len(audio)
 
-        if (self.config.get('inference_settings', {}).get('asr_provider', 'local') == 'local'
-                and self.sample_count >= int(1.5 * SAMPLE_RATE)) and (
+        if self.sample_count >= int(1.5 * SAMPLE_RATE) and (
             # BF16 1.7B is fast on Apple Silicon, but repeated full-prefix decoding
             # is the main energy cost. A configurable ~6 s cadence stays interactive without
             # keeping the GPU busy continuously.
@@ -270,13 +227,6 @@ class TranscriptionSession:
             await self.detach_and_process("length", continue_speaking=True)
 
     async def run_partial(self, audio: np.ndarray, segment_id: int) -> None:
-        # Remote sessions intentionally skip rolling previews.  A preview is
-        # not a complete durable operation and must never accidentally invoke
-        # the Mac model when Windows is selected; the complete segment below
-        # is the authoritative Windows ASR path.
-        if self.config.get('inference_settings', {}).get('asr_provider', 'local') != 'local':
-            self.partial_running = False
-            return
         try:
             text, language, seconds = await self.model_manager.transcribe(
                 audio,
@@ -328,7 +278,6 @@ class TranscriptionSession:
         }
         config_snapshot = json.loads(json.dumps(self.config))
         entry = recording.metadata['pending_segments'][str(current_id)]
-        self.prepare_remote_segment(recording, current_id, audio, config_snapshot)
         entry['config_snapshot'] = without_secrets(config_snapshot)
         recording.save_metadata()
         self.segment_id = recording.next_segment_id
@@ -347,24 +296,6 @@ class TranscriptionSession:
                 segment_end,
             )
         )
-
-    @staticmethod
-    def prepare_remote_segment(recording, segment_id, audio, snapshot):
-        if snapshot.get('inference_settings', {}).get('asr_provider', 'local') == 'local':
-            return
-        from .inference_providers import prepare_audio
-        # Existing remote snapshots retain their request parameters and route.
-        folder = snapshot.get('_remote_operation_dir')
-        if not folder:
-            params = asr_params_with_terminology(snapshot.get('asr_params'), snapshot.get('terminology'))
-            params['max_tokens'] = min(int(params.get('max_tokens', 4096)), 2048,
-                                      max(192, int(len(audio) / SAMPLE_RATE * 10) + 128))
-            snapshot['asr_params'] = params
-            folder = PRIVATE_ROOT/'remote-operations'/'live'/recording.id/str(segment_id)
-            snapshot['_remote_operation_dir'] = str(folder)
-        prepare_audio(folder, audio, snapshot.get('language'),
-            asr_terminology_context(str(snapshot.get('context', '')), snapshot.get('terminology')),
-            4096, snapshot['inference_settings'], snapshot.get('asr_params'))
 
     def reset_audio(self, continue_speaking: bool = False) -> None:
         self.chunks = []
@@ -400,7 +331,6 @@ class TranscriptionSession:
                     str(config.get("context", "")), config.get("terminology")
                 ),
                 inference_config=config.get('inference_settings'),
-                operation_dir=config.get('_remote_operation_dir'),
                 priority=0, metrics=metrics,
                 asr_params=asr_params_with_terminology(
                     config.get("asr_params"), config.get("terminology")
@@ -780,7 +710,6 @@ class TranscriptionSession:
         recording.save_metadata()
         self.accepting_audio = True
         self.persist_capture_config()
-        self.refresh_remote_lease()
         self.segment_id = recording.next_segment_id
         await self.send(
             {
@@ -789,8 +718,7 @@ class TranscriptionSession:
                 "session": recording.public(),
             }
         )
-        if self.config['inference_settings']['asr_provider'] == 'local':
-            self.track(self.model_manager.load(force_local=True))
+        self.track(self.model_manager.load())
         if self.config.get("ai_correction"):
             self.schedule_periodic("review", recording, json.loads(json.dumps(self.config)))
         if self.config.get("summary_enabled"):
@@ -833,9 +761,6 @@ class TranscriptionSession:
                     canonical = Path(folder)/'audio.wav'
                     if canonical.is_file():
                         return sf.read(canonical, dtype='float32')[0]
-                    # Completed result recovery does not use samples; a missing
-                    # canonical input must never fall back to current audio.
-                    return np.empty(0, dtype=np.float32)
                 if not frames:
                     return None
                 with wave.open(str(path), 'rb') as audio:
@@ -845,10 +770,9 @@ class TranscriptionSession:
             samples = await asyncio.to_thread(read_range)
             if samples is None:
                 continue
-            if not folder and snapshot.get('inference_settings', {}).get('asr_provider', 'local') != 'local':
-                await asyncio.to_thread(self.prepare_remote_segment, record, item['id'], samples, snapshot)
-                item['config_snapshot'] = without_secrets(snapshot)
-                record.save_metadata()
+            if not len(samples):
+                continue
+            snapshot['inference_settings'] = saved_config()
             self.track(self.run_final(samples, int(item['id']), json.loads(json.dumps(snapshot)),
                                       "recovery", record, float(item["start"]), float(item["end"])))
 
@@ -856,9 +780,6 @@ class TranscriptionSession:
         # Stop capture immediately. A slow ASR/AI request must not hold the
         # pause acknowledgement or prevent the user from resuming capture.
         self.accepting_audio = False
-        if self.remote_lease_task:
-            self.remote_lease_task.cancel()
-            self.remote_lease_task=None
         if self.speaking and self.chunks:
             await self.detach_and_process("pause")
         else:

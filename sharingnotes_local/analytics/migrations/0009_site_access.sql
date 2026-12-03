@@ -1,0 +1,1 @@
+ALTER TABLE reader_users ADD COLUMN can_read INTEGER NOT NULL DEFAULT 1;

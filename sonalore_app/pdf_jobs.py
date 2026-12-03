@@ -107,7 +107,7 @@ class PDFJobs:
             remote_reference=any(item.get('operation') for item in job['files']))
         if action in {'new_local', 'new_recognition'}:
             if active:
-                raise ValueError('请先暂停旧任务，再创建新任务；旧远程操作可能仍在执行')
+                raise ValueError('请先暂停旧任务，再创建新任务；避免同时处理同一原件')
             return self.start([item['source_path'] for item in job['files']],
                 {'mineru_provider': 'local'} if action == 'new_local' else job['inference_settings'])
         if action in {"pause", "cancel"}:
@@ -127,10 +127,10 @@ class PDFJobs:
                     self.tasks[ident].cancel()
             else:
                 job.update(status=target, stage="已暂停，可继续" if action == "pause" else "已取消，已完成文件保留")
-        elif action in {"continue", "retry", "download"}:
+        elif action in {"continue", "retry"}:
             if active:
                 raise ValueError("任务正在处理或停止，请稍后再试")
-            pending = [item for item in job['files'] if item['status'] != 'completed' or action == 'download']
+            pending = [item for item in job['files'] if item['status'] != 'completed']
             if not pending:
                 raise ValueError("所有文件已经完成")
             if job['inference_settings']['mineru_provider'] == 'local':
@@ -140,11 +140,6 @@ class PDFJobs:
             if any(item["source_path"] in active_sources for item in pending):
                 raise ValueError("文件已在另一项任务中识别")
             for item in pending:
-                saved = receipt(self.receipt_path(job, job['files'].index(item), item))
-                if action == 'download' and saved.get('state') not in {'completed', 'downloaded'}:
-                    raise ValueError('远程结果尚未完成，不能仅恢复下载')
-                if saved.get('state') in {'failed', 'canceled'}:
-                    raise ValueError('旧操作已终止；请明确选择新识别，旧收据将保留')
                 item.update(status="pending", progress=0, error="", stage="等待重新识别")
             job.update(status="queued", stage="等待 MinerU 识别", finished_at=0)
             # Continue/retry restores the saved operation and provider snapshot.
@@ -171,7 +166,7 @@ class PDFJobs:
                     settings = job["mineru_settings"] = mineru_settings.read()
                 total = len(job["files"])
                 for index, item in enumerate(job["files"]):
-                    if item["status"] == "completed" and job.get("recovery_action") != "download":
+                    if item["status"] == "completed":
                         continue
                     check_stopped(stop)
                     item.update(status="running", progress=None, stage="准备 MinerU")
@@ -193,20 +188,8 @@ class PDFJobs:
                         self.save()
 
                     try:
-                        path = self.receipt_path(job, index, item)
-                        if provider['mineru_provider'] != 'local' and cancel_pending(path):
-                            item['remote_operation'] = await recover_cancellation(path, provider)
-                            item.update(status='paused', stage='取消状态已对账；新识别需新建任务')
-                            self.save()
-                            continue
-                        if job.get('recovery_action') == 'download':
-                            result = await download_result(path, provider, 'mineru', path.parent/'downloaded-output')
-                            item.update(status='pending', stage='远程结果已下载，可继续进行本地打包', inference=result)
-                            item['remote_operation'] = receipt(path)
-                            self.save()
-                            continue
                         inference_metadata = {}
-                        output = await conversion_worker(convert_pdf_to_ai, Path(item.get('operation', {}).get('blob_path') or item['source_path']),
+                        output = await conversion_worker(convert_pdf_to_ai, Path(item['source_path']),
                             builder_script=ROOT / "scripts" / "build_ai_friendly_pdf.py",
                             python_executable=Path(sys.executable), stop=stop,
                             settings=settings, inference_metadata=inference_metadata,
@@ -214,43 +197,6 @@ class PDFJobs:
                             local_guard=LocalComputeGuard(self.lock, loop) if provider['mineru_provider'] != 'local' else None,
                             receipt_path=self.receipt_path(job, index, item),
                             progress=lambda stage, percent, callback=update: loop.call_soon_threadsafe(callback, stage, percent))
-                        # A frozen remote input lives in the disposable operation
-                        # folder. Publish the final PDF beside the user source
-                        # before discarding the frozen input and downloaded ZIP.
-                        if item.get('operation'):
-                            from .pdf_ai import ai_pdf_output_path
-                            destination = ai_pdf_output_path(Path(item['source_path']))
-                            if destination != output:
-                                published = False
-                                def publish():
-                                    import os
-                                    nonlocal published
-                                    created = False
-                                    try:
-                                        with output.open('rb') as source_file, destination.open('xb') as target_file:
-                                            created = True
-                                            shutil.copyfileobj(source_file, target_file)
-                                            target_file.flush()
-                                            os.fsync(target_file.fileno())
-                                        published = True
-                                    except BaseException:
-                                        if created:
-                                            destination.unlink(missing_ok=True)
-                                        raise
-                                from .media_retention import file_worker
-                                try:
-                                    await file_worker(publish)
-                                except asyncio.CancelledError:
-                                    if published:
-                                        item.update(status='completed', stage='转换完成', progress=100,
-                                            output_path=str(destination), output_name=destination.name,
-                                            error='', mineru_settings=dict(settings),
-                                            progress_estimate=timing.finish(), inference=inference_metadata)
-                                        self.save()
-                                        from .remote_operations import discard_completed_payloads
-                                        discard_completed_payloads(self.receipt_path(job, index, item))
-                                    raise
-                                output = destination
                         item.update(status="completed", stage="转换完成", progress=100,
                                     output_path=str(output), output_name=output.name, error="", mineru_settings=dict(settings),
                                     progress_estimate=timing.finish(), inference=inference_metadata)

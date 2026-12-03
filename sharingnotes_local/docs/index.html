@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="color-scheme" content="light dark" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; worker-src 'self'; media-src 'self'; img-src 'self' data:; font-src 'self'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    />
+    <meta name="theme-color" content="#f7f8f5" />
+    <meta
+      name="description"
+      content="课程图文笔记与资料库：公式阅读、课堂原文定位和 AI 友好版 PDF。"
+    />
+    <title>复习工作台 · Sharing Notes</title>
+    <script src="/sharingnotes/theme-init.js?v=3&amp;reader=1" blocking="render"></script>
+    <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./vendor/katex/katex.min.css" />
+    <link rel="stylesheet" href="./style.css?v=homework-return-1" />
+<link rel="stylesheet" href="./theme.css?v=reader-rail-2">
+<link rel="stylesheet" href="./annotations.css?v=ai-images-2">
+    <link rel="stylesheet" href="./site-guide.css?v=motion-1" />
+    <link rel="preload" href="./data/catalog.json" as="fetch" crossorigin />
+    <link rel="preload" href="./data/resources.json" as="fetch" crossorigin />
+    <script defer id="katex-lib" src="./vendor/katex/katex.min.js"></script>
+    <script type="module" src="./protect.js?v=account2"></script>
+    <link rel="modulepreload" href="./app.js?v=course-sections-2" />
+    <link rel="modulepreload" href="./analytics.js?v=guest-1" />
+    <link rel="modulepreload" href="./core.js?v=qa-1" />
+    <link rel="modulepreload" href="./workspace.js?v=course-sections-2" />
+    <script type="module" src="./dialog-motion.js?v=guest-1"></script>
+    <script type="module" src="./app.js?v=course-sections-2"></script>
+    <script type="module" src="./liquid.js?v=ai-share-ui-2"></script>
+    <script type="module" src="./account.js?v=guest-1"></script>
+    <script type="module" src="./local-backup.js?v=guest-1"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <button
+        class="icon-button sidebar-toggle"
+        id="menu-button"
+        type="button"
+        aria-label="收起课程栏"
+        aria-controls="sidebar"
+        aria-expanded="true"
+      >
+          <svg class="ui-icon notion-icon sidebar-desktop" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#sidebar"/></svg><svg class="ui-icon notion-icon sidebar-mobile" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#menu"/></svg>
+        </button>
+      <button id="ai-sidebar-toggle" class="icon-button sidebar-toggle" type="button" aria-controls="ai-sidebar" aria-expanded="false" aria-label="展开 AI 历史" title="展开 AI 历史" hidden>
+        <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#sidebar"/></svg>
+      </button>
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">阅</span>
+        <span>一起复习</span>
+      </a>
+      <button class="search-launch" id="open-search" type="button" aria-label="搜索知识点、公式或课堂原文">
+        <svg class="ui-icon notion-icon search-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#search"/></svg>
+        <span class="search-launch-long">搜索知识点、公式或课堂原文</span><span class="search-launch-short">搜索</span>
+        <kbd>/</kbd>
+      </button>
+      <nav class="top-actions" aria-label="工作台与阅读工具">
+        <button id="expand-toc" class="icon-button expand-toc" type="button" aria-controls="reader-toc" aria-label="展开目录" hidden><svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#menu"/></svg><span>目录</span></button>
+        <button id="fullscreen-reading" class="icon-button" type="button" aria-label="全屏阅读" aria-pressed="false" title="全屏阅读" hidden>⛶</button>
+        <button
+          id="exit-fullscreen-reading"
+          type="button"
+          class="quiet-button"
+          hidden
+        >
+          退出全屏阅读
+        </button>
+        <button
+          id="study-button"
+          type="button"
+          class="quiet-button nav-button"
+          aria-haspopup="dialog"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#history"/></svg><span class="study-button-label">复习热力图</span>
+          <span id="study-today">0 分钟</span>
+        </button>
+        <button id="view-library" type="button" class="quiet-button nav-button"><svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#library"/></svg><span class="nav-label">课程资料库</span></button>
+        <button id="view-workspace" type="button" class="quiet-button nav-button"><svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#home"/></svg><span class="nav-label">工作台</span></button>
+
+        <button
+          id="ai-chat-button"
+          type="button"
+          class="quiet-button nav-button"
+          aria-label="打开 AI 提问"
+        ><svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg?v=qa-ai-1#ai"/></svg><span class="nav-label">AI 提问</span></button>
+        <button
+          id="settings-button"
+          type="button"
+          class="icon-button"
+          aria-label="打开设置"
+          aria-haspopup="dialog"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#settings"/></svg>
+        </button>
+        <button
+          id="theme-button"
+          type="button"
+          class="icon-button"
+          aria-label="切换阅读配色"
+        >
+          <svg class="ui-icon notion-icon theme-icon theme-icon-light" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#theme-light"/></svg><svg class="ui-icon notion-icon theme-icon theme-icon-dark" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#theme-dark"/></svg>
+        </button>
+      </nav>
+      <div class="progress-track" aria-hidden="true">
+        <span id="reading-progress"></span>
+      </div>
+    </header>
+    <div class="nav-backdrop" id="nav-backdrop" hidden></div>
+    <aside class="sidebar" id="sidebar" aria-label="课程和课次">
+      <nav id="course-list" class="course-list" aria-label="选择课程"></nav>
+      <div class="chapter-filter">
+        <select id="chapter-filter" aria-label="选择章节" disabled>
+          <option value="">先选择课程</option>
+        </select>
+      </div>
+      <div class="lesson-list-heading">
+        <span id="lesson-list-label">全部课堂笔记</span>
+        <select id="sort-order" aria-label="课次排序">
+          <option value="newest">最近在前</option>
+          <option value="oldest">最早在前</option>
+        </select>
+      </div>
+      <nav id="lesson-list" class="lesson-list" aria-label="选择课次"></nav>
+
+      <div class="sidebar-footer">
+        <span id="publication-date"></span>
+      </div>
+    </aside>
+    <main class="workspace-shell" id="workspace" aria-busy="true">
+      <header class="workspace-header">
+        <div>
+          <h1 id="workspace-title">复习工作台</h1>
+          <button id="continue-reading" class="continue-reading" type="button" hidden><svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#reading"/></svg><span class="continue-label">继续阅读</span><span class="continue-title" id="continue-title"></span><svg class="ui-icon notion-icon continue-chevron" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#chevron-right"/></svg></button>
+          <p id="workspace-description" role="status"><span class="loading-spinner" role="img" aria-label="读取课程笔记"></span></p>
+        </div>
+        <a class="study-report-link" href="./study-report" aria-label="学习月报" title="学习月报">
+          <svg class="ui-icon" aria-hidden="true" focusable="false"><use href="./study-party.svg#party"/></svg>
+          <span>学习月报</span>
+        </a>
+      </header>
+      <div class="workspace-overview" id="lesson-overview">
+        <span>
+          <strong id="workspace-course-count">—</strong>
+          门课程
+        </span>
+        <span>
+          <strong id="workspace-note-count">—</strong>
+          篇笔记
+        </span>
+        <span>
+          <strong id="workspace-image-count">—</strong>
+          幅配图
+        </span>
+      </div>
+      <div class="workspace-overview" id="homework-overview" hidden></div>
+      <nav id="course-sections" aria-label="课程内容" hidden>
+        <a id="course-notes-link" data-course-section="notes">课堂笔记</a>
+        <a id="course-homework-link" data-course-section="homework">课后作业</a>
+      </nav>
+      <div class="workspace-section-heading" id="timeline-heading">
+        <h2>课堂时间线</h2>
+      </div>
+      <div id="workspace-timeline"></div>
+      <div id="homework-list" class="timeline-notes" hidden></div>
+    </main>
+    <main
+      class="workspace-shell materials-library"
+      id="materials-library"
+      hidden
+    >
+      <header class="workspace-header">
+        <div>
+          <h1 id="materials-title">课程资料库</h1>
+          <p id="materials-count"></p>
+        </div>
+        <input
+          type="search"
+          id="library-query"
+          class="library-query"
+          placeholder="搜索 PDF 标题、课程、分类或日期"
+          aria-label="搜索课程资料"
+        />
+      </header>
+
+      <section id="library-pdf-section">
+        <div id="library-pdfs" class="materials-grid"></div>
+      </section>
+    </main>
+    <main class="reader-shell" id="reader-shell" aria-busy="false" hidden>
+      <div class="reader-content" id="lesson-content">
+        <div class="reader-topline">
+          <span class="course-badge" id="note-course">课程笔记</span>
+        </div>
+        <h1 class="note-title" id="note-title">复习笔记</h1>
+        <p class="note-chapter" id="note-chapter">章节待确认</p>
+        <div class="note-meta" id="note-meta"></div>
+        <nav class="note-ppt-links" id="note-ppt-links" aria-label="本篇课件跳转" hidden></nav>
+        <div class="reader-tools">
+          <div class="tool-group">
+            <button class="quiet-button" id="open-toc" type="button">目录</button>
+            <button class="quiet-button" id="open-sources" type="button">
+              课堂原文
+            </button>
+            <button class="quiet-button" id="open-personal" type="button">
+              我的标注
+            </button>
+            <button class="quiet-button" id="open-annotations" type="button">
+              笔记与批注
+            </button>
+          </div>
+          <div class="tool-group compact-tools">
+            <button
+              class="icon-button"
+              id="font-smaller"
+              type="button"
+              aria-label="缩小正文"
+            >
+              A−
+            </button>
+            <button
+              class="icon-button"
+              id="font-larger"
+              type="button"
+              aria-label="放大正文"
+            >
+              A＋
+            </button>
+          </div>
+        </div>
+        <section id="note-materials" class="note-materials" hidden>
+          <details>
+            <summary>本篇使用的资料</summary>
+            <div id="note-materials-list"></div>
+          </details>
+        </section>
+        <div id="note-loading" role="status"><span class="loading-spinner" role="img" aria-label="加载笔记"></span></div>
+        <div id="load-error" class="load-error" hidden role="alert"></div>
+        <article
+          class="markdown-body"
+          id="note-body"
+          aria-label="复习笔记正文"
+        ></article>
+        <section class="note-end" id="note-end" hidden>
+          <span>读到这里，给自己留一点思考。</span>
+          <button id="end-personal" class="quiet-button" type="button">
+            写下这节课的疑问 →
+          </button>
+        </section>
+        <nav
+          class="adjacent-notes"
+          id="adjacent-notes"
+          aria-label="相邻课次"
+        ></nav>
+      </div>
+      <div class="reader-content" id="homework-content" hidden>
+        <div class="reader-topline">
+          <span class="course-badge" id="homework-course"></span>
+          <a id="homework-back" data-course-section="homework" aria-label="返回作业列表" title="返回作业列表">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+              <path d="M5 9h9a4.5 4.5 0 0 1 0 9h-3M9 5 5 9l4 4"/>
+            </svg>
+          </a>
+        </div>
+        <h1 class="note-title" id="homework-title"></h1>
+        <p class="note-meta" id="homework-meta"></p>
+        <div class="reader-tools">
+          <button class="quiet-button" id="homework-toc" type="button">题目目录</button>
+          <div class="tool-group compact-tools">
+            <button class="icon-button" id="homework-smaller" type="button" aria-label="缩小正文">A−</button>
+            <button class="icon-button" id="homework-larger" type="button" aria-label="放大正文">A＋</button>
+          </div>
+        </div>
+        <div id="homework-body" class="markdown-body"></div>
+      </div>
+    </main>
+    <aside class="toc-panel" id="reader-toc" aria-label="当前笔记目录" hidden>
+      <div class="toc-heading">
+        <span>本篇目录</span>
+        <span id="toc-count"></span>
+        <button
+          id="collapse-toc"
+          type="button"
+          class="icon-button"
+          aria-label="关闭目录"
+          title="关闭目录"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+        </button>
+      </div>
+      <nav id="toc"></nav>
+      <button id="back-top" class="back-top" type="button">回到顶部 ↑</button>
+    </aside>
+    <dialog
+      class="search-dialog"
+      id="search-dialog"
+      aria-labelledby="search-title"
+    >
+      <div class="search-dialog-header">
+        <label id="search-title" class="sr-only" for="search-input">搜索课程内容</label>
+        <button
+          class="icon-button"
+          id="close-search"
+          type="button"
+          aria-label="关闭搜索"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+        </button>
+      </div>
+      <div class="search-input-wrap">
+        <svg class="ui-icon notion-icon search-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#search"/></svg>
+        <input
+          type="search"
+          id="search-input"
+          placeholder="例如：布拉格、全反射、8086、信道容量"
+          autocomplete="off"
+          maxlength="200"
+        />
+      </div>
+      <div class="search-options">
+        <label>
+          <input type="checkbox" id="search-sources" checked />
+          同时搜索课堂原文
+        </label>
+      </div>
+      <p class="search-status" id="search-status" role="status">
+        输入关键词开始搜索，按 Esc 返回阅读。
+      </p>
+      <div id="search-results" class="search-results"></div>
+    </dialog>
+    <div class="drawer-backdrop" id="drawer-backdrop" hidden></div>
+    <aside class="drawer" id="drawer" hidden aria-label="课堂原文与个人标注">
+      <div class="drawer-heading">
+        <div>
+          <h2 id="drawer-title">课堂原文</h2>
+        </div>
+        <button
+          id="close-drawer"
+          class="icon-button"
+          type="button"
+          aria-label="关闭侧栏"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+        </button>
+      </div>
+      <p class="drawer-context" id="drawer-context"></p>
+      <div class="source-list" id="source-list"></div>
+      <div id="personal-panel" class="personal-panel" hidden>
+        <label for="personal-note">标注</label>
+        <textarea
+          id="personal-note"
+          placeholder="写下你的理解、易错点或下次想问的问题…"
+        ></textarea>
+        <div id="personal-conflicts"></div>
+        <p id="personal-status" role="status"></p>
+        <button class="quiet-button" id="clear-personal" type="button">
+          清空这篇的个人标注
+        </button>
+      </div>
+    </aside>
+    <aside id="site-guide" class="guide-coach" popover="manual" role="region" aria-label="使用指南" hidden>
+      <div id="guide-spotlight" aria-hidden="true" hidden>
+        <div class="guide-focus-frame"></div>
+        <div class="guide-action-label"></div>
+      </div>
+      <div class="guide-card">
+        <div class="guide-heading">
+          <span id="guide-position">使用指南</span>
+          <button id="close-site-guide" class="icon-button" type="button" aria-label="退出指南" title="退出指南">
+            <svg class="ui-icon notion-icon" aria-hidden="true"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+          </button>
+        </div>
+        <div class="guide-progress" aria-hidden="true"></div>
+        <div class="guide-copy" aria-live="polite" aria-atomic="true">
+          <h2 id="guide-title" tabindex="-1"></h2>
+          <p id="guide-hint"></p>
+        </div>
+        <p id="guide-mcp-note" hidden><strong>可选的 MCP 连接</strong>在「AI 连接」为本机 MCP 客户端生成令牌后，客户端可以读取授权的笔记或选区。站内提问可以直接使用。</p>
+        <div class="guide-actions">
+          <button id="guide-start" class="primary-button" type="button">跟着做</button>
+          <button id="guide-select" class="primary-button" type="button" hidden>选中这句</button>
+          <button id="guide-play" class="quiet-button" type="button">看演示</button>
+        </div>
+      </div>
+      <svg id="guide-pointer" viewBox="0 0 26 32" width="26" height="32" aria-hidden="true" hidden>
+        <path d="M3 2 23 17l-9 1.5L10 28z" fill="var(--green)" stroke="var(--paper)" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>
+    </aside>
+    <dialog class="ai-drawer" id="ai-drawer" aria-labelledby="ai-title">
+      <header class="ai-drawer-header">
+        <div>
+          <h2 id="ai-title">AI 提问</h2>
+          <p id="ai-note-title"></p>
+        </div>
+        <div class="settings-actions ai-header-actions">
+          <button id="ai-new-chat" type="button" class="icon-button" aria-label="新会话" title="新会话">
+            <svg class="ui-icon notion-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4.375v11.25M4.375 10h11.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+          </button>
+          <button
+            id="ai-history-button"
+            type="button"
+            class="icon-button"
+            aria-pressed="false"
+            aria-label="历史会话"
+            title="历史会话"
+          >
+            <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#history"/></svg>
+          </button>
+          <button
+            id="close-ai"
+            class="icon-button"
+            type="button"
+            aria-label="收起 AI 面板"
+            title="收起 AI 面板"
+          >
+            <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+          </button>
+        </div>
+      </header>
+      <aside id="ai-sidebar" class="ai-sidebar" aria-label="AI 历史记录" hidden>
+        <div class="ai-sidebar-actions">
+          <button id="ai-sidebar-new" type="button" class="icon-button" aria-label="新会话" title="新会话">
+            <svg class="ui-icon notion-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4.375v11.25M4.375 10h11.25" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+          </button>
+          <h2 class="ai-sidebar-title">AI 对话</h2>
+        </div>
+        <div class="ai-sidebar-filter" role="group" aria-label="筛选对话来源">
+          <button type="button" data-source="all" aria-pressed="true">全部</button>
+          <button type="button" data-source="library" aria-pressed="false">主页</button>
+          <button type="button" data-source="note" aria-pressed="false">笔记旁</button>
+        </div>
+        <nav id="ai-thread-list" class="ai-thread-list"></nav>
+      </aside>
+      <div
+        id="ai-messages"
+        class="ai-messages"
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+      ></div>
+      <div class="ai-state-row">
+        <p id="ai-status" class="ai-status" role="status"></p>
+        <button id="ai-open-note" type="button" class="quiet-button" hidden>
+          打开笔记
+        </button>
+      </div>
+      <form id="ai-form" class="ai-composer">
+        <div class="ai-composer-shell">
+        <div id="ai-selection" class="ai-selection" hidden>
+          <div class="ai-selection-copy">
+            <span>引用原文</span>
+            <blockquote id="ai-selection-text"></blockquote>
+          </div>
+          <button id="ai-clear-selection" type="button" class="icon-button" aria-label="移除引用" title="移除引用">
+            <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+          </button>
+        </div>
+        <div id="ai-images" class="ai-images" hidden></div>
+        <p id="ai-image-status" role="status"></p>
+        <input id="ai-image-input" type="file" multiple hidden>
+        <button id="ai-attach" class="ai-composer-icon" type="button" aria-label="添加图片或文件" title="添加图片或文件" hidden>
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4.375v11.25M4.375 10h11.25" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <label class="sr-only" for="ai-question">问题</label>
+        <textarea
+          id="ai-question"
+          rows="1"
+          placeholder="输入问题"
+          enterkeyhint="send"
+        ></textarea>
+        <button id="ai-send" class="ai-composer-icon" type="submit" aria-label="发送" title="发送">
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5v-11M5.5 9 10 4.5 14.5 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button id="ai-stop" class="ai-composer-icon" type="button" aria-label="停止" title="停止" hidden>
+          <svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="6" y="6" width="8" height="8" rx="1" fill="currentColor"/></svg>
+        </button>
+        </div>
+      </form>
+      <div class="ai-quota-row">
+        <p id="ai-quota-label" hidden></p>
+        <button id="ai-refresh-quota" type="button" class="quiet-button" hidden>刷新额度</button>
+      </div>
+    </dialog>
+    <dialog
+      class="image-dialog"
+      id="image-dialog"
+      aria-labelledby="image-title"
+    >
+      <header class="image-toolbar">
+        <h2 id="image-title">课堂配图</h2>
+        <div>
+          <button class="quiet-button" id="image-size" type="button">
+            原始尺寸
+          </button>
+          <button
+            class="icon-button"
+            id="close-image"
+            type="button"
+            aria-label="关闭图片"
+          >
+            <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+          </button>
+        </div>
+      </header>
+      <div class="image-stage"><img id="zoomed-image" alt="课堂配图" /></div>
+    </dialog>
+    <dialog
+      id="settings-dialog"
+      class="settings-dialog"
+      aria-labelledby="settings-title"
+    >
+      <header class="settings-heading">
+        <h2 id="settings-title">设置</h2>
+        <button
+          id="close-settings"
+          type="button"
+          class="icon-button"
+          aria-label="关闭设置"
+          autofocus
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+        </button>
+      </header>
+      <div class="settings-layout">
+        <nav class="settings-nav" aria-label="设置分区">
+          <button type="button" data-settings-tab="account" aria-current="page">
+            本机
+          </button>
+          <button type="button" data-settings-tab="ai">AI</button>
+          <button type="button" data-settings-tab="reading">阅读与数据</button>
+        </nav>
+        <div class="settings-content">
+          <section id="settings-account" data-settings-panel="account">
+            <h3>本机</h3>
+            <p id="account-name" role="status"><span class="loading-spinner" role="img" aria-label="读取本机设置"></span></p>
+            <div class="settings-actions">
+              <a id="account-connections" href="./connections" class="quiet-button">AI 连接</a>
+              <button id="open-site-guide" class="quiet-button" type="button" aria-controls="site-guide" hidden>重看使用指南</button>
+            </div>
+            <section id="account-ai-statistics" aria-labelledby="account-ai-statistics-title">
+              <header class="account-ai-heading">
+                <h3 id="account-ai-statistics-title" tabindex="-1">AI 统计</h3>
+                <span class="free-calls" data-free-calls hidden>
+                  <span>今日免费剩余 <strong data-free-remaining>—</strong> 次</span>
+                  <span>已调用 <strong data-free-used>—</strong> 次</span>
+                </span>
+              </header>
+              <div data-ai-usage-summary hidden>
+                <dl class="account-details">
+                  <div><dt>今日调用次数</dt><dd data-ai-usage="calls"></dd></div>
+                  <div><dt>今日计入 Token</dt><dd data-ai-usage="tokens"></dd></div>
+                  <div><dt>站点赠送 Token</dt><dd data-ai-usage="site-tokens"></dd></div>
+                  <div><dt>额度重置</dt><dd>每日 00:00（UTC+8）</dd></div>
+                  <div><dt>个人 API</dt><dd><span data-ai-usage="personal-calls"></span> 次 · <span data-ai-usage="personal-tokens"></span> Token</dd></div>
+                </dl>
+              </div>
+              <p role="status" data-ai-usage-status hidden></p>
+              <button id="account-ai-statistics-retry" class="quiet-button" type="button" hidden>重试</button>
+              <a class="quiet-button" href="/sharingnotes/study-report#report-ai">查看月报中的 AI 统计</a>
+            </section>
+          </section>
+          <section
+            class="ai-settings"
+            id="settings-ai"
+            data-settings-panel="ai"
+            hidden
+          >
+            <h3>AI</h3>
+            <label>
+              接口类型
+              <select id="ai-api-type">
+                <option value="chat-completions">Chat Completions</option>
+                <option value="responses">Responses</option>
+              </select>
+            </label>
+            <label>
+              API 地址
+              <input
+                id="ai-base-url"
+                type="url"
+                placeholder="https://api.openai.com/v1"
+                autocomplete="off"
+              />
+            </label>
+            <label>
+              模型
+              <input
+                id="ai-model"
+                type="text"
+                placeholder="gpt-4o-mini"
+                autocomplete="off"
+              />
+            </label>
+            <label class="settings-option">
+              <input id="ai-vision" type="checkbox">模型支持图片（视觉）
+            </label>
+            <label>
+              API Key
+              <input
+                id="ai-api-key"
+                type="password"
+                placeholder="API Key"
+                autocomplete="off"
+              />
+            </label>
+            <footer class="settings-section-footer">
+              <div class="settings-actions">
+                <button
+                  id="ai-settings-save"
+                  class="primary-button"
+                  type="button"
+                >
+                  保存
+                </button>
+                <button
+                  id="ai-settings-clear"
+                  class="quiet-button button-danger"
+                  type="button"
+                >
+                  清除
+                </button>
+              </div>
+              <p id="ai-settings-status" role="status"></p>
+            </footer>
+          </section>
+          <section id="settings-reading" data-settings-panel="reading" hidden>
+            <h3>阅读与数据</h3>
+            <label class="settings-field">
+              配色
+              <select id="settings-theme">
+                <option value="paper">白纸</option>
+                <option value="sepia">暖纸</option>
+                <option value="dark">深色</option>
+              </select>
+            </label>
+            <label class="settings-field">
+              字号
+              <span class="font-size-control">
+                <input
+                  id="settings-size"
+                  type="range"
+                  min="15"
+                  max="23"
+                  step="1"
+                />
+                <output id="settings-size-value" for="settings-size">
+                  18 px
+                </output>
+              </span>
+            </label>
+            <div class="settings-actions sync-row">
+              <span>同步状态</span>
+              <span id="sync-status" class="status-pill" role="status">
+                同步中
+              </span>
+              <button id="sync-retry" type="button" class="quiet-button">
+                立即同步
+              </button>
+            </div>
+            <h3>阅读记录</h3>
+            <div class="settings-actions">
+              <button id="data-export" type="button" class="quiet-button">
+                导出记录
+              </button>
+              <button id="data-import" type="button" class="quiet-button">
+                导入记录
+              </button>
+              <input
+                id="data-file"
+                type="file"
+                accept="application/json,.json"
+                hidden
+              />
+              <button
+                id="data-migrate"
+                type="button"
+                class="quiet-button"
+                hidden
+              >
+                导入旧记录到当前账号
+              </button>
+            </div>
+            <p id="data-status" role="status"></p>
+          </section>
+        </div>
+      </div>
+    </dialog>
+    <dialog
+      id="study-dialog"
+      class="study-dialog"
+      aria-labelledby="study-title"
+    >
+      <header class="study-header">
+        <div>
+          <h2 id="study-title">复习热力图</h2>
+        </div>
+        <button
+          id="close-study"
+          class="icon-button"
+          type="button"
+          aria-label="关闭复习热力图"
+        >
+          <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#close"/></svg>
+        </button>
+      </header>
+      <p id="study-state" class="study-state" role="status"></p>
+      <div class="study-summary">
+        <div>
+          <span>累计专注</span>
+          <strong id="study-total">0 分钟</strong>
+        </div>
+        <div>
+          <span>本月专注</span>
+          <strong id="study-month-total">0 分钟</strong>
+        </div>
+        <div>
+          <span>本月学习</span>
+          <strong id="study-days">0 天</strong>
+        </div>
+      </div>
+      <div class="study-calendar-heading">
+        <div class="study-month-controls">
+          <button
+            id="study-prev"
+            class="icon-button"
+            type="button"
+            aria-label="上个月"
+          >
+            <svg class="ui-icon notion-icon icon-mirror" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#arrow-right"/></svg>
+          </button>
+          <input id="study-month" type="month" aria-label="选择复习月份" />
+          <button
+            id="study-next"
+            class="icon-button"
+            type="button"
+            aria-label="下个月"
+          >
+            <svg class="ui-icon notion-icon" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#arrow-right"/></svg>
+          </button>
+        </div>
+        <button id="study-current" type="button" class="quiet-button">
+          回到本月
+        </button>
+      </div>
+      <div class="study-calendar-scroll">
+        <div class="study-calendar">
+          <div class="study-weekdays" aria-hidden="true">
+            <span>一</span>
+            <span>二</span>
+            <span>三</span>
+            <span>四</span>
+            <span>五</span>
+            <span>六</span>
+            <span>日</span>
+          </div>
+          <div
+            id="study-grid"
+            class="study-grid"
+            aria-label="每日专注时长"
+          ></div>
+        </div>
+      </div>
+      <div class="study-calendar-footer">
+        <p id="study-detail"></p>
+        <div class="study-legend">
+          <span>少</span>
+          <i data-level="0"></i>
+          <i data-level="1"></i>
+          <i data-level="2"></i>
+          <i data-level="3"></i>
+          <i data-level="4"></i>
+          <span>多</span>
+        </div>
+      </div>
+    </dialog>
+    <div class="toast" id="toast" hidden role="status"></div>
+    <noscript>
+      <p class="load-error">请启用 JavaScript 以阅读与搜索笔记。</p>
+    </noscript>
+    <script type="module" src="./select.js?v=select-fix-1"></script>
+  </body>
+</html>

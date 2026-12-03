@@ -1,0 +1,1 @@
+ALTER TABLE site_ai_providers ADD COLUMN vision INTEGER NOT NULL DEFAULT 0 CHECK(vision IN (0,1));

@@ -90,11 +90,6 @@ class ModelManager:
         await await_owned_task(pending)
 
     async def load(self, force_local: bool = False, inference_config=None) -> None:
-        from .inference_providers import inference_settings
-        cfg = inference_settings.for_task('asr', inference_config)
-        if cfg['asr_provider'] == 'remote_only' or (cfg['asr_provider'] != 'local' and not force_local):
-            self.detail = 'Windows 语音识别 · 本机模型未加载'
-            return
         self.cancel_unload()
         async with self.load_lock:
             if self.worker is not None and self.worker.is_alive():
@@ -113,7 +108,7 @@ class ModelManager:
                 self._retained_unready_worker = False
             try:
                 if not self.model_path.exists():
-                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 .venv/bin/python -m sonalore_app.model_setup prepare，或在设置中选择仅远程 ASR")
+                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 .venv/bin/python -m sonalore_app.model_setup prepare")
                 await self._worker_thread(start_worker)
                 self.load_seconds = round(time.monotonic() - started, 1)
                 self.status = "ready"
@@ -345,55 +340,17 @@ class ModelManager:
     async def transcribe(self, audio, language, context, max_tokens=384, asr_params=None,
                          timeout_seconds=180.0, priority=10, metrics=None, is_current=None, inference_config=None, operation_dir=None,
                          on_provider=None):
-        from .inference_providers import inference_settings, LocalASRProvider, RemoteASRProvider, normalize
-        cfg = inference_settings.for_task('asr', inference_config)
-        mode = cfg["asr_provider"]
-        def report(provider, *, fallback=False):
-            if on_provider is not None:
-                on_provider({'provider': provider, 'state': 'requested' if provider == 'remote' else 'running',
-                             'fallback': fallback})
-        async def local():
-            return await self._transcribe_local(audio, language, context, max_tokens, asr_params,
-                                                timeout_seconds, priority, metrics, is_current)
-        if mode == "local":
-            report('local')
-            result = await LocalASRProvider().transcribe(local)
-            if metrics is not None:
-                metrics.update(provider="local", fallback=False, config_snapshot=cfg,
-                    model='Qwen3-ASR-1.7B-MLX-bf16', dtype='bfloat16', device='Apple Silicon MLX', gpu_verification='unknown')
-            return result
-        normalize_asr_params(asr_params, max_tokens)
-        if is_current is not None and not is_current():
-            return "", "", 0.0
-        self.active_jobs += 1
-        try:
-            report('remote')
-            remote = RemoteASRProvider()
-            if operation_dir is None:
-                result, metadata = await remote.transcribe(audio, language, context, max_tokens, cfg)
-            else:
-                result, metadata = await remote.transcribe(audio, language, context, max_tokens, cfg, operation_dir=operation_dir, asr_params=asr_params)
-            if metrics is not None:
-                metrics.update(metadata)
-            return result
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            if mode == "remote_only" or not getattr(exc, 'proven_not_accepted', False):
-                raise
-            from .remote_operations import mark_local_fallback
-            mark_local_fallback(Path(operation_dir)/'receipt.json')
-            self.detail = '远程确认未接受，正在回退本机 Qwen3-ASR'
-            report('local', fallback=True)
-            result = await LocalASRProvider().transcribe(local)
-            if metrics is not None:
-                metrics.update(provider="local", fallback=True, fallback_reason=type(exc).__name__,
-                    config_snapshot=cfg, model='Qwen3-ASR-1.7B-MLX-bf16', dtype='bfloat16',
-                    device='Apple Silicon MLX', gpu_verification='unknown')
-            return result
-        finally:
-            self.active_jobs = max(0, self.active_jobs - 1)
-            self.schedule_unload()
+        from .inference_providers import local_settings
+        if on_provider is not None:
+            on_provider({'provider': 'local', 'state': 'running', 'fallback': False})
+        result = await self._transcribe_local(
+            audio, language, context, max_tokens, asr_params, timeout_seconds, priority, metrics, is_current,
+        )
+        if metrics is not None:
+            metrics.update(provider='local', fallback=False, config_snapshot=local_settings(),
+                model='Qwen3-ASR-1.7B-MLX-bf16', dtype='bfloat16', device='Apple Silicon MLX',
+                gpu_verification='unknown')
+        return result
 
     async def _transcribe_local(
         self,
@@ -429,13 +386,7 @@ class ModelManager:
                     return "", "", 0.0
                 async def infer():
                     async with self.infer_lock:
-                        # Existing local tests and integrations call load() with
-                        # no keyword arguments. Bypass only for actual fallback.
-                        from .inference_providers import inference_settings
-                        if inference_settings.for_task('asr')['asr_provider'] != 'local':
-                            await self.load(force_local=True, inference_config={'asr_provider':'local'})
-                        else:
-                            await self.load()
+                        await self.load()
                         loaded = time.monotonic()
                         if self.status != "ready" or self.worker is None or not self.worker.is_alive():
                             raise RuntimeError(self.detail)

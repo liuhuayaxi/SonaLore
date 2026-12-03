@@ -100,7 +100,7 @@ class DeferredIndexTests(unittest.IsolatedAsyncioTestCase):
         service.recording_store.list_records.assert_not_called()
         with patch('sonalore_app.inference_providers.inference_settings.for_task',
                    return_value={'knowledge_provider': 'remote_only'}):
-            self.assertFalse(service._defer_indexing('物理'))
+            self.assertTrue(service._defer_indexing('物理'))
 
 
 class EmbeddingWorkerRecoveryTests(unittest.TestCase):

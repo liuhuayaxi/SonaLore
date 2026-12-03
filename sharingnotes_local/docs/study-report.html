@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="light dark">
+    <meta name="referrer" content="no-referrer">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; object-src 'none'">
+    <script src="/sharingnotes/theme-init.js?v=1" blocking="render"></script><title>学习月报 · Sharing Notes</title>
+    <link rel="icon" href="/sharingnotes/icon.svg" type="image/svg+xml">
+    <script type="module" src="/sharingnotes/liquid.js?v=fa4"></script>
+    <link rel="stylesheet" href="/sharingnotes/style.css?v=qa-ai-4">
+    <link rel="stylesheet" href="/sharingnotes/theme.css?v=qa-ai-1">
+    <link rel="stylesheet" href="/sharingnotes/study-report.css?v=study-ai-1">
+    <script type="module" src="/sharingnotes/auth-page.js?v=reader-2"></script>
+    <script type="module" src="/sharingnotes/study-report.js?v=study-ai-1"></script>
+    <script type="module" src="/sharingnotes/select.js?v=select-fix-1"></script>
+  </head>
+  <body class="report-page">
+    <header class="topbar report-topbar">
+      <a class="brand" href="/sharingnotes/">
+        <span class="brand-mark" aria-hidden="true">阅</span>
+        <span>一起复习 <span class="brand-sub">课程笔记</span></span>
+      </a>
+      <nav class="top-actions" aria-label="学习月报工具">
+        <a class="quiet-button report-back" href="/sharingnotes/">
+          <svg class="ui-icon notion-icon" aria-hidden="true"><use href="/sharingnotes/vendor/notion-icons/sprite.svg#home"/></svg>工作台
+        </a>
+        <button type="button" id="auth-theme" class="icon-button" aria-label="切换阅读配色">
+          <svg class="ui-icon notion-icon theme-icon theme-icon-light" aria-hidden="true"><use href="/sharingnotes/vendor/notion-icons/sprite.svg#theme-light"/></svg>
+          <svg class="ui-icon notion-icon theme-icon theme-icon-dark" aria-hidden="true"><use href="/sharingnotes/vendor/notion-icons/sprite.svg#theme-dark"/></svg>
+        </button>
+      </nav>
+    </header>
+
+    <main class="report-main">
+      <div class="report-heading">
+        <h1>学习月报</h1>
+        <select id="report-month" aria-label="选择月份" hidden></select>
+      </div>
+      <p id="report-status" class="report-message" role="status"><span class="loading-spinner" role="img" aria-label="生成月报"></span></p>
+      <button id="report-retry" class="quiet-button report-control" type="button" hidden>重新加载</button>
+      <div id="report-content" hidden>
+        <section class="report-cover" aria-labelledby="report-period">
+          <svg class="report-confetti" aria-hidden="true"><use href="/sharingnotes/study-party.svg#party"/></svg>
+          <p id="report-period" class="report-period"></p>
+          <div class="report-time" id="report-time">—</div>
+          <p class="report-time-label">站内专注（已同步）</p>
+          <dl class="report-totals">
+            <div><dt>学习天数</dt><dd id="report-days"></dd></div>
+            <div><dt>读过的笔记</dt><dd id="report-notes"></dd></div>
+            <div><dt>读过的课程</dt><dd id="report-courses"></dd></div>
+            <div><dt>笔记打开</dt><dd id="report-opens"></dd></div>
+          </dl>
+        </section>
+
+        <section class="report-card report-week" aria-labelledby="report-week-title" id="report-week" hidden>
+          <h2 id="report-week-title">本周学习周报</h2>
+          <p id="report-week-period" class="report-muted"></p>
+          <dl class="report-call-totals report-week-totals">
+            <div><dt>学习时长</dt><dd id="report-week-time"></dd></div>
+            <div><dt>AI 使用时长</dt><dd id="report-week-ai-time"></dd></div>
+          </dl>
+        </section>
+
+        <div class="report-rankings">
+          <section class="report-card" aria-labelledby="course-rank-title">
+            <h2 id="course-rank-title">最常读的课程</h2>
+            <ol id="course-ranking" class="report-ranking"></ol>
+          </section>
+          <section class="report-card" aria-labelledby="note-rank-title">
+            <h2 id="note-rank-title">最常读的笔记</h2>
+            <ol id="note-ranking" class="report-ranking"></ol>
+          </section>
+        </div>
+
+        <section class="report-card" aria-labelledby="report-hours-title">
+          <h2 id="report-hours-title">阅读时段</h2>
+          <div id="reading-hours" class="report-chart"></div>
+        </section>
+
+        <section id="report-ai" class="report-card" aria-labelledby="report-ai-title">
+          <h2 id="report-ai-title">AI 统计</h2>
+          <dl class="report-call-totals report-ai-duration">
+            <div><dt>本月 AI 使用时长</dt><dd id="report-ai-time"></dd></div>
+          </dl>
+          <div data-ai-usage-summary hidden>
+            <dl class="report-call-totals">
+              <div><dt>本月调用次数</dt><dd data-ai-usage="calls"></dd></div>
+              <div><dt>本月计入 Token</dt><dd data-ai-usage="tokens"></dd></div>
+            </dl>
+            <p class="report-muted">站点赠送 · <span data-ai-usage="site-calls"></span> 次 · <span data-ai-usage="site-tokens"></span> Token</p>
+            <p class="report-muted">个人 API · <span data-ai-usage="personal-calls"></span> 次 · <span data-ai-usage="personal-tokens"></span> Token</p>
+          </div>
+          <p class="report-muted" data-ai-usage-status hidden></p>
+        </section>
+
+        <section class="report-card report-mcp" aria-labelledby="report-mcp-title">
+          <h2 id="report-mcp-title">MCP 调用</h2>
+          <dl class="report-call-totals">
+            <div><dt>调用次数</dt><dd id="mcp-calls"></dd></div>
+            <div><dt>成功</dt><dd id="mcp-success"></dd></div>
+            <div><dt>失败</dt><dd id="mcp-failures"></dd></div>
+          </dl>
+          <div id="mcp-hours" class="report-chart"></div>
+          <section id="mcp-log" class="report-activities" aria-labelledby="mcp-log-title">
+            <h3 id="mcp-log-title">调用活动</h3>
+            <p id="mcp-coverage" class="report-muted" hidden></p>
+            <p id="mcp-log-status" class="report-muted" role="status" hidden></p>
+            <div id="mcp-entries" class="activity-days"></div>
+            <button id="mcp-more" type="button" class="quiet-button activity-more" hidden>显示更多</button>
+          </section>
+        </section>
+        <details class="report-method">
+          <summary>统计说明</summary>
+          <p>AI 统计记录通过本站发出的模型调用。个人 API 从统计功能上线起计，服务商未回传 Token 的调用只计次数。站点赠送按额度流水计入用量。</p>
+          <p>新增学习记录、复习热力图和周报、月报统一按北京时间（UTC+8）划分日期，周报显示本周（周一至周日）。旧学习记录只保留原日期，不重新归类。站内专注统计页面可见且聚焦时的学习时长，其中独立「AI 提问」页面的时长也单列为 AI 使用时长。阅读榜单以笔记打开次数排序，次数相同时按阅读专注时长排序。</p>
+          <p>历史阅读使用功能启用时仍保留的记录。MCP 从功能启用起统计经过授权且已返回结果的工具调用，包含工具参数校验失败。同一连接中时间相近的调用合并为一次调用活动。日志保存时间、客户端、工具、状态和用时，保留 <span id="report-retention"></span> 天。到期后仍可查看月度汇总。</p>
+        </details>
+      </div>
+    </main>
+  </body>
+</html>

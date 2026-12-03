@@ -1287,7 +1287,6 @@ class RecordingStore:
         def eligible(metadata):
             if (metadata.get('remote_backlog') or {}).get('status') in {'paused','cancelled'}:return False
             return any((item.get('config_snapshot') or {}).get('inference_settings',{}).get('asr_provider') in {'remote_only', 'remote_preferred'}
-                and (item.get('config_snapshot') or {}).get('_remote_operation_dir')
                 for item in (metadata.get('pending_segments') or {}).values())
         cache=getattr(self,'_remote_backlog_cache',{});retained={};identities=[]
         for path in self._metadata_paths():

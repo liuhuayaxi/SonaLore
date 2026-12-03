@@ -12,24 +12,11 @@ from sonalore_app.inference_providers import inference_settings
 
 
 class ModelLaunchPolicyTests(unittest.TestCase):
-    def test_saved_remote_only_skips_download_and_resolves_custom_path(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp).resolve()
-            settings=root/'inference.json';settings.write_text(json.dumps({'asr_provider':'remote_only', 'base_url':'http://127.0.0.1:19876'}))
-            with patch.object(inference_settings,'path',settings),patch.dict(os.environ,{'SONALORE_MODEL_PATH':str(root/'custom')}):
-                download=Mock(side_effect=AssertionError('must not download'))
-                plan=model_setup.prepare_model(download)
-                self.assertEqual(plan['path'],root/'custom')
-                self.assertFalse(plan['local_required']);download.assert_not_called()
-                self.assertEqual(model_setup.requirements_path().name,'requirements-core.lock')
-                settings.write_text('{broken')
-                with self.assertRaises(ValueError):model_setup.launch_plan()
-                download.assert_not_called()
 
     def test_local_prepare_only_explicit_and_download_failure_does_not_poison_check(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve()
-            with patch.object(inference_settings,'path',root/'missing.json'),patch.dict(os.environ,{'SONALORE_MODEL_PATH':'custom-model'}),patch.object(model_setup,'ROOT',root):
+            with patch.dict(os.environ,{'SONALORE_MODEL_PATH':'custom-model'}),patch.object(model_setup,'ROOT',root):
                 self.assertEqual(model_setup.model_path(),root/'custom-model')
                 self.assertFalse(model_setup.launch_plan()['ready'])
                 download=Mock(side_effect=OSError('synthetic download unavailable'))

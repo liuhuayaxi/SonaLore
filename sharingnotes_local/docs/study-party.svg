@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+  <symbol id="party" viewBox="0 0 24 24">
+    <path d="m3.5 20.5 4-11a12 12 0 0 0 7 7l-11 4Z M7.5 9.5c1-.9 3.2.3 5.2 2.3s3.2 4.2 1.8 4.7 M12 7l.5-2.5 M16 9l2-2 M17.5 13l3-.5 M19 4l.6-.6 M9 4.5l-.5-1 M21 9l.5-.2" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/>
+  </symbol>
+</svg>

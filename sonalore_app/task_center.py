@@ -162,8 +162,6 @@ def inference_provenance(inference, operation=None):
 def actions_for(status, remote=False):
     if status == "completed":
         return []
-    if remote and status not in ACTIVE:
-        return ['continue', 'retry', 'download', 'new_recognition', 'new_local', 'cancel']
     if status == "stopping":
         return []
     if status in ACTIVE:

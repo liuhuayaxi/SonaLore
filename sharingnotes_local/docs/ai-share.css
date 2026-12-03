@@ -1,0 +1,6 @@
+.ai-shared { inline-size:min(760px,100%); margin:0 auto; overflow-wrap:anywhere; }
+.ai-shared section { margin-block:32px; }
+.ai-shared :is(h1,h2) { line-height:1.35; }
+.ai-shared h2 { font-size:1.05rem; white-space:pre-wrap; border-block-end:1px solid var(--line); padding-block-end:12px; }
+.ai-shared :is(pre,.katex-display) { overflow:auto; }
+.ai-shared img { max-inline-size:100%; height:auto; }

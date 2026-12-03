@@ -63,8 +63,8 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
     for index, note in enumerate(notes.notes()):
         add(note["path"], f"其他资料/外部笔记/{index:04d}-{Path(note['path']).name}")
     # A custom gateway token location also belongs in a complete configuration.
-    from .inference_providers import inference_settings
-    token_file = inference_settings.read().get("token_file")
+    from .inference_providers import LEGACY_TOKEN_REFERENCE
+    token_file = LEGACY_TOKEN_REFERENCE
     if token_file:
         add(token_file, "配置/外部凭证/remote-infer-token")
     return sources

@@ -74,10 +74,6 @@ class SettingsTests(unittest.TestCase):
         self.assertIn('回填原文', label)
         self.assertNotIn('50%', label)
 
-    def test_node_and_local_progress_parsers_match(self):
-        root = Path(__file__).resolve().parents[1]
-        self.assertEqual((root/'sonalore_app/mineru_progress.py').read_bytes(),
-                         (root/'ai-infer-node/client/mineru_progress.py').read_bytes())
 
     def test_all_tiers_round_trip_and_invalid_values_preserve_saved_file(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -31,7 +31,7 @@ def execution(record):
         provider = observed.get('provider')
         basis, fallback = 'last_segment', bool(observed.get('fallback'))
         if not provider:
-            mode = config.get('asr_provider')
+            mode = 'local' if meta.get('status') in {'active', 'processing'} else config.get('asr_provider')
             provider = {'local': 'local', 'remote_only': 'remote'}.get(mode)
             basis = 'configured' if provider else 'unknown'
     name = {'local': 'Mac', 'remote': 'Windows'}.get(provider)
@@ -67,25 +67,6 @@ def mac_usage():
     return result
 
 
-def windows_usage(config):
-    from .inference_providers import remote_client
-    result = {'device': 'Windows', 'scope': 'host', 'cpu_percent': None, 'gpu_percent': None,
-              'sampled_at': time.time()}
-    try:
-        with remote_client(config).session() as session:
-            response = session.get('/v1/resources/usage', timeout=3)
-            response.raise_for_status()
-            data = response.json()['data']
-        # Reject WSL-only CPU measurements and mismatched/unversioned payloads.
-        if data.get('device') == 'Windows' and data.get('scope') == 'host':
-            result.update(cpu_percent=percent(data.get('cpu_percent')),
-                          gpu_percent=percent(data.get('gpu_percent')),
-                          sampled_at=data.get('sampled_at'))
-    except Exception:
-        pass
-    return result
-
-
 class ResourceSampler:
     """Sample only on visible-page requests, sharing one probe per host / 5 s."""
     def __init__(self):
@@ -93,13 +74,13 @@ class ResourceSampler:
         self.pending = {}
 
     async def sample(self, provider, config):
-        key = (provider, str(config.get('base_url', '')) if provider == 'remote' else '')
+        key = 'local'
         cached = self.cache.get(key)
         if cached is None or time.monotonic() - cached[0] >= 5:
             if key not in self.pending:
                 async def observe():
                     try:
-                        value = await asyncio.to_thread(windows_usage, config) if provider == 'remote' else await asyncio.to_thread(mac_usage)
+                        value = await asyncio.to_thread(mac_usage)
                         self.cache[key] = (time.monotonic(), value)
                     finally:
                         self.pending.pop(key, None)
@@ -134,6 +115,6 @@ async def course_resources(entries, store):
         complete = record.metadata.get('status') == 'completed' or (
             stream.get('input_complete') and stream.get('chunks')
             and stream.get('completed_chunks', 0) >= len(stream['chunks']))
-        usage = await sampler.sample(placement['provider'], config) if running and not complete and placement['provider'] else None
+        usage = await sampler.sample(placement['provider'], config) if running and not complete and placement['provider'] == 'local' else None
         result[entry['id']] = {**placement, 'usage': usage}
     return result

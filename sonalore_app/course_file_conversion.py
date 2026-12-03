@@ -44,12 +44,11 @@ def office_binary():
 
 
 def capabilities():
-    from .inference_providers import inference_settings
-    mode = inference_settings.for_task('mineru')['mineru_provider']
-    return {"extensions": sorted(SUPPORTED), "office": bool(office_binary()),
-            "mineru": mode != "local" or bool(find_mineru_binary()), "engine": ENGINE,
-            "native_office": mode != 'local', "office_rendering": bool(office_binary()),
-            "ocr_note": "PDF 原页保留；远程原生 Office 使用 Flash，转写 PDF 与原件版面分别标注。"}
+    office = bool(office_binary())
+    return {"extensions": sorted(SUPPORTED), "office": office,
+            "mineru": bool(find_mineru_binary()), "engine": ENGINE,
+            "native_office": False, "office_rendering": office,
+            "ocr_note": "PDF 原页保留；Office 原件由 LibreOffice 转成 PDF 后进行识别。"}
 
 
 def _text_pdf(source, destination, title=None):
@@ -68,41 +67,8 @@ def convert(source, destination, progress=lambda stage, percent: None, stop=None
         raise ValueError("暂不支持这种格式转换；仍可保存、复制和上传原件")
     from .inference_providers import inference_settings
     provider = inference_settings.for_task('mineru', inference_config)
-    if provider['mineru_provider'] == 'local':
-        settings = normalize_mineru_settings(settings) if settings is not None else mineru_settings.read()
-    if suffix in {'.docx', '.pptx', '.xlsx', '.odt', '.odp', '.ods', '.rtf', '.csv', '.tsv'} and provider['mineru_provider'] != 'local':
-        # Native Flash parsing is independent of optional Office page rendering.
-        from .inference_providers import RemoteMinerUProvider
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            from .remote_operations import accepted_result_guard
-            with accepted_result_guard(receipt_path), tempfile.TemporaryDirectory(prefix='.native-', dir=destination.parent) as raw:
-                work = Path(raw)
-                inference = RemoteMinerUProvider().parse(source, work/'result', provider, progress, stop, receipt_path)
-                markdown = next((work/'result').glob('*.md'))
-                rendered = work/'native-text.pdf'
-                _text_pdf(markdown, rendered, title=source.name)
-                packaged = work/'native-packaged.pdf'
-                pages = pdf_operation('package', path=str(rendered), output=str(packaged),
-                    attachments={'mineru-result.zip': str(work/'result/result.zip'),
-                                 'mineru-transcript.md': str(markdown)})
-                check_stopped(stop)
-                packaged.replace(destination)
-                return {'engine': ENGINE, 'pages': pages, 'source_pages': None, 'text_chars': len(markdown.read_text()),
-                    'warnings': ['Office 原件由 Windows 原生 Flash 解析；此 PDF 是转写排版，原件版面未渲染。图表估计内容需要核对原件。'],
-                    'mineru_settings': settings, 'inference': inference, 'representation': 'native-transcript',
-                    'visual_original_preserved': False}
-        except Exception as exc:
-            if provider['mineru_provider'] == 'remote_only' or not getattr(exc, 'proven_not_accepted', False):
-                raise
-            from .remote_operations import mark_local_fallback
-            mark_local_fallback(receipt_path)
-            import contextlib
-            with local_guard or contextlib.nullcontext():
-                result = convert(source, destination, progress, stop, settings, {**provider, 'mineru_provider': 'local'}, receipt_path)
-            result['inference'].update(fallback=True, fallback_reason=type(exc).__name__)
-            return result
-    if provider['mineru_provider'] == 'local' and not find_mineru_binary():
+    settings = normalize_mineru_settings(settings) if settings is not None else mineru_settings.read()
+    if not find_mineru_binary():
         raise ValueError("未找到 MinerU，请先配置工作台原有的 AI 友好 PDF 功能")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".convert-", dir=destination.parent) as raw:

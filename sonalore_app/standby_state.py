@@ -4,7 +4,7 @@ import os
 import time
 
 SAFE_GETS = {'/api/health', '/api/config', '/api/library', '/api/session', '/api/tasks',
-            '/api/ai-tasks', '/api/ai/settings', '/api/ai/secrets', '/api/inference/settings',
+            '/api/ai-tasks', '/api/ai/settings', '/api/ai/secrets',
             '/api/mineru/settings', '/api/course-files', '/api/notes', '/course/api/status'}
 SAFE_PAGES = {'/', '/workspace', '/library', '/tasks', '/course-files', '/course/'}
 

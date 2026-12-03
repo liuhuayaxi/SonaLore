@@ -5,7 +5,7 @@ export function resourceStatus(task) {
   const metrics = inference.metrics || {};
   const state = metrics.gpu_release_state;
   if (state === 'failed' || metrics.resource_warning === 'GPU_RELEASE_FAILED') {
-    return {text:'资源释放异常，需检查', tone:'error', detail:'节点检查发现显存或工作进程未正常释放，请检查 Windows 推理节点。'};
+    return {text:'资源释放异常，需检查', tone:'error', detail:'这条任务记录显示当时的显存或工作进程未正常释放。'};
   }
   if (state === 'unknown' || metrics.resource_warning === 'GPU_RELEASE_UNKNOWN') {
     return {text:'暂无法确认资源释放', tone:'unknown', detail:'节点已尝试检查，但没有取得完整的显存或工作进程数据。'};

@@ -49,6 +49,23 @@ if [ ! -x "$PYTHON" ] || ! "$PYTHON" "$SCRIPT_DIR/scripts/check_environment.py" 
   "$UV" pip install --python "$PYTHON" -r "$REQUIREMENTS"
 fi
 
+# Finder may launch without Homebrew on PATH.
+READER_NODE="$(command -v node || true)"
+if [ -z "$READER_NODE" ] && [ -x /opt/homebrew/bin/node ]; then
+  READER_NODE=/opt/homebrew/bin/node
+fi
+if [ -n "$READER_NODE" ] && "$READER_NODE" -e "require('node:sqlite')" >/dev/null 2>&1; then
+  export PATH="$(dirname "$READER_NODE"):$PATH"
+  if ! "$READER_NODE" --input-type=module -e "import('./sharingnotes_local/hosting/src/mcp.js')" >/dev/null 2>&1; then
+    say_line "首次运行：正在准备 Sharing Notes 的 MCP 组件…"
+    if ! command -v npm >/dev/null 2>&1 || ! npm ci --prefix sharingnotes_local --ignore-scripts --no-audit --no-fund; then
+      say_line "本地 MCP 组件暂未安装。可以稍后执行 npm ci --prefix sharingnotes_local。"
+    fi
+  fi
+else
+  say_line "本地 Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更高版本。"
+fi
+
 
 "$PYTHON" -m sonalore_app.model_setup check
 

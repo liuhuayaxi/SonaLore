@@ -276,18 +276,6 @@ class KnowledgeContractTests(unittest.IsolatedAsyncioTestCase):
             stale=await attach_accepted_evidence(record,{'_knowledge_evidence':[]})
             self.assertEqual(stale['_knowledge_evidence'],[])
 
-    def test_classroom_runtime_defaults_local_without_rewriting_original_windows_preference(self):
-        import os
-        from sonalore_app.inference_providers import InferenceSettings,DEFAULTS
-        legacy=self.root/'inference-providers.json'
-        legacy.write_text(json.dumps(dict(DEFAULTS,asr_provider='remote_only',mineru_provider='remote_only',base_url='http://127.0.0.1:19876')))
-        before=legacy.read_bytes()
-        with patch.dict(os.environ,{'SONALORE_CLASSROOM_EDITION':'1'}),patch('sonalore_app.inference_providers.PRIVATE_ROOT',self.root):
-            modern=InferenceSettings()
-            self.assertEqual(modern.for_task('asr')['asr_provider'],'local')
-            self.assertEqual(modern.for_task('mineru')['mineru_provider'],'local')
-            self.assertEqual(legacy.read_bytes(),before)
-            self.assertNotEqual(modern.path,legacy)
 
     def test_correction_basis_keeps_input_version_and_does_not_leak_credentials(self):
         from sonalore_app.transcription_assist.validation import correction_provenance

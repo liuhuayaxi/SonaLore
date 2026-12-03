@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 
 from .paths import ROOT
-from .inference_providers import inference_settings
 
 
 def model_path():
@@ -13,20 +12,19 @@ def model_path():
 
 
 def launch_plan():
-    mode = inference_settings.for_task('asr')['asr_provider']
     path = model_path()
-    return {'mode': mode, 'path': path, 'local_required': mode != 'remote_only',
+    return {'mode': 'local', 'path': path, 'local_required': True,
             'ready': (path / 'model.safetensors').is_file() or
                      (path / 'model.safetensors.index.json').is_file()}
 
 
 def requirements_path():
-    return ROOT / ('requirements-core.lock' if launch_plan()['mode'] == 'remote_only' else 'requirements.lock')
+    return ROOT / 'requirements.lock'
 
 
 def prepare_model(download=None):
     plan = launch_plan()
-    if not plan['local_required'] or plan['ready']:
+    if plan['ready']:
         return plan
     if download is None:
         from huggingface_hub import snapshot_download
@@ -52,9 +50,7 @@ def main():
         print(requirements_path())
         return
     plan = prepare_model() if args.action == 'prepare' else launch_plan()
-    if not plan['local_required']:
-        print('仅远程 ASR：无需 Mac 本地模型，直接启动网页服务。')
-    elif plan['ready']:
+    if plan['ready']:
         print(f"本地模型已准备：{plan['path']}；实际转写时加载。")
     else:
         print('网页服务可以启动；本地转写前请运行 .venv/bin/python -m sonalore_app.model_setup prepare。')
