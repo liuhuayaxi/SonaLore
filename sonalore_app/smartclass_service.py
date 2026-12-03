@@ -93,7 +93,7 @@ def read_json(path, default):
 
 imports = read_json(STATE_DIR / "imports.json", {})
 options = read_json(STATE_DIR / "options.json", {})
-options.setdefault('vga_extract', False)
+options.setdefault('vga_extract', True)
 queue_state = read_json(STATE_DIR / "queue.json", {"items": [], "paused": False})
 for item in queue_state["items"]:
     if item.get("state") == "running":
@@ -171,6 +171,7 @@ def save_imports(*, force=True):
 
 
 PHASE_WEIGHTS = {"download": 25, "asr": 45, "correction": 10, "verification": 5, "vga": 5, "summary": 10}
+VGA_MIN_LOCAL_COVERAGE = 0.60
 
 
 def begin_import_progress(entry, run_options):
@@ -181,8 +182,8 @@ def begin_import_progress(entry, run_options):
     if run_options.get("ai_correction", True):
         phases["correction"] = {"label": "首轮文字修正", "percent": 0, "detail": "等待转写", "state": "pending"}
         phases["verification"] = {"label": "独立文字复核", "percent": 0, "detail": "等待首轮修正", "state": "pending"}
-    if run_options.get("vga_extract"):
-        phases["vga"] = {"label": "VGA 课件提取", "percent": 0, "detail": "等待转写归档", "state": "pending"}
+    if run_options.get("vga_extract", True):
+        phases["vga"] = {"label": "课件覆盖与 VGA 补充", "percent": 0, "detail": "等待转写归档", "state": "pending"}
     if run_options.get("generate_summary", True):
         phases["summary"] = {"label": "课堂笔记", "percent": 0, "detail": "等待转写完成", "state": "pending"}
     for key,old in entry.get('phases',{}).items():
@@ -991,73 +992,97 @@ async def import_stream(local, group, config, entry):
 
 
 async def import_vga(group, complete, category, entry):
-    from .review_materials import has_matching_courseware
+    from .review_materials import has_manual_material_selection, local_courseware_coverage
     from .storage import app_settings
     store = getattr(app.state, 'recording_store', None)
-    record = store.find(complete['id']) if store else None
+    ident = complete['id']
+    record = store.find(ident) if store else None
     path = Path(complete['directory']) / '课程来源.json'
     manifest = read_json(path, {})
-    saved = manifest.get('vga', {})
-    fallback_warning = VGA_FALLBACK_WARNING
+    asset = (manifest.get('vga') or {}).get('asset_id')
+    coverage_receipt = {}
     try:
         if stop_event.is_set():
             raise SmartClassError('VGA 提取已暂停，可继续队列重试')
         if record is None:
             raise SmartClassError('无法读取课堂转写')
-        if await asyncio.to_thread(has_matching_courseware, record, category, app_settings):
-            saved = {'status': 'skipped', 'reason': 'courseware_matched'}
-            entry['vga'] = saved
-            complete_import_phase(entry, 'vga', '已优先匹配本地资料库课件，跳过 VGA 提取')
-            if 'warnings' in entry:
-                entry['warnings'] = [warning for warning in entry['warnings'] if warning != fallback_warning]
-            try:
-                private_json(path, {**manifest, 'vga': saved})
-            except OSError:
-                logging.warning('Cannot save SmartClass VGA checkpoint for %s', group['id'])
-            save_imports()
-            return
-        asset = saved.get('asset_id')
-        if asset and re.fullmatch(r'[a-f0-9]{32}', str(asset)):
-            try:
-                from .course_files import CourseFiles
-                CourseFiles(app_settings).file(category, asset, 'original')
-            except (ValueError, OSError):
-                asset = None
-        if not asset:
-            update_import_phase(entry, 'vga', 0, '正在读取课堂投屏轨道')
-            save_imports()
-            async with platform_lock:
-                sources = await asyncio.to_thread(client.vga_sources, group)
-            if not sources:
-                raise SmartClassError('此回放没有 VGA 轨道')
-            entry['message'] = '正在从 VGA 提取课堂课件'
-            update_import_phase(entry, 'vga', 0, entry['message'])
-            save_imports()
-            asset = await extract_courseware(sources, record, category, stop_event)
+        update_import_phase(entry, 'vga', 0, '正在检查本地课件能覆盖多少课堂内容')
+        save_imports()
+        assessed_selection = record.metadata.get('review_material_selection')
+        local_ids, ratio = await asyncio.to_thread(local_courseware_coverage, record, category, app_settings)
         if stop_event.is_set():
             raise SmartClassError('VGA 提取已暂停，可继续队列重试')
-        manager = getattr(app.state, 'course_stream_manager', None)
-        stream = manager.jobs.get(complete['id']) if manager else None
-        record = stream.record if stream else store.find(complete['id'])
-        if record is None:
-            raise SmartClassError('无法读取课堂转写')
-        record.metadata['review_material_ids'] = [asset]
-        record.save_metadata()
-        saved = {'status': 'completed', 'asset_id': asset}
-        entry['vga'] = saved
-        complete_import_phase(entry, 'vga', 'VGA 课件 PDF 已归档')
+        if ratio is not None:
+            coverage_receipt['local_coverage'] = round(ratio, 4)
+        covered = ratio is None or ratio >= VGA_MIN_LOCAL_COVERAGE
+        if not covered:
+            if asset and re.fullmatch(r'[a-f0-9]{32}', str(asset)):
+                try:
+                    from .course_files import CourseFiles
+                    CourseFiles(app_settings).file(category, asset, 'original')
+                except (ValueError, OSError):
+                    asset = None
+            if not asset:
+                update_import_phase(entry, 'vga', 0, f'本地课件约覆盖 {ratio:.0%}，正在读取课堂投屏轨道')
+                save_imports()
+                async with platform_lock:
+                    if stop_event.is_set():
+                        raise SmartClassError('VGA 提取已暂停，可继续队列重试')
+                    sources = await asyncio.to_thread(client.vga_sources, group)
+                if not sources:
+                    raise SmartClassError('此回放没有 VGA 轨道')
+                entry['message'] = '正在从 VGA 提取课堂课件'
+                update_import_phase(entry, 'vga', 0, entry['message'])
+                save_imports()
+                asset = await extract_courseware(sources, record, category, stop_event)
+
+        # Use the active stream's record so a later correction save keeps the
+        # material binding. If it is no longer active, reload its archive.
+        if not covered or asset:
+            latest = store.find(ident)
+            if latest is None:
+                raise SmartClassError('无法读取课堂转写')
+            manager = getattr(app.state, 'course_stream_manager', None)
+            stream = manager.jobs.get(ident) if manager else None
+            record = stream.record if stream else latest
+            # A valid manual choice would have skipped extraction. Respect a
+            # newer choice saved while coverage or extraction was running.
+            protected = any(has_manual_material_selection(current) and (
+                covered or current.metadata.get('review_material_selection') != assessed_selection
+            ) for current in (latest, record))
+            if not protected:
+                if not covered:
+                    if has_manual_material_selection(record):
+                        record.metadata.pop('review_material_selection')
+                    record.metadata['review_material_ids'] = list(dict.fromkeys([*local_ids, asset]))
+                    record.save_metadata()
+                elif asset in (record.metadata.get('review_material_ids') or []):
+                    # A later retry may now find enough original courseware.
+                    record.metadata.pop('review_material_ids', None)
+                    record.save_metadata()
+        if covered:
+            saved = {'status': 'skipped', 'reason': 'courseware_matched'}
+            detail = ('已有明确的本地课件或手动选材，跳过 VGA 提取' if ratio is None else
+                      f'本地课件约覆盖 {ratio:.0%} 的课堂内容，跳过 VGA 提取')
+        else:
+            saved = {'status': 'completed'}
+            detail = 'VGA 课件 PDF 已归档' + ('，与本地课件一起使用' if local_ids else '')
         if 'warnings' in entry:
-            entry['warnings'] = [warning for warning in entry['warnings'] if warning != fallback_warning]
+            entry['warnings'] = [warning for warning in entry['warnings'] if warning != VGA_FALLBACK_WARNING]
     except Exception as exc:
         if stop_event.is_set():
             raise SmartClassError('VGA 提取已暂停，可继续队列重试') from exc
         logging.warning('SmartClass VGA extraction failed for %s: %s', group['id'], type(exc).__name__)
         warnings = entry.setdefault('warnings', [])
-        if fallback_warning not in warnings:
-            warnings.append(fallback_warning)
-        saved = {'status': 'fallback', 'warning': fallback_warning}
-        entry['vga'] = saved
-        complete_import_phase(entry, 'vga', fallback_warning)
+        if VGA_FALLBACK_WARNING not in warnings:
+            warnings.append(VGA_FALLBACK_WARNING)
+        saved = {'status': 'fallback', 'warning': VGA_FALLBACK_WARNING}
+        detail = VGA_FALLBACK_WARNING
+    saved.update(coverage_receipt)
+    if asset:
+        saved['asset_id'] = asset
+    entry['vga'] = saved
+    complete_import_phase(entry, 'vga', detail)
     try:
         private_json(path, {**manifest, 'vga': saved})
     except OSError:
@@ -1067,6 +1092,7 @@ async def import_vga(group, complete, category, entry):
 
 async def import_group(group: dict, run_options: dict | None = None):
     options = run_options if run_options is not None else globals()["options"]
+    vga_enabled = options.get('vga_extract', True)
     ident = group["id"]
     entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
     entry.update(state="running", message="准备回放", progress=0, video_ids=video_ids(group))
@@ -1090,7 +1116,7 @@ async def import_group(group: dict, run_options: dict | None = None):
             record = response.json().get("session") or {}
             if record.get("id") != entry["record_id"]:
                 raise SmartClassError("暂时无法定位已归档的转写，已保留课次供重试")
-        if record and record.get("status") == "completed" and (entry.get("summary_generated") or not options.get("generate_summary", True)) and not options.get('vga_extract'):
+        if record and record.get("status") == "completed" and (entry.get("summary_generated") or not options.get("generate_summary", True)) and not vga_enabled:
             complete_import_progress(entry)
             entry.update(state="completed", message="课次已经归档，已跳过重复处理", progress=100)
             save_imports()
@@ -1172,7 +1198,7 @@ async def import_group(group: dict, run_options: dict | None = None):
         if manifest_path.exists():
             target = Path(complete["directory"]) / "课程来源.json"
             private_json(target, {**read_json(target, {}), **read_json(manifest_path, {})})
-        if options.get('vga_extract'):
+        if vga_enabled:
             await import_vga(group, complete, category, entry)
         entry.update(state="running", message="转写已归档，AI 精修在后台继续" if correction_deferred else "音频与转写已归档")
         save_imports()
@@ -1187,7 +1213,7 @@ async def import_group(group: dict, run_options: dict | None = None):
                     "summary_system_prompt": options.get("summary_system_prompt", ""),
                     "abstract_system_prompt": options.get("abstract_system_prompt", ""),
                 }
-                if options.get("vga_extract") and (entry.get("vga") or {}).get("status") == "completed":
+                if vga_enabled and (entry.get("vga") or {}).get("status") == "completed":
                     summary_body["preserve_review_materials"] = True
                 response = await local.post(WORKBENCH + f"/api/recordings/{complete['id']}/summary-jobs", json=summary_body)
                 response.raise_for_status()
