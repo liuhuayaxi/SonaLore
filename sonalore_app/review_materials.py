@@ -1,5 +1,6 @@
 """Native, course-scoped evidence packages, independent of the vector index."""
 from __future__ import annotations
+from collections import Counter
 import hashlib
 import json
 from pathlib import Path
@@ -240,33 +241,90 @@ def _load_course_pages(files, category, item, path, digest, cache_path=None):
     return pages, ai_friendly
 
 
-def has_matching_courseware(record, category, settings=None):
-    """Return True when active non-VGA courseware in this course matches the lesson."""
+def is_vga_courseware(source):
+    return '(VGA课件)' in str(source.get('name') or '')
+
+
+def has_manual_material_selection(record):
+    selection = record.metadata.get('review_material_selection')
+    return (isinstance(selection, dict) and selection.get('source') == 'manual'
+            and isinstance(record.metadata.get('review_material_ids'), list))
+
+
+def _speech_coverage(blocks, originals, category):
+    """Measure the share of teaching time with a clear local page match."""
+    from .section_pages import clean_page, tokens as page_tokens
+
+    course_terms = set(page_tokens(category))
+    indexed, image_only = [], set()
+    for source in originals:
+        sid = source['source_id']
+        pages = [clean_page(page.get('text')) for page in source['pages']
+                 if not (page.get('yuketang') or {}).get('missing_slide')]
+        terms = [set(page_tokens(page)) - course_terms for page in pages]
+        searchable = [page for page in terms if len(page) >= 3]
+        indexed.extend((sid, page) for page in searchable)
+        if not searchable:
+            image_only.add(sid)
+    frequency = Counter(term for _, terms in indexed for term in terms)
+    common = {term for term, count in frequency.items() if count >= max(8, 0.35 * len(indexed))}
+    total_time = covered_time = 0.0
+    matched_ids = set()
+    for block in blocks:
+        clauses = re.split(r'[。！？!?；;\n]+|(?<=[A-Za-z])\.\s+', block['text'])
+        queries = [terms for clause in clauses if len(terms := set(page_tokens(clause)) - course_terms) >= 6]
+        if not queries:
+            continue
+        duration = max(1.0, block['end'] - block['start'])
+        total_time += duration
+        matched_clauses = 0
+        for query in queries:
+            hits = set()
+            for sid, page in indexed:
+                if sid in hits:
+                    continue
+                overlap = query & page
+                if (len(overlap) >= max(3, 0.12 * len(query))
+                        and len(overlap - common) >= 2
+                        and len(overlap) ** 2 >= 0.09 ** 2 * len(query) * len(page)):
+                    hits.add(sid)
+            matched_clauses += bool(hits)
+            matched_ids.update(hits)
+        # A single passing mention should not cover a long, unrelated block.
+        if matched_clauses * 3 >= len(queries):
+            covered_time += duration
+    return (
+        [source['source_id'] for source in originals if source['source_id'] in matched_ids],
+        covered_time / total_time if total_time else None,
+        image_only,
+    )
+
+
+def local_courseware_coverage(record, category, settings=None):
+    """Return supporting local IDs and the fraction of transcript they cover.
+
+    A manual selection or a clearly identified image-only deck has no
+    defensible text coverage estimate; return None to prefer those originals.
+    """
     if not record or not category:
-        return False
-    files = CourseFiles(settings or app_settings)
+        return [], 0.0
+    pinned = record.metadata['review_material_ids'] if has_manual_material_selection(record) else None
+    if pinned == []:
+        return [], None
+    settings = settings or app_settings
+    files = CourseFiles(settings)
     try:
         items = files.list(category)
     except (OSError, ValueError):
-        return False
-    non_vga = [
-        item for item in items
-        if item.get('id')
-        and item.get('status') not in {'deleted', 'superseded', 'excluded'}
-        and not item.get('superseded_by')
-        and '(VGA课件)' not in str(item.get('name') or '')
-    ]
-    if not non_vga:
-        return False
-    metadata = getattr(record, 'metadata', {}) or {}
-    selection_meta = metadata.get('review_material_selection')
-    pinned = metadata.get('review_material_ids')
-    if (isinstance(selection_meta, dict) and selection_meta.get('source') == 'manual'
-            and isinstance(pinned, list) and any(pid in {i['id'] for i in non_vga} for pid in pinned)):
-        return True
-
+        return (pinned, None) if pinned else ([], 0.0)
+    pinned = sanitize_selection(pinned, items)
+    if pinned is not None:
+        return pinned, None
+    active = active_file_ids(items)
     originals, seen = [], set()
-    for item in non_vga:
+    for item in items:
+        if item.get('id') not in active or is_vga_courseware(item):
+            continue
         try:
             _, path = files.file(category, item['id'], 'original')
             if path.suffix.lower() not in {'.pdf', '.pptx', '.txt', '.md'}:
@@ -276,38 +334,38 @@ def has_matching_courseware(record, category, settings=None):
                 continue
             if digest in seen:
                 continue
-            seen.add(digest)
             pages, _ = _load_course_pages(files, category, item, path, digest)
+            if not pages:
+                continue
+            seen.add(digest)
             originals.append({
-                'source_id': item['id'], 'name': item.get('name', ''), 'sha256': digest,
-                'path': item.get('relative_path', ''), 'pages': pages, 'kind': item.get('kind'),
+                'source_id': item['id'], 'name': item.get('name', ''), 'pages': pages,
             })
-        except (OSError, ValueError, zipfile.BadZipFile):
+        except (OSError, ValueError, zipfile.BadZipFile, ET.ParseError, subprocess.TimeoutExpired):
             continue
     if not originals:
-        return False
+        return [], 0.0
 
     from . import material_scope
+    from .note_prompts import speech_blocks
     lesson_title = material_scope.lesson_title_for(record)
-    blocks = transcript_blocks(record) if hasattr(record, 'segments') else []
+    blocks = speech_blocks(transcript_blocks(record))
+    coverage = material_scope.coverage_scores(blocks, originals, tokens)
     try:
-        coverage = material_scope.coverage_scores(blocks, originals, tokens)
-    except Exception:
-        coverage = None
+        prior = material_scope.previous_lesson_files(record, settings)
+    except (OSError, ValueError):
+        prior = set()
     retrieval = _retrieval_by_source(blocks, originals)
-    chosen_ids, decisions = material_scope.choose(originals, retrieval, lesson_title, None, coverage, set())
+    chosen_ids, decisions = material_scope.choose(originals, retrieval, lesson_title, None, coverage, prior)
     if not chosen_ids:
-        return False
-    chosen_rows = [row for row in decisions if row.get('chosen')]
-    if any(row.get('chapter_match') or row.get('title_score', 0) >= 0.3 for row in chosen_rows):
-        return True
-    if not blocks:
-        return True
-    if any(not row.get('has_text') for row in chosen_rows):
-        return True
-    total_votes = sum(int(row.get('votes') or 0) for row in chosen_rows)
-    best_avg = max((retrieval.get(sid, 0.0) / max(1, len(blocks)) for sid in chosen_ids), default=0.0)
-    return total_votes >= 3 and best_avg >= 0.35
+        return [], 0.0
+    chosen = [source for source in originals if source['source_id'] in chosen_ids]
+    matched_ids, ratio, image_only = _speech_coverage(blocks, chosen, category)
+    identified = [row['source_id'] for row in decisions if row['chosen']
+                  and (row['chapter_match'] or row['title_score'] >= 0.3)]
+    if any(sid in image_only for sid in identified) or (ratio is None and identified):
+        return identified, None
+    return matched_ids, ratio or 0.0
 
 
 def collect(record, folder, selected=None, settings=None, lesson_title=None):

@@ -25,7 +25,7 @@ import time
 from .ai import request_ai_text, provider_for_mode, lightweight_mode_for, AIRequestError
 from .durable import atomic_bytes, atomic_json
 from .note_content import transcript_blocks, clock
-from .review_materials import collect, extract_image, bind_markdown_images, resolve_lesson_selection
+from .review_materials import collect, extract_image, bind_markdown_images, is_vga_courseware, resolve_lesson_selection
 from .storage import local_now
 from . import review_scope
 
@@ -165,6 +165,10 @@ async def generate_fast(record, config):
         custom = '\n'.join(x for x in (saved if saved.strip() != DEFAULT_NOTE_SUMMARY_PROMPT.strip() else '',
                                         str(config.get('_note_summary_custom_prompt') or '')) if x.strip())
         instructions = note_prompts.compose(found, custom)
+        vga_ids = [source['source_id'] for source in package['sources'] if is_vga_courseware(source)]
+        if vga_ids and len(vga_ids) < len(package['sources']):
+            instructions += (f'\n来源 {", ".join(vga_ids)} 是课堂投屏提取的 VGA 课件。'
+                             '同一知识点优先引用本地原版课件，VGA 只用于补充原版课件没有覆盖的内容及配图。')
         if not strict_scope:
             instructions += '\n默认补全并写全本节与所选课件中涉及的所有核心公式、符号物理意义、适用条件与关键推导/计算步骤；不强制受“了解/理解/未确认范围”公式禁令限制。'
         complete_materials = config.get('_note_material_coverage') == 'selected_files'

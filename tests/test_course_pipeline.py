@@ -175,7 +175,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry['vga']['status'], 'fallback')
             extract.assert_not_awaited()
 
-    async def test_import_group_prefers_matching_courseware_over_vga_and_falls_back_when_missing(self):
+    async def test_import_group_uses_vga_only_for_substantial_courseware_gaps(self):
         from sonalore_app import material_scope, review_materials as rm
         from sonalore_app.course_files import CourseFiles
         with tempfile.TemporaryDirectory() as raw:
@@ -204,50 +204,54 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             group = {'id': 'A', 'title': '激光原理测试', 'videos': [{'NewID': 'A'}], 'course_name': '激光原理',
                      'duration': 600, 'start': '2026-09-20 09:50', 'stop': '2026-09-20 11:25', 'periods': []}
             complete = {'id': 'lesson', 'status': 'completed', 'directory': str(rec_dir)}
-            bodies = []
-
-            def handler(request):
-                if request.url.path == '/api/library':
-                    return httpx.Response(200, json={'records': [], 'category_profiles': {'激光原理': {}}})
-                if request.url.path.endswith('/summary-jobs'):
-                    bodies.append(json.loads(request.content.decode()))
-                    return httpx.Response(200, json={'accepted': True})
-                self.fail(str(request.url))
-
             fake_pages = [{'page': 1, 'text': '光学谐振腔稳定性条件 ABCD 光线传输矩阵 g 参数稳定图 对称双凹腔光斑半径',
                            'visual_source': True, 'image_primary': False}]
-            with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
-                 patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
-                 patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
-                 patch('sonalore_app.storage.app_settings', settings), \
-                 patch.object(rm, 'native_page_cache', return_value=fake_pages), \
-                 patch.object(material_scope, 'lesson_title_for', return_value=''), \
-                 patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
-                 patch.object(service, 'extract_courseware', AsyncMock(return_value='vga-asset')) as extractor:
-                await service.import_group(group, {'vga_extract': True, 'summary_provider': {'model': 'test'}})
-            sources.assert_not_called()
-            extractor.assert_not_awaited()
-            self.assertNotIn('review_material_ids', record.metadata)
-            self.assertEqual(service.imports['A']['vga']['status'], 'skipped')
-            self.assertEqual(bodies[0].get('preserve_review_materials'), None)
+            transcript = record.segments
+            gap = {'id': 4, 'start': 90.0, 'end': 270.0, 'corrected':
+                   '接下来推导弛豫振荡频率随泵浦功率的变化。粒子数反转引起自脉冲动态。比较调Q开关的脉冲宽度与峰值功率。'}
+            for title, segments, pages, pinned_ids, ratio, expected_ids in [
+                ('', [*transcript, {**gap, 'end': 120.0}], fake_pages, None, .75, None),
+                ('第3章 光学谐振腔', [*transcript, gap], fake_pages, None, .3333, [item['id'], 'vga-asset']),
+                ('第6章 激光器动力学', [gap], fake_pages, ['removed'], 0, ['vga-asset']),
+                ('第6章 激光器动力学', [gap], fake_pages, [item['id']], None, [item['id']]),
+                ('第3章 光学谐振腔', transcript, [{'page': 1, 'text': '《光学谐振腔》\n- 1 / 1 页 -'}], None, None, None),
+            ]:
+                with self.subTest(title=title, expected_ids=expected_ids, ratio=ratio):
+                    service.imports.clear()
+                    (rec_dir / '课程来源.json').unlink(missing_ok=True)
+                    record.metadata.pop('review_material_ids', None)
+                    record.metadata.pop('review_material_selection', None)
+                    if pinned_ids is not None:
+                        record.metadata.update(review_material_ids=pinned_ids, review_material_selection={'source': 'manual'})
+                    record.segments = segments
+                    bodies = []
 
-            # Missing chapter (e.g. 第6章 while folder only has 第3章) falls back to VGA.
-            service.imports.clear()
-            bodies.clear()
-            with patch.object(service.httpx, 'AsyncClient', return_value=httpx.AsyncClient(transport=httpx.MockTransport(handler))), \
-                 patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
-                 patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
-                 patch('sonalore_app.storage.app_settings', settings), \
-                 patch.object(rm, 'native_page_cache', return_value=fake_pages), \
-                 patch.object(material_scope, 'lesson_title_for', return_value='第6章 激光器动力学'), \
-                 patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
-                 patch.object(service, 'extract_courseware', AsyncMock(return_value='vga-asset')) as extractor:
-                await service.import_group(group, {'vga_extract': True, 'summary_provider': {'model': 'test'}})
-            sources.assert_called_once()
-            extractor.assert_awaited_once()
-            self.assertEqual(record.metadata['review_material_ids'], ['vga-asset'])
-            self.assertTrue(bodies[0].get('preserve_review_materials'))
-            self.assertEqual(item['id'], files.list('激光原理')[0]['id'])
+                    def handler(request):
+                        if request.url.path == '/api/library':
+                            return httpx.Response(200, json={'records': [], 'category_profiles': {'激光原理': {}}})
+                        if request.url.path.endswith('/summary-jobs'):
+                            self.assertEqual(record.metadata.get('review_material_ids'), expected_ids)
+                            bodies.append(json.loads(request.content))
+                            return httpx.Response(200, json={'accepted': True})
+                        self.fail(str(request.url))
+
+                    local = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+                    with patch.object(service.httpx, 'AsyncClient', return_value=local), \
+                         patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
+                         patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
+                         patch('sonalore_app.storage.app_settings', settings), \
+                         patch.object(rm, 'native_page_cache', return_value=pages), \
+                         patch.object(material_scope, 'lesson_title_for', return_value=title), \
+                         patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
+                         patch.object(service, 'extract_courseware', AsyncMock(return_value='vga-asset')) as extractor:
+                        await service.import_group(group, {'summary_provider': {'model': 'test'}})
+                    expected_vga = 'vga-asset' in (expected_ids or [])
+                    self.assertEqual(sources.call_count, int(expected_vga))
+                    self.assertEqual(extractor.await_count, int(expected_vga))
+                    receipt = service.imports['A']['vga']
+                    self.assertEqual(receipt['status'], 'completed' if expected_vga else 'skipped')
+                    self.assertEqual(receipt.get('local_coverage'), ratio)
+                    self.assertEqual(bodies[0].get('preserve_review_materials', False), expected_vga)
 
     def setUp(self):
         self.groups = {ident: {'id': ident, 'title': ident, 'videos': [{'NewID': ident}]}
