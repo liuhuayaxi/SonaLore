@@ -316,9 +316,6 @@ body { letter-spacing: -.01em; }
 .transcript-time { align-self:start; border:0; padding:5px; background:var(--green-soft); color:var(--green); font:11px/1.7 var(--font-mono); border-radius:6px; }
 .source-highlight { background:var(--green-soft); box-shadow:inset 3px 0 var(--green); }
 .search-highlight { padding:0 .12em; border-radius:3px; background:var(--search-highlight); color:var(--search-highlight-ink); box-shadow:0 0 0 1px var(--search-highlight); }
-.note-versions-dialog { width:min(960px,94vw); max-height:90vh; padding:24px; }
-#noteVersionList { display:flex; flex-wrap:wrap; gap:8px; max-height:180px; overflow:auto; }
-#noteVersionDiff { white-space:pre-wrap; overflow-wrap:anywhere; max-height:45vh; overflow:auto; padding:18px; background:var(--surface); font:12px/1.7 var(--font-mono); }
 .app-nav { overflow-x:auto; }
 @media(max-width:760px) { .app-nav a { flex:0 0 auto; } .library-page .shell { width:calc(100% - 24px); } .library-page .library-view { padding:16px; } }
 

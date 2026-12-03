@@ -7,11 +7,11 @@
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261202-studio"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261202-studio-notebook" />
+    <link rel="modulepreload" href="/static/app.js?v=20261202-studio-history-3" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
-    <link rel="stylesheet" href="/static/ui.css?v=20261202-studio" />
+    <link rel="stylesheet" href="/static/ui.css?v=20261203-history" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
     <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261202-notebook" />
     <link rel="stylesheet" href="/static/settings-layout.css?v=20261020-note-review-switch" />
@@ -29,7 +29,8 @@
     if (fullNoteReader) document.body.classList.add('note-reader-mode');
   });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261202-notebook">
+<link rel="stylesheet" href="/static/appearance.css?v=20261202-notebook-tools">
+<link rel="stylesheet" href="/static/note-versions.css?v=3">
 </head>
   <body class="workbench-page">
     <header class="app-header">
@@ -371,9 +372,43 @@
         <div class="discard-confirm-actions"><button type="button" class="ui-button" data-discard-cancel>取消，保留录音</button><button type="button" class="ui-button danger" data-discard-continue>继续确认丢弃</button><button type="button" class="ui-button danger" data-discard-confirm hidden>确认丢弃这条录音</button></div>
       </div>
     </dialog>
-    <dialog id="noteVersionsDialog" class="ui-dialog note-versions-dialog" aria-label="笔记版本历史">
-      <div class="page-heading"><div><h2>笔记版本历史</h2><p>− 为历史版本内容，+ 为当前版本内容。恢复前的笔记也会保留。</p></div><button id="closeNoteVersions" class="ui-button">关闭</button></div>
-      <div id="noteVersionList"></div><pre id="noteVersionDiff"></pre><button id="restoreNoteVersion" class="ui-button primary" disabled>恢复所选版本</button>
+    <dialog id="noteVersionsDialog" class="ui-dialog note-versions-dialog" aria-labelledby="noteVersionsTitle">
+      <header class="version-header">
+        <div class="version-header-title">
+          <span class="version-icon" aria-hidden="true"><svg class="ui-icon" width="22" height="22"><use href="/static/ui-icons.svg?v=history-1#history"/></svg></span>
+          <div><h2 id="noteVersionsTitle">笔记版本历史</h2><p id="noteVersionsSubtitle"></p></div>
+        </div>
+        <button id="closeNoteVersions" class="ui-button icon-button version-close" type="button" aria-label="关闭版本历史" autofocus>×</button>
+      </header>
+      <div class="version-layout">
+        <aside class="version-sidebar">
+          <h3>历史版本 <span id="noteVersionCount"></span></h3>
+          <ul id="noteVersionList" class="version-list"></ul>
+          <label class="version-select" for="noteVersionSelect">历史版本 <select id="noteVersionSelect" class="field-select" disabled></select></label>
+        </aside>
+        <section class="version-review" aria-label="版本内容">
+          <div id="noteVersionToolbar" class="version-toolbar" hidden>
+            <div class="version-tabs" role="group" aria-label="查看方式">
+              <button type="button" data-version-view="changes" aria-pressed="true">改动对比</button>
+              <button type="button" data-version-view="history" aria-pressed="false">旧版全文</button>
+              <button type="button" data-version-view="source" aria-pressed="false">源码</button>
+            </div>
+            <div class="version-toolbar-meta">
+              <label class="version-context"><input id="noteVersionContext" type="checkbox">显示上下文</label>
+              <span id="noteVersionStats" class="version-stats"></span>
+            </div>
+          </div>
+          <p id="noteVersionStatus" class="version-message" role="status"></p>
+          <div id="noteVersionDiff" class="version-content" tabindex="0" aria-label="笔记版本内容" hidden></div>
+        </section>
+      </div>
+      <footer class="version-footer">
+        <p id="noteVersionFooter" aria-live="polite">恢复前的正文也会保留。</p>
+        <div class="version-footer-actions">
+          <button id="cancelNoteVersionRestore" class="ui-button" type="button" hidden>取消</button>
+          <button id="restoreNoteVersion" class="ui-button primary" type="button" disabled>恢复所选版本</button>
+        </div>
+      </footer>
     </dialog>
     <dialog aria-label="全部设置" id="settingsDialog" class="settings settings-dialog">
       <div class="settings-dialog-header">
@@ -961,6 +996,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261202-studio-notebook" type="module"></script>
+    <script src="/static/app.js?v=20261202-studio-history-3" type="module"></script>
   </body>
 </html>

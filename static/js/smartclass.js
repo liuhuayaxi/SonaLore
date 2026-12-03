@@ -42,7 +42,8 @@ async function post(path, body) {
     method: 'POST', headers: {'Content-Type':'application/json','X-SonaLore-Client':'smartclass'},
     body: JSON.stringify(body || {}), signal: globalThis.AbortSignal?.timeout?.(15000)
   });
-  const value = await r.json();
+  const value = await r.json().catch(() => null);
+  if (!value) throw Error('回放导入服务暂时无法响应，请重试。');
   if (!r.ok) throw Error(typeof value.detail === 'string' ? value.detail : '提交失败');
   return value;
 }

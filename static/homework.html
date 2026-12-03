@@ -1,14 +1,53 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>课后作业</title>
-<script src="/static/js/theme.js?v=20261202-studio"></script><link rel="stylesheet" href="/static/ui.css?v=20261202-studio"><link rel="stylesheet" href="/static/appearance.css?v=20261202-studio"><link rel="stylesheet" href="/static/vendor/katex/katex.min.css"><link rel="stylesheet" href="/static/homework.css"><script defer src="/static/vendor/katex/katex.min.js"></script></head>
-<body><main><header><h1>课后作业</h1><button id="add" type="button" disabled>添加题目</button></header>
-<p id="status" role="status">正在读取作业…</p><section id="courses" aria-label="按课程和章节查看"></section>
-<dialog id="editor" aria-labelledby="editorTitle"><form id="questionForm">
-<header><h2 id="editorTitle">添加题目</h2><button id="cancel" type="button">关闭</button></header>
-<label>课程<select name="course" required></select></label>
-<div class="pair"><label>章节<input name="chapter" list="chapterList" required maxlength="160"></label><datalist id="chapterList"></datalist><label>题号<input name="number" required maxlength="100"></label></div>
-<label>题目<textarea name="statement" rows="5" placeholder="行内公式用 $…$，独立公式用 $$…$$"></textarea></label>
-<label>题图或原题 PDF<input name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label><div id="existing"></div>
-<label>解析<textarea name="solution" rows="6"></textarea></label>
-<label class="check"><input type="checkbox" name="publish" value="true">收录到下次线上作业发布</label>
-<p id="editStatus" role="status"></p><button type="submit">保存题目</button></form></dialog>
-</main><script type="module" src="/static/js/homework.js?v=sonalore-rename-1"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>课后作业 · SonaLore</title>
+  <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
+  <script src="/static/js/theme.js?v=20261202-studio"></script>
+  <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
+  <link rel="stylesheet" href="/static/appearance.css?v=20261202-studio">
+  <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
+  <link rel="stylesheet" href="/static/homework.css?v=2">
+  <script defer src="/static/vendor/katex/katex.min.js"></script>
+</head>
+<body class="homework-page">
+  <main class="homework-shell">
+    <a class="homework-back" id="homeworkBack" href="/workspace">‹ 返回课程工作区</a>
+    <header class="homework-heading">
+      <div><h1>课后作业</h1><p id="homeworkCourse" hidden></p></div>
+      <button id="add" class="ui-button primary" type="button" disabled>添加题目</button>
+    </header>
+    <p id="status" class="homework-status" role="status">正在读取作业…</p>
+    <div id="courses" aria-label="按课程和章节查看"></div>
+  </main>
+
+  <dialog id="editor" class="ui-dialog homework-editor" aria-labelledby="editorTitle">
+    <form id="questionForm">
+      <header class="dialog-header">
+        <h2 id="editorTitle">添加题目</h2>
+        <button id="cancel" class="ui-button" type="button">关闭</button>
+      </header>
+      <div class="dialog-body">
+        <label>课程<select name="course" class="field-select" required></select></label>
+        <div class="homework-fields">
+          <label>章节<input name="chapter" list="chapterList" class="ui-field" required maxlength="160"></label>
+          <label>题号<input name="number" class="ui-field" required maxlength="100"></label>
+          <datalist id="chapterList"></datalist>
+        </div>
+        <label>题目<textarea name="statement" class="ui-field" rows="5" placeholder="行内公式用 $…$，独立公式用 $$…$$"></textarea></label>
+        <label>题图或原题 PDF<input name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
+        <p id="existing" class="homework-attachments"></p>
+        <label>解析<textarea name="solution" class="ui-field" rows="6"></textarea></label>
+        <label class="homework-check"><input type="checkbox" name="publish" value="true">收录到下次线上作业发布</label>
+      </div>
+      <footer class="homework-footer">
+        <p id="editStatus" role="status"></p>
+        <button class="ui-button primary" type="submit">保存题目</button>
+      </footer>
+    </form>
+  </dialog>
+  <script type="module" src="/static/js/homework.js?v=20261203-homework"></script>
+</body>
+</html>

@@ -3,7 +3,7 @@ import "./js/knowledge-settings.js?v=20261119-paper";
 import {cachedJson} from './js/cached-json.js';
 import {createVisiblePoll} from './js/visible-poll.js';
 import { createBatchView } from "./js/batch-view.js?v=20261015-reader-math-scope-8";
-import { createLibraryTools } from "./js/library-tools.js?v=sonalore-rename-1";
+import { createLibraryTools } from "./js/library-tools.js?v=20261203-history";
 import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=20261119-paper";
 import { createNoteAutosave } from "./js/note-autosave.js?v=sonalore-rename-1";
 import { downloadNoteMarkdown } from "./js/note-download.js?v=20261129-markdown-notes";
@@ -1611,6 +1611,29 @@ els.downloadNoteSummary.addEventListener('click', async event => {
   } catch (error) { toast(error.message); }
 });
 
+function createNoteToolsDialog(title, kind) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'ui-dialog note-tools-dialog ' + kind;
+  dialog.setAttribute('aria-label', title);
+  const header = document.createElement('header');
+  header.className = 'dialog-header';
+  const heading = document.createElement('h2');
+  heading.textContent = title;
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'ui-button';
+  close.textContent = '关闭';
+  close.onclick = () => dialog.close();
+  header.append(heading, close);
+  const body = document.createElement('div');
+  body.className = 'dialog-body';
+  const footer = document.createElement('footer');
+  footer.className = 'note-tools-footer';
+  dialog.append(header, body, footer);
+  dialog.addEventListener('close', () => dialog.remove());
+  return { dialog, body, footer };
+}
+
 $('#chooseReviewMaterials')?.addEventListener('click', async () => {
   const session = state.noteSession;
   if (!session) return;
@@ -1618,29 +1641,35 @@ $('#chooseReviewMaterials')?.addEventListener('click', async () => {
     const url = `/api/recordings/${encodeURIComponent(session.id)}/review-materials`;
     const response = await fetch(url); const data = await response.json();
     if (!response.ok) throw new Error(data.detail || '无法读取课程资料');
-    const dialog = document.createElement('dialog');
-    dialog.className = 'ui-dialog note-tools-dialog review-material-picker';
-    dialog.setAttribute('aria-label', '本节使用的课件');
-    const heading = document.createElement('h3'); heading.textContent = '本节使用的课件'; dialog.append(heading);
-    const hint = document.createElement('p'); hint.textContent = '只列出本课程原件。勾选后会保留已完成且输入未变的结果；可恢复自动匹配。'; dialog.append(hint);
+    if (state.noteSession?.id !== session.id) return;
+    const {dialog, body, footer} = createNoteToolsDialog('本节使用的课件', 'review-material-picker');
+    const hint = document.createElement('p');
+    hint.textContent = data.materials.length ? '选择本节笔记使用的课件。也可以恢复自动匹配。' : '本课程还没有可选课件。';
+    body.append(hint);
+    const options = document.createElement('div');
+    options.className = 'note-material-options';
     for (const item of data.materials) {
-      const label = document.createElement('label'); label.style.display = 'block';
+      const label = document.createElement('label');
       const input = document.createElement('input'); input.type = 'checkbox'; input.value = item.id;
       input.checked = data.selected === null || data.selected === undefined || data.selected.includes(item.id);
-      label.append(input, document.createTextNode(` ${item.name}`)); dialog.append(label);
+      const name = document.createElement('span'); name.textContent = item.name;
+      label.append(input, name); options.append(label);
     }
-    const save = document.createElement('button'); save.className = 'ui-button primary'; save.textContent = '保存选择';
-    const auto = document.createElement('button'); auto.className = 'ui-button'; auto.textContent = '恢复自动匹配';
-    const close = document.createElement('button'); close.className = 'ui-button'; close.textContent = '关闭'; close.onclick = () => dialog.close();
+    body.append(options);
+    const save = document.createElement('button'); save.type = 'button'; save.className = 'ui-button primary'; save.textContent = '保存选择';
+    const auto = document.createElement('button'); auto.type = 'button'; auto.className = 'ui-button'; auto.textContent = '恢复自动匹配';
     const persist = async ids => {
-      const response = await fetch(url, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({material_ids:ids})});
-      const result = await response.json(); if (!response.ok) throw new Error(result.detail || '保存失败');
-      if (state.noteSession?.id === session.id) state.noteSession.review_material_ids = ids;
-      toast(result.message); dialog.close();
+      save.disabled = auto.disabled = true;
+      try {
+        const response = await fetch(url, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({material_ids:ids})});
+        const result = await response.json(); if (!response.ok) throw new Error(result.detail || '保存失败');
+        if (state.noteSession?.id === session.id) state.noteSession.review_material_ids = ids;
+        toast(result.message); dialog.close();
+      } finally { save.disabled = auto.disabled = false; }
     };
     save.onclick = () => void persist([...dialog.querySelectorAll('input:checked')].map(i => i.value)).catch(error=>toast(error.message));
     auto.onclick = () => void persist(null).catch(error=>toast(error.message));
-    dialog.append(save,auto,close); dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
+    footer.append(auto, save); document.body.append(dialog); dialog.showModal();
   } catch (error) { toast(error.message); }
 });
 
@@ -1650,14 +1679,14 @@ $('#previewNoteProposal')?.addEventListener('click', async () => {
     if (!await saveNoteSummary({quiet:true})) return;
     const url=`/api/recordings/${encodeURIComponent(session.id)}/note-proposal`;
     const response=await fetch(url);const data=await response.json();if(!response.ok)throw new Error(data.detail || '候选版本不可用');
-    const dialog = document.createElement('dialog');
-    dialog.className = 'ui-dialog note-tools-dialog note-proposal-dialog';
-    dialog.setAttribute('aria-label', '候选版本');
-    const heading=document.createElement('h3');heading.textContent='候选版本';
-    const text=document.createElement('div');text.className='markdown-body';text.innerHTML=renderMarkdown(data.note.summary,`/api/recordings/${encodeURIComponent(session.id)}/note-assets/${data.task_id}/`);
-    const adopt=document.createElement('button');adopt.className='ui-button primary';adopt.textContent='采用此版本，原文保留在历史中';adopt.disabled=!String(data.note?.summary||'').trim();
+    if (state.noteSession?.id !== session.id) return;
+    const {dialog, body, footer} = createNoteToolsDialog('候选版本', 'note-proposal-dialog');
+    body.classList.add('markdown-body');
+    body.innerHTML=renderMarkdown(data.note.summary,`/api/recordings/${encodeURIComponent(session.id)}/note-assets/${data.task_id}/`);
+    const adopt=document.createElement('button');adopt.type='button';adopt.className='ui-button primary';adopt.textContent='采用此版本';adopt.disabled=!String(data.note?.summary||'').trim();
     adopt.onclick=async()=>{try{const r=await fetch(url+'/adopt',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_id:data.task_id,expected_summary:data.current_summary})});const result=await r.json();if(!r.ok)throw new Error(result.detail);state.noteSession=result.session;renderNoteSummary(result.session);dialog.close();toast('已采用图文版本，原编辑保留在版本历史中');}catch(error){toast(error.message);}};
-    const close=document.createElement('button');close.className='ui-button';close.textContent='保留原文并关闭';close.onclick=()=>dialog.close();dialog.append(heading,adopt,close,text);dialog.addEventListener('close',()=>dialog.remove());document.body.append(dialog);dialog.showModal();
+    const hint=document.createElement('p');hint.textContent='采用后，原正文会保留在版本历史。';
+    footer.append(hint, adopt);document.body.append(dialog);dialog.showModal();
   } catch(error){toast(error.message);}
 });
 

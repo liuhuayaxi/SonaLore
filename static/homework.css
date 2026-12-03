@@ -1,3 +1,43 @@
-*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,sans-serif}main{max-width:960px;margin:auto;padding:clamp(14px,3vw,32px)}header,.pair{display:flex;align-items:center;justify-content:space-between;gap:1rem}h1,h2,h3,h4{margin:.3em 0}h1{font-size:1.6rem}h2{font-size:1.24rem}button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer;border:1px solid var(--line);background:var(--card);padding:.35em .85em;border-radius:8px}#add,button[type=submit]{color:var(--on-accent);background:var(--green)}button:disabled{opacity:.6}section.course{margin:1.25rem 0}details{background:var(--card);border:1px solid var(--line);border-radius:10px;margin:.5rem 0}summary{cursor:pointer;padding:.7rem 1rem;font-weight:600}article{padding:1rem clamp(.8rem,3vw,2rem);border-top:1px solid var(--line);overflow-wrap:anywhere}article header button{font-size:.85rem}article img{display:block;max-width:100%;max-height:540px;object-fit:contain;margin:.65rem auto}article h4{margin-top:1rem;color:var(--green)}.katex-display,.markdown{overflow-x:auto}.markdown p{margin:.35em 0 .75em}dialog{width:min(92vw,700px);max-height:92vh;border:1px solid var(--line);background:var(--card);color:inherit;border-radius:12px;padding:1.4rem}dialog::backdrop{background:#0005}label{display:grid;gap:.25rem;margin:.65rem 0;font-weight:600}.pair label:first-child{flex:2}.pair label:last-child{flex:1}.pair label{min-width:0}input,textarea,select{width:100%;border:1px solid var(--line);border-radius:6px;padding:.5rem;background:var(--paper)}textarea{resize:vertical}#status:empty,#editStatus:empty{display:none}summary small{margin-left:.7rem;color:var(--muted)}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.25rem .5rem}
-
-.check{display:flex;align-items:center;gap:.5em}.check input{width:auto}
+.homework-page { margin: 0; background: var(--paper); color: var(--ink); font: 15px/1.65 var(--font-sans); }
+.homework-shell { width: min(920px, calc(100% - 36px)); margin: 0 auto; padding: clamp(22px, 5vw, 52px) 0; }
+.homework-back { display: inline-flex; align-items: center; min-height: 34px; color: var(--brand-strong); font-size: 13px; text-decoration: none; }
+.homework-back:hover { text-decoration: underline; }
+.homework-heading, .homework-question-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.homework-heading { margin: 8px 0 23px; padding-bottom: 20px; border-bottom: 1px solid var(--line); }
+.homework-heading h1 { margin: 0; font-size: clamp(26px, 4vw, 34px); line-height: 1.3; letter-spacing: -.045em; }
+.homework-heading p { margin: 5px 0 0; color: var(--muted); overflow-wrap: anywhere; }
+.homework-heading button, .homework-footer button { flex-shrink: 0; }
+.homework-status { padding: 24px; margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); color: var(--muted); text-align: center; }
+.homework-status:empty, .homework-attachments:empty, #editStatus:empty { display: none; }
+.homework-course { margin-bottom: 28px; }
+.homework-course h2 { margin: 0 0 9px; font-size: 18px; }
+.homework-course details { margin-bottom: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--card); }
+.homework-course summary { padding: 13px 16px; cursor: pointer; font-weight: 630; overflow-wrap: anywhere; }
+.homework-course summary small { margin-inline-start: 10px; color: var(--muted); font-weight: 450; }
+.homework-course article { padding: 14px clamp(13px, 3vw, 24px); border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.homework-course h3 { margin: 0; font-size: 16px; }
+.homework-course h4 { margin: 18px 0 0; color: var(--brand-strong); font-size: 14px; }
+.homework-course small { color: var(--muted); }
+.homework-course a { color: var(--brand-strong); }
+.homework-course img { display: block; max-width: 100%; max-height: 520px; object-fit: contain; margin: .65em auto; }
+.homework-course .markdown { overflow-x: auto; }
+.homework-course .markdown p { margin: .45em 0 .75em; }
+.homework-course .katex-display, .homework-course pre { max-width: 100%; overflow: auto; }
+.homework-course table { border-collapse: collapse; }
+.homework-course :is(td,th) { border: 1px solid var(--line); padding: 5px 9px; }
+.ui-dialog.homework-editor { width: min(660px, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; background: var(--card); }
+.homework-editor form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 30px); }
+.homework-editor .dialog-body { display: grid; gap: 12px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.homework-editor label { display: grid; gap: 5px; color: var(--ink); font-size: 13px; font-weight: 600; }
+.homework-editor .field-select,
+.homework-editor .ui-field { box-sizing: border-box; width: 100%; min-width: 0; font-weight: 400; }
+.homework-editor textarea { resize: vertical; }
+.homework-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; }
+.homework-editor .homework-check { display: flex; align-items: center; gap: 7px; }
+.homework-attachments, #editStatus { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#editStatus { color: var(--danger); }
+.homework-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--line); }
+@media (max-width: 500px) {
+  .homework-editor :is(.dialog-header, .dialog-body, .homework-footer) { padding-inline: 14px; }
+  .homework-heading { margin-bottom: 16px; }
+}

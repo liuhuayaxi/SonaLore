@@ -300,17 +300,21 @@ input[type="search"], #librarySearch { border-radius: 999px; }
   -webkit-backdrop-filter: blur(5px);
   backdrop-filter: blur(5px);
 }
-.note-tools-dialog {
-  width: min(560px, calc(100vw - 32px));
-  max-height: calc(100dvh - 40px);
-  padding: 24px;
-  overflow: auto;
+.ui-dialog.note-tools-dialog { width: min(600px, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; background: var(--card); }
+.ui-dialog.note-proposal-dialog { width: min(840px, calc(100% - 28px)); }
+.note-tools-dialog[open] { display: flex; flex-direction: column; }
+.note-tools-dialog > :is(.dialog-header, .note-tools-footer) { flex-shrink: 0; }
+.note-tools-dialog > .dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.review-material-picker .dialog-body > p { margin: 0 0 12px; color: var(--muted); font-size: 13px; }
+.note-material-options { display: grid; gap: 6px; }
+.note-material-options label { display: flex; align-items: flex-start; gap: 9px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 9px; overflow-wrap: anywhere; }
+.note-material-options label:has(:checked) { background: var(--brand-soft); border-color: var(--brand-line); }
+.note-material-options input { margin-top: 3px; }
+.note-tools-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 10px; padding: 14px 24px; border-top: 1px solid var(--line); }
+.note-tools-footer p { margin: 0; margin-inline-end: auto; font-size: 13px; color: var(--muted); }
+@media (max-width: 560px) {
+  .note-tools-dialog > :is(.dialog-header, .dialog-body, .note-tools-footer) { padding-inline: 14px; }
 }
-.note-proposal-dialog { width: min(1000px, calc(100vw - 32px)); }
-.note-tools-dialog h3 { margin: 0 0 12px; font-size: var(--text-title); }
-.review-material-picker label { padding-block: 6px; }
-.note-tools-dialog > .ui-button { margin: 12px 8px 0 0; }
-.note-tools-dialog > .markdown-body { margin-top: 16px; padding: 12px 20px; border-radius: var(--radius); background: var(--card); }
 html.settings-embedded #settingsDialog.settings-dialog {
   background: var(--card);
   -webkit-backdrop-filter: none;

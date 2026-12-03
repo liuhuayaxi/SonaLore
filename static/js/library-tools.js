@@ -1,7 +1,9 @@
+import { setupNoteVersions } from './note-versions.js?v=3';
+
 // Search, playback, note versions and source navigation are independent of capture.
 export function createLibraryTools({getSession, openRecord, saveNote, renderNote, finishEditing, toast, escapeHtml, formatDuration}) {
   const $ = id => document.getElementById(id);
-  let queryTimer, queryController, searchOffset = 0, searchTotal = 0, selectedVersion, comparedSummary;
+  let queryTimer, queryController, searchOffset = 0, searchTotal = 0;
   const player = $('noteAudio');
   const playToggle = $('notePlayToggle');
   const progress = $('noteProgress');
@@ -228,38 +230,7 @@ export function createLibraryTools({getSession, openRecord, saveNote, renderNote
   $('libraryChapter')?.addEventListener('change', () => search());
   document.addEventListener('sonalore:library-filters', () => {if ($('librarySearch').value.trim()) search();});
   $('moreLibraryMatches').addEventListener('click', () => search(true));
-  $('openNoteVersions').addEventListener('click', async () => {
-    finishEditing(); if (!await saveNote()) return;
-    try {
-      const data = await api(`/api/recordings/${getSession().id}/versions`);
-      $('noteVersionList').replaceChildren(); $('noteVersionDiff').textContent='选择一个历史版本，查看与当前笔记的差异。';
-      $('restoreNoteVersion').disabled=true; selectedVersion=null;
-      const sources = {edited:'手动编辑',post_recording:'AI 生成',ideashell_pull:'IdeaShell 拉取',restored:'历史恢复'};
-      for (const version of data.versions) {
-        const button=document.createElement('button'); button.className='ui-button';
-        button.textContent=`${version.updated_at ? new Date(version.updated_at).toLocaleString() : '历史版本'} · ${sources[version.source] || version.source || '笔记'} · ${version.characters} 字符`;
-        button.addEventListener('click', async () => {
-          try {
-            const result=await api(`/api/recordings/${getSession().id}/versions/${version.id}`);
-            selectedVersion=version.id; comparedSummary=result.current_summary;
-            $('noteVersionDiff').textContent=result.diff || '与当前版本内容相同';
-            $('restoreNoteVersion').disabled=!result.diff;
-          } catch(error) { toast(error.message); }
-        }); $('noteVersionList').append(button);
-      }
-      if (!data.versions.length) $('noteVersionList').textContent='尚无历史版本。笔记被编辑、重新生成或拉取覆盖前会自动保留原版。';
-      $('noteVersionsDialog').showModal();
-    } catch(error) { toast(error.message); }
-  });
-  $('closeNoteVersions').addEventListener('click', () => $('noteVersionsDialog').close());
-  $('restoreNoteVersion').addEventListener('click', async () => {
-    if (!selectedVersion) return;
-    $('restoreNoteVersion').disabled=true;
-    try {
-      const data=await api(`/api/recordings/${getSession().id}/versions/${selectedVersion}/restore`, {expected_summary:comparedSummary});
-      renderNote(data.session); $('noteVersionsDialog').close(); toast('已恢复历史版本，恢复前的笔记也已保留');
-    } catch(error) { toast(error.message); $('restoreNoteVersion').disabled=false; }
-  });
+  setupNoteVersions({api, getSession, saveNote, renderNote, finishEditing, toast});
   function focusSearch({query, kind, start = null} = {}) {
     if (!query) return;
     if (kind === 'transcript' && start !== null) {

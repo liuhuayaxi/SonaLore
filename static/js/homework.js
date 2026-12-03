@@ -7,6 +7,12 @@ const fields = form.elements;
 const collator = new Intl.Collator('zh-CN', {numeric:true});
 let catalog, editing, openKey;
 
+if (category) {
+  $('homeworkCourse').textContent = category;
+  $('homeworkCourse').hidden = false;
+  $('homeworkBack').href = '/workspace?' + new URLSearchParams({category});
+}
+
 function el(tag, text, className) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
@@ -19,8 +25,9 @@ function markdown(text) {
   return node;
 }
 function card(question) {
-  const article = el('article'), header = el('header');
-  const edit = el('button', '编辑');
+  const article = el('article'), header = el('header', '', 'homework-question-header');
+  const edit = el('button', '编辑', 'ui-button');
+  edit.type = 'button';
   edit.onclick = () => editQuestion(question);
   header.append(el('h3', question.number), edit);
   article.append(header, markdown(question.statement));
@@ -46,7 +53,7 @@ function render() {
   for (const course of catalog.courses) {
     const rows = catalog.questions.filter(q => q.course === course);
     if (!rows.length) continue;
-    const section = el('section', '', 'course');
+    const section = el('section', '', 'homework-course');
     section.append(el('h2', course));
     const chapters = [...new Set(rows.map(q => q.chapter))].sort(collator.compare);
     for (const chapter of chapters) {
@@ -64,7 +71,7 @@ function render() {
     }
     root.append(section);
   }
-  $('status').textContent = catalog.questions.length ? '' : '这门课还没有作业。';
+  $('status').textContent = catalog.questions.length ? '' : category ? '这门课还没有作业。' : '目前还没有课后作业。';
 }
 async function load() {
   const response = await fetch('/api/homework?' + new URLSearchParams({category}), {cache:'no-store'});
