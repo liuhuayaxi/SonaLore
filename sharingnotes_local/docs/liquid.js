@@ -14,7 +14,7 @@ const finePointer = matchMedia("(hover: hover) and (pointer: fine)");
 
 // selector → lens shape: rim band width and bend strength (CSS px).
 const SURFACES = [
-  [":is(.topbar,.pv-bar)", { band: 16, scale: 26 }],
+  [".pv-bar", { band: 16, scale: 26 }],
   [":is(.search-dialog,.settings-dialog,.study-dialog)", { band: 22, scale: 34 }],
   [".ai-share-dialog", { band: 22, scale: 34, disposeOnClose: true }],
   [":is(.ai-drawer,.drawer)", { band: 20, scale: 30 }],

@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="/static/ui.css?v=20261203-history" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
     <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261202-notebook" />
-    <link rel="stylesheet" href="/static/settings-layout.css?v=20261020-note-review-switch" />
+    <link rel="stylesheet" href="/static/settings-layout.css?v=20261203-top-chrome" />
     <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
   <script src="/static/vendor/katex/katex.min.js" defer></script>
@@ -29,7 +29,7 @@
     if (fullNoteReader) document.body.classList.add('note-reader-mode');
   });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261202-notebook-tools">
+<link rel="stylesheet" href="/static/appearance.css?v=20261203-top-chrome">
 <link rel="stylesheet" href="/static/note-versions.css?v=3">
 </head>
   <body class="workbench-page">
@@ -413,12 +413,12 @@
       </div>
       <div class="settings-dialog-body">
         <nav class="settings-navigation" aria-label="设置分类">
-          <button type="button" data-settings-tab="ai" class="active" aria-current="page">AI 模型与提示词</button>
-          <button type="button" data-settings-tab="recording">实时录音</button>
-          <button type="button" data-settings-tab="course">课程背景与术语</button>
-          <button type="button" data-settings-tab="documents">文件识别</button>
-          <button type="button" data-settings-tab="library">资料库与配置</button>
-          <button type="button" data-settings-tab="connections">账号同步</button>
+          <button type="button" data-settings-tab="ai" class="active" aria-current="page"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg?v=20261203-settings#sparkle"/></svg>AI 模型与提示词</button>
+          <button type="button" data-settings-tab="recording"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg#mic"/></svg>实时录音</button>
+          <button type="button" data-settings-tab="course"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg#courses"/></svg>课程背景与术语</button>
+          <button type="button" data-settings-tab="documents"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg#notes"/></svg>文件识别</button>
+          <button type="button" data-settings-tab="library"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg#files"/></svg>资料库与配置</button>
+          <button type="button" data-settings-tab="connections"><svg class="ui-icon" width="16" height="16" aria-hidden="true"><use href="/static/ui-icons.svg?v=20261203-settings#link"/></svg>账号同步</button>
         </nav>
         <div class="settings-content">
         <div class="settings-page-body">
