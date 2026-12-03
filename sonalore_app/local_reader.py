@@ -23,6 +23,7 @@ from .chapters import labels_from_metadata
 from .courseware_publish import pages_current
 from .homework import ID as QUESTION_ID, TYPES, directory as homework_dir, read_question
 from .library_query import conditional
+from .recording_catalog import recording_stamp
 from .review_materials import safe_path
 from .sharingnotes_courseware import CoursewareSource
 from .sharingnotes_export import export_note, NOTE_IMAGE
@@ -91,12 +92,16 @@ class LocalLibrary:
         with self.lock:
             rows = [row for row in self.store.iter_list_items()
                     if row.get('status') == 'completed' and row.get('has_note')]
-            version = tuple(sorted((row['id'], row.get('updated_at', ''), row.get('directory', '')) for row in rows))
+            keys = {}
+            for row in rows:
+                directory = self.store.paths.get(row['id'])
+                if directory is not None:
+                    keys[row['id']] = (row.get('updated_at', ''), directory, recording_stamp(directory / 'session.json'))
+            version = tuple(sorted(keys.items()))
             if self.version == version:
                 return self.catalog
             current = {}
-            for ident, stamp, directory in version:
-                key = (stamp, directory)
+            for ident, key in version:
                 if ident in self.notes and self.notes[ident][0] == key:
                     current[ident] = self.notes[ident]
                     continue

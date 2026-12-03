@@ -18,6 +18,8 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
                  'status': 'completed', 'has_note': True, 'chapters': ['谐振腔'],
                  'started_at': '2026-12-02T08:00:00+08:00', 'updated_at': 'v1'}
         invalid = {**valid, 'id': 'unfinished-note', 'status': 'active'}
+        self.metadata_file = root / 'session.json'
+        self.metadata_file.write_text('{}')
         self.note = {
             'summary': r'# 腰斑 $\lambda$ 与曲率 [S1](#source-1)',
             'source_map': {'1': {'start': 12, 'end': 16, 'segment_ids': ['one']}},
@@ -27,6 +29,7 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
                                  segments=[{'id': 'one', 'raw': '课堂原文样例'}])
         self.store = SimpleNamespace(
             iter_list_items=lambda: iter([invalid, valid]),
+            paths={'saved-note': root},
             find=lambda ident: record if ident == 'saved-note' else None,
         )
         app = FastAPI()
@@ -60,6 +63,16 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         self.assertEqual(note['sources'][0]['start'], 12)
         self.assertIn('cipher', note['sources'][0])
         self.assertNotIn('never-return-this', response.text)
+
+    async def test_same_second_edit_updates_catalog_version(self):
+        path = '/sharingnotes/data/catalog.json'
+        first = (await self.client.get(path)).json()['notes'][0]
+        self.note['summary'] += '\n\n修订后的正文'
+        self.metadata_file.write_text('{"updated":true}')
+        second = (await self.client.get(path)).json()['notes'][0]
+        self.assertNotEqual(first['version'], second['version'])
+        response = await self.client.get('/sharingnotes/data/' + second['file'])
+        self.assertIn('修订后的正文', response.json()['markdown'])
 
     async def test_shell_only_serves_local_reader_assets(self):
         response = await self.client.get('/sharingnotes/')
