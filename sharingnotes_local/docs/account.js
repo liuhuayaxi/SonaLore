@@ -30,7 +30,7 @@ async function loadAccountUsage(force = false) {
     const usage = await response.json();
     if (usageRequest !== request) return;
     renderAIUsage(accountUsage, usage);
-    usageRetry.hidden = !!usage.giftedQuota;
+    usageRetry.hidden = true;
     const resetAt = usage.giftedQuota?.resetAt;
     if (resetAt) usageResetTimer = setTimeout(() => {
       usageUser = undefined;

@@ -39,7 +39,7 @@ export async function readerAIUsage(request, env, user, now = Date.now()) {
   try {
     const [usage, quota] = await Promise.all([
       aiUsage(env, user.id, day, quotaDay(resetAt).day),
-      quotaSnapshot(env, user.id, now).catch(() => null),
+      env.LOCAL_READER ? null : quotaSnapshot(env, user.id, now).catch(() => null),
     ]);
     return authResponse({
       day, ...usage,
