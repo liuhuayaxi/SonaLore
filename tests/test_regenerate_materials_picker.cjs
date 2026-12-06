@@ -170,7 +170,10 @@ test('outside regenerateSummaryDialog DOM and script tags are wired with fresh c
   ]) {
     assert.ok(html.includes(id), `missing ${id} in index.html`);
   }
-  assert.match(html, /\/static\/app\.js\?v=20261202-studio/);
+  const appPreload = html.match(/rel="modulepreload" href="(\/static\/app\.js\?v=[^"]+)"/);
+  const appScript = html.match(/<script src="(\/static\/app\.js\?v=[^"]+)"/);
+  assert.ok(appPreload && appScript, 'the versioned app script is preloaded and executed');
+  assert.equal(appPreload[1], appScript[1]);
   assert.match(html, /\/static\/styles\.css\?v=20261202-studio/);
   assert.match(appJs, /regenerate-materials\.js\?v=20261202-studio/);
   assert.match(appJs, /promptOverrides\.onAccepted\?\./);

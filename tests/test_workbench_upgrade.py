@@ -14,9 +14,10 @@ import soundfile as sf
 from fastapi import FastAPI
 from sonalore_app.ai_secrets import AISecretStore
 from sonalore_app import ai
-from sonalore_app.storage import RecordingRecord
-from sonalore_app.note_history import versions, read_version
+from sonalore_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.note_history import versions, version_id
 from sonalore_app.note_routes import note_router
+from sonalore_app.playback_cache import PlaybackCache
 from sonalore_app.upload_jobs import UploadJobs
 from sonalore_app.library_search import LibrarySearch
 from sonalore_app.audio import decode_audio_file, convert_audio_to_aac, make_playback_audio
@@ -29,6 +30,13 @@ def fixture(root, ident='upgrade-record-0001'):
         'category':'通信原理','sample_count':32000, 'started_at':'2026-09-23T10:00:00+08:00'})
     record.save_all()
     return record
+
+
+def annotate_transcripts(record):
+    annotations = b'\r\n' + '人工批注：这里补充了原文'.encode()
+    record.transcript_path.write_bytes(record.transcript_path.read_bytes() + annotations)
+    return {path: path.read_bytes() for path in (record.transcript_path, record.raw_transcript_path,
+                                                record.corrected_transcript_path, record.transcript_json_path)}
 
 
 class CredentialTests(unittest.TestCase):
@@ -57,6 +65,43 @@ class CredentialTests(unittest.TestCase):
 
 
 class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
+    async def test_search_scopes_transcript_reads_and_reuses_the_index(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            records = [fixture(root, f'course-{n:03d}') for n in range(40)]
+            for n, record in enumerate(records):
+                if n >= 2:
+                    record.metadata['category'] = '物理'
+                if n == 1:
+                    record.metadata['started_at'] = '2026-09-24T10:00:00+08:00'
+                record.upsert_segment({'id': 1, 'start': 10, 'end': 11, 'raw': '旧版采样定理'})
+            store = RecordingStore.__new__(RecordingStore)
+            store._metadata_paths = lambda: list(root.glob('*/session.json'))
+            service = FastAPI()
+            service.include_router(note_router(store, lambda fn: fn))
+            params = {'q': '采样', 'category': '通信原理', 'date': '2026-09-23', 'limit': 1}
+            selected = records[0]
+            with patch.object(RecordingRecord, 'load', wraps=RecordingRecord.load) as load, \
+                 patch.object(RecordingRecord, 'read_metadata', wraps=RecordingRecord.read_metadata) as metadata, \
+                 patch.object(RecordingRecord, 'read_segments', wraps=RecordingRecord.read_segments) as segments:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
+                    first = await client.get('/api/library/search', params=params)
+                    self.assertEqual(first.status_code, 200)
+                    self.assertEqual(first.json()['total'], 1)
+                    self.assertEqual(first.json()['matches'][0]['recording_id'], selected.id)
+                    segments.assert_called_once_with(selected.directory)
+                    metadata.reset_mock()
+                    segments.reset_mock()
+                    repeat = await client.get('/api/library/search', params=params)
+                    self.assertEqual(repeat.json(), first.json())
+                    metadata.assert_not_called()
+                    segments.assert_not_called()
+                    selected.upsert_segment({'id': 1, 'raw': '新版采样定理'})
+                    changed = await client.get('/api/library/search', params=params)
+                    self.assertIn('新版采样定理', changed.json()['matches'][0]['snippet'])
+                    segments.assert_called_once_with(selected.directory)
+                load.assert_not_called()
+
     async def test_total_account_concurrency_spans_models_and_features(self):
         current=peak=0
         async def worker(**kwargs):
@@ -91,13 +136,26 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await started.wait();task.cancel();await asyncio.gather(task,return_exceptions=True)
                 self.assertEqual(record.metadata['ai_jobs']['refinement']['status'],'interrupted')
 
-    async def test_note_versions_restore_and_conflict_with_seekable_audio(self):
+    async def test_autosave_leaves_annotated_transcripts_byte_for_byte(self):
+        import app
+        with tempfile.TemporaryDirectory() as raw:
+            record = fixture(Path(raw))
+            record.update_note_summary('自动保存前')
+            original = annotate_transcripts(record)
+            with patch.object(app.recording_store, 'find', side_effect=lambda _: RecordingRecord.load(record.directory)):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url='http://test') as client:
+                    response = await client.put(f'/api/recordings/{record.id}/summary',
+                                                json={'summary': '自动保存后', 'expected_summary': '自动保存前'})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(record.ai_summary_path.read_text(), '自动保存后\n')
+            self.assertEqual({path: path.read_bytes() for path in original}, original)
+
+    async def test_note_version_restore_leaves_annotated_transcripts_byte_for_byte(self):
         with tempfile.TemporaryDirectory() as raw:
             root=Path(raw);record=fixture(root)
-            wav=record.directory/'recording.wav'
-            sf.write(wav,np.zeros(32000,dtype=np.float32),16000)
             record.update_note_summary('原始笔记：采样定理')
             record.update_note_summary('人工修订：带宽')
+            original = annotate_transcripts(record)
             old=versions(record)[0]['id']
             store=SimpleNamespace(find=lambda ident:RecordingRecord.load(record.directory),list_records=lambda:[record])
             service=FastAPI();service.include_router(note_router(store,lambda fn:fn))
@@ -109,11 +167,80 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
                 restored=await client.post(f'/api/recordings/{record.id}/versions/{old}/restore',json={'expected_summary':'人工修订：带宽'})
                 self.assertEqual(restored.status_code,200)
                 self.assertEqual(len(versions(record)),2)
-                audio=await client.get(f'/api/recordings/{record.id}/playback',headers={'Range':'bytes=0-63'})
-                self.assertEqual(audio.status_code,206)
-                self.assertEqual(len(audio.content),64)
-                self.assertEqual(audio.headers['cache-control'],'no-store')
-                self.assertFalse((record.directory/'.playback.m4a').exists())
+                self.assertEqual(record.ai_summary_path.read_text(), '原始笔记：采样定理\n')
+                self.assertEqual({path: path.read_bytes() for path in original}, original)
+
+    async def test_same_markdown_preserves_and_restores_distinct_figures_and_sources(self):
+        with tempfile.TemporaryDirectory() as raw:
+            record = fixture(Path(raw))
+            first = {'summary': '# 相同正文', 'review_package': '.review-notes/a',
+                     'source_map': {'1': {'start': 10}}}
+            second = {**first, 'review_package': '.review-notes/b'}
+            third = {**second, 'source_map': {'1': {'start': 12}}}
+            for note in (first, second, third):
+                record.metadata['ai_note_summary'] = note
+                record.save_note()
+            ident = version_id(first)
+            self.assertEqual({row['id'] for row in versions(record)}, {ident, version_id(second)})
+            service = FastAPI()
+            service.include_router(note_router(SimpleNamespace(find=lambda _: RecordingRecord.load(record.directory)), lambda fn:fn))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
+                url = f'/api/recordings/{record.id}/versions/{ident}'
+                detail = (await client.get(url)).json()
+                self.assertTrue(detail['can_restore'])
+                self.assertEqual(detail['diff'], '')
+                payload = {'expected_summary': third['summary'], 'expected_version_id': version_id(second)}
+                self.assertEqual((await client.post(url + '/restore', json=payload)).status_code, 409)
+                payload['expected_version_id'] = detail['current_version_id']
+                response = await client.post(url + '/restore', json=payload)
+                self.assertEqual(response.status_code, 200, response.text)
+                for key, value in first.items():
+                    self.assertEqual(response.json()['summary'][key], value)
+                self.assertFalse((await client.get(url)).json()['can_restore'])
+                self.assertIn(version_id(third), {row['id'] for row in versions(record)})
+
+    async def test_concurrent_aac_ranges_share_conversion_until_change_or_idle(self):
+        with tempfile.TemporaryDirectory() as raw:
+            record = fixture(Path(raw))
+            aac = record.directory / 'recording.aac'
+            wav = record.directory / 'recording.wav'
+            sf.write(wav, np.zeros(32000, dtype=np.float32), 16000)
+            convert_audio_to_aac(wav, aac)
+            record.metadata['audio_filename'] = aac.name
+            record.save_metadata()
+            outputs = []
+            def convert(source, output):
+                outputs.append(output)
+                make_playback_audio(source, output)
+            cache = PlaybackCache(convert)
+            store = SimpleNamespace(find=lambda _: RecordingRecord.load(record.directory))
+            service = FastAPI()
+            with patch('sonalore_app.note_routes.PlaybackCache', return_value=cache):
+                service.include_router(note_router(store, lambda fn: fn))
+            async with service.router.lifespan_context(service):
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
+                    url = f'/api/recordings/{record.id}/playback'
+                    async def request(start):
+                        response = await client.get(url, headers={'Range': f'bytes={start}-{start + 63}'})
+                        self.assertEqual(response.status_code, 206, response.text)
+                        self.assertEqual(len(response.content), 64)
+                        self.assertEqual(response.headers['cache-control'], 'no-store')
+                        self.assertTrue(response.headers['content-range'].startswith(f'bytes {start}-{start + 63}/'))
+                    await asyncio.gather(request(0), request(64), request(128))
+                    await request(192)
+                    self.assertEqual(len(outputs), 1)
+                    self.assertTrue(outputs[0].is_file())
+                    sf.write(wav, np.sin(np.arange(16000)*.03).astype(np.float32)*.1, 16000)
+                    convert_audio_to_aac(wav, aac)
+                    cache.idle_seconds = .01
+                    await request(0)
+                    self.assertEqual(len(outputs), 2)
+                    self.assertFalse(outputs[0].exists())
+                    await asyncio.sleep(.04)
+                    self.assertFalse(outputs[1].exists())
+                    await request(0)
+                    self.assertEqual(len(outputs), 3)
+            self.assertFalse(outputs[-1].exists())
 
     async def test_http_rejects_untrusted_host_and_origin(self):
         import app
@@ -249,13 +376,16 @@ class UpgradeAsyncTests(unittest.IsolatedAsyncioTestCase):
 class SearchAudioTests(unittest.TestCase):
     def test_search_tracks_note_changes_and_deleted_recordings(self):
         with tempfile.TemporaryDirectory() as raw:
-            record=fixture(Path(raw));index=LibrarySearch()
+            record=fixture(Path(raw))
+            index=LibrarySearch(SimpleNamespace(recording_directories=lambda: [
+                path.parent for path in Path(raw).glob('*/session.json')]))
             record.upsert_segment({'id':1,'start':1,'end':2,'raw':'奈奎斯特采样定理'})
-            result=index.search([record],'采样')
+            result=index.search('采样')
             self.assertEqual(result['matches'][0]['start'],1)
             record.update_note_summary('傅里叶变换')
-            self.assertEqual(index.search([record],'傅里叶')['total'],1)
-            self.assertEqual(index.search([],'傅里叶')['total'],0)
+            self.assertEqual(index.search('傅里叶')['total'],1)
+            record.meta_path.unlink()
+            self.assertEqual(index.search('傅里叶')['total'],0)
             self.assertFalse(index.cache)
 
     def test_decode_is_disk_backed_and_aac_is_seekable(self):

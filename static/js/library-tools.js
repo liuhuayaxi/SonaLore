@@ -1,4 +1,4 @@
-import { setupNoteVersions } from './note-versions.js?v=3';
+import { setupNoteVersions } from './note-versions.js?v=4';
 
 // Search, playback, note versions and source navigation are independent of capture.
 export function createLibraryTools({getSession, openRecord, saveNote, renderNote, finishEditing, toast, escapeHtml, formatDuration}) {

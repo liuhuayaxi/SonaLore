@@ -179,6 +179,7 @@ class DurableJobTests(unittest.IsolatedAsyncioTestCase):
             record = live_record(Path(directory))
             record.metadata['status'] = 'completed'
             record.segments = [{'id': 1, 'start': 0, 'end': 1, 'raw': '课堂文字'}]
+            record.save_all()
             record.update_note_summary('旧笔记仍保留')
             store = store_for(record)
             gate = asyncio.Event()
@@ -192,6 +193,8 @@ class DurableJobTests(unittest.IsolatedAsyncioTestCase):
                 return rec.update_note_summary('重新生成的新笔记')
             with patch.object(app, 'recording_store', store), \
                  patch.object(app, 'build_note_summary', side_effect=generate), \
+                 patch.object(app, 'generate_recording_title', new=AsyncMock(return_value='测试课堂')) as title, \
+                 patch.object(app, 'apply_recording_title', side_effect=lambda rec, _: rec), \
                  patch.object(RecordingRecord, 'make_bundle'):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url='http://test') as client:
                     response = await client.post(f'/api/recordings/{record.id}/summary-jobs', json={'config': {}})
@@ -208,6 +211,7 @@ class DurableJobTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(saved.metadata['ai_note_summary']['summary'], '旧笔记仍保留')
                 app.start_summary_job(saved, {'config': {}})
                 await app.background_summary_tasks[record.id]
+                title.assert_awaited_once()
             saved = store.find(record.id)
             self.assertEqual(saved.metadata['summary_job']['status'], 'completed')
             self.assertEqual(saved.metadata['ai_note_summary']['summary'], '重新生成的新笔记')

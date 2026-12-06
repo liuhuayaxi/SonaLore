@@ -126,6 +126,7 @@ class LibraryQueryTests(unittest.IsolatedAsyncioTestCase):
                     'ai_note_summary':{'summary':'中'*20000+'唯一查询词','abstract':'合成摘要'},
                     'ai_reviews':[{'corrected':'过程'*20000}], 'pending_segments':{'1':{'large':'大'*20000}}})
                 record.segments=[{'id':1,'start':0,'end':1,'raw':'逐字稿'*20000}];records.append(record)
+                record.save_metadata()
             payload=listing(records)
             size=len(json.dumps(payload,ensure_ascii=False).encode())
             self.assertLess(size,180000)
@@ -137,8 +138,9 @@ class LibraryQueryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(page['course_counts']['光学']['notes'],50)
             self.assertEqual(page['calendar']['2026-10-13']['count'],50)
             self.assertTrue(all(item['category']=='光学' for item in page['records']))
-            self.assertEqual(len(LibrarySearch().search(records,'唯一查询词','物理')['matches']),30)
-            self.assertEqual(LibrarySearch().search(records,'唯一查询词','物理')['total'],50)
+            search=LibrarySearch(SimpleNamespace(recording_directories=lambda: [record.directory for record in records]))
+            self.assertEqual(len(search.search('唯一查询词','物理')['matches']),30)
+            self.assertEqual(search.search('唯一查询词','物理')['total'],50)
             with patch.object(app.recording_store,'list_records',return_value=records),patch.object(app.recording_store,'iter_records',side_effect=lambda:iter(records)),patch.object(app.recording_store,'iter_list_items',side_effect=lambda:(record.list_item() for record in records)),patch.object(app.recording_store,'find',return_value=records[0]),patch.object(app,'discover_courses'):
                 async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app),base_url='http://test') as client:
                     for old_page in ('/notes','/static/notes.html'):

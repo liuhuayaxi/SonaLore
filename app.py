@@ -652,10 +652,7 @@ async def adopt_note_proposal(session_id: str,payload:dict=Body(...)):
         raise HTTPException(409,'候选版本正文为空，未采用；原文保持不变')
     record.metadata['ai_note_summary']=note
     record.metadata.pop('ai_note_proposal',None)
-    # Adopting a note changes the note only. save_all also regenerates text
-    # transcripts, which can contain the prior summary or user edits.
-    record.save_metadata()
-    record.save_summary_markdown()
+    record.save_note()
     ideashell_auto_push.enqueue(record)
     return {'summary':note,'session':record.public()}
 
@@ -3638,7 +3635,7 @@ async def pull_recording_summary_from_ideashell(
         )
         ideashell_auto_push.cancel_edits(record)
         record.metadata["ideashell_sync"] = sync
-        record.save_all()
+        record.save_metadata()
         return {"synced": True, "direction": "pull", "note_id": note_id, "summary": summary, "session": record.public(include_segments=False)}
     except (ValueError, RuntimeError, ImportError, ModuleNotFoundError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

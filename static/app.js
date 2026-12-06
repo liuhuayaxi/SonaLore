@@ -3,7 +3,7 @@ import "./js/knowledge-settings.js?v=20261119-paper";
 import {cachedJson} from './js/cached-json.js';
 import {createVisiblePoll} from './js/visible-poll.js';
 import { createBatchView } from "./js/batch-view.js?v=20261015-reader-math-scope-8";
-import { createLibraryTools } from "./js/library-tools.js?v=20261203-history";
+import { createLibraryTools } from "./js/library-tools.js?v=20261206-history";
 import { createMarkdownReader, renderMarkdown } from "./js/markdown-reader.js?v=20261119-paper";
 import { createNoteAutosave } from "./js/note-autosave.js?v=sonalore-rename-1";
 import { downloadNoteMarkdown } from "./js/note-download.js?v=20261129-markdown-notes";
