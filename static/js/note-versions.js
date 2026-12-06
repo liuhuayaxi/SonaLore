@@ -90,7 +90,7 @@ export function setupNoteVersions({api, getSession, saveNote, renderNote, finish
     const busy = current?.restoring === true;
     const confirm = current?.confirm === true;
     restore.textContent = busy ? '正在恢复…' : confirm ? '确认恢复' : '恢复所选版本';
-    restore.disabled = busy || !current?.loaded || current.loaded.data.version.summary === current.loaded.data.current_summary;
+    restore.disabled = busy || !current?.loaded?.canRestore;
     close.disabled = busy;
     cancelRestore.hidden = !confirm;
     cancelRestore.disabled = busy;
@@ -136,11 +136,13 @@ export function setupNoteVersions({api, getSession, saveNote, renderNote, finish
   function paint() {
     const loaded = current?.loaded;
     if (!loaded) return;
-    const { data, groups } = loaded;
+    const { data, groups, canRestore } = loaded;
     const mode = current.mode;
     context.parentElement.hidden = mode !== 'changes' || !groups.length;
     const beforeAssets = assetBaseFor(current.session, data.version);
-    const afterAssets = assetBaseFor(current.session, current.session.ai_note_summary);
+    const afterNote = Object.hasOwn(data, 'current_review_package')
+      ? {review_package: data.current_review_package} : current.session.ai_note_summary;
+    const afterAssets = assetBaseFor(current.session, afterNote);
     views.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.versionView === mode)));
     content.replaceChildren();
     toolbar.hidden = false;
@@ -164,7 +166,8 @@ export function setupNoteVersions({api, getSession, saveNote, renderNote, finish
       }
       if (data.diff.length >= 199998) content.append(element('p', 'version-limit', '此处显示改动的前一部分。可在「旧版全文」查看完整快照。'));
     } else {
-      content.append(element('p', 'version-message', '两个版本的正文相同。'));
+      content.append(element('p', 'version-message', canRestore
+        ? '正文相同，配图或原文引用有变化。' : '两个版本的正文相同。'));
     }
     content.scrollTop = 0;
   }
@@ -187,7 +190,8 @@ export function setupNoteVersions({api, getSession, saveNote, renderNote, finish
       const data = await api(state.path + '/' + encodeURIComponent(version.id));
       if (current !== state || state.request !== request || !dialog.open) return;
       const groups = compareNoteDiff(data.diff, data.current_summary);
-      state.loaded = { data, groups };
+      const canRestore = data.can_restore ?? (data.version.summary !== data.current_summary);
+      state.loaded = { data, groups, canRestore };
       const removed = groups.reduce((total, group) => total + group.removed, 0);
       const added = groups.reduce((total, group) => total + group.added, 0);
       const stats = $('noteVersionStats');
@@ -296,7 +300,7 @@ export function setupNoteVersions({api, getSession, saveNote, renderNote, finish
     updateActions();
     try {
       const data = await api(state.path + '/' + encodeURIComponent(state.chosen.id) + '/restore',
-        {expected_summary: state.loaded.data.current_summary});
+        {expected_summary: state.loaded.data.current_summary, expected_version_id: state.loaded.data.current_version_id});
       if (getSession()?.id === state.session.id) renderNote(data.session);
       if (current === state) dialog.close();
       toast('已恢复历史版本，恢复前的正文已保留');

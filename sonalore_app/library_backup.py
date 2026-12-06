@@ -80,7 +80,7 @@ def inventory(sources: list[BackupSource]):
     for source in sources:
         def include(path):
             relative = path.relative_to(source.path).as_posix()
-            return (not disposable_name(path.name) and path.name != '.note-history' and not any(
+            return (not disposable_name(path.name) and not any(
                 relative == value or relative.startswith(value + "/") for value in source.excluded))
 
         def entry(path):
@@ -170,7 +170,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                 raise ValueError("备份期间资料库发生变化，未导出不完整的备份；请重试")
             archive.writestr("备份清单.json", json.dumps(manifest, ensure_ascii=False, indent=2))
             archive.writestr("恢复说明.txt", "SonaLore 日常资料备份\n\n此 ZIP 含 API 密钥、账号凭证和个人资料，请妥善保管。\n"
-                            "资料库/：当前课程文件、日常录音、转写和 AI 笔记。\n配置/private/：当前配置、凭证与笔记目录。\n"
+                            "资料库/：当前课程文件、日常录音、转写、AI 笔记、笔记历史及配图。\n配置/private/：当前配置、凭证与笔记目录。\n"
                             "配置/app-settings.json 与 配置/.env（如有）：资料库配置与环境配置。\n其他资料/（如有）：当前目录登记的外部录音、笔记。\n"
                             "恢复前停止 SonaLore，并保留目标位置的现有文件；按备份清单中的路径恢复各来源。\n"
                             "换电脑或换目录时，请更新 app-settings.json 的 storage_root、known_roots 和配置中的绝对路径。\n"

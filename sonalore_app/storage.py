@@ -526,26 +526,33 @@ class RecordingRecord:
         return record
 
     @classmethod
-    def load(cls, directory: Path) -> "RecordingRecord":
+    def read_metadata(cls, directory: Path) -> dict[str, Any]:
         payload = json.loads((directory / "session.json").read_text(encoding="utf-8"))
         if not payload.get('recorded_at'):
             recorded_at = manifest_time(directory)
             if recorded_at:
                 payload['recorded_at'] = recorded_at
-        segments = []
-        transcript_json = directory / "transcript.json"
-        if transcript_json.exists():
-            saved = json.loads(transcript_json.read_text(encoding="utf-8"))
-            if isinstance(saved, list):
-                segments = saved
-        payload["segments"] = segments
-        record = cls(directory, payload)
         from .note_legacy import normalize_legacy_note_pdf
-        normalize_legacy_note_pdf(record.metadata)
-        apply_course_dates(record.metadata, directory)
+        normalize_legacy_note_pdf(payload)
+        apply_course_dates(payload, directory)
         if shared(app_settings) and directory.is_relative_to(app_settings.storage_root):
-            record.metadata['category'] = directory.relative_to(app_settings.storage_root).parts[0]
-        return record
+            payload['category'] = directory.relative_to(app_settings.storage_root).parts[0]
+        return payload
+
+    @staticmethod
+    def read_segments(directory: Path) -> list[dict[str, Any]]:
+        transcript_json = directory / "transcript.json"
+        try:
+            saved = json.loads(transcript_json.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        return saved if isinstance(saved, list) else []
+
+    @classmethod
+    def load(cls, directory: Path) -> "RecordingRecord":
+        payload = cls.read_metadata(directory)
+        payload["segments"] = cls.read_segments(directory)
+        return cls(directory, payload)
 
     @property
     def id(self) -> str:
@@ -576,8 +583,10 @@ class RecordingRecord:
         return str(item.get("abstract_error") or "").strip()
 
     def update_note_summary(self, markdown: str, *, source: str = "edited") -> dict[str, Any]:
-        text = str(markdown or "").strip()
-        if not text:
+        text = str(markdown or "")
+        if source != "restored":
+            text = text.strip()
+        if not text.strip():
             raise ValueError("AI 总结不能为空")
         if len(text) > 1_000_000:
             raise ValueError("AI 总结超过 100 万字符，请分开保存；原内容未修改")
@@ -598,7 +607,7 @@ class RecordingRecord:
         if isinstance(sync, dict) and sync.get("note_id") and source != "ideashell_pull":
             sync["status"] = "local_changes"
         self.metadata["updated_at"] = now
-        self.save_all()
+        self.save_note()
         return item
 
     @staticmethod
@@ -935,6 +944,10 @@ class RecordingRecord:
             temp.replace(self.ai_summary_path)
         else:
             self.ai_summary_path.unlink(missing_ok=True)
+
+    def save_note(self) -> None:
+        self.save_metadata()
+        self.save_summary_markdown()
 
     def save_all(self) -> None:
         self.save_metadata()

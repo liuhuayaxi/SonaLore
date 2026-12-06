@@ -173,6 +173,7 @@ async function fixtures(route) {
     const source=(id,state,status='已就绪')=>({source_id:id,title:id,state,status});
     await context.route('**/api/knowledge/status?*',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({active_sources_count:2,active_chunks_count:5,index_policy_label:'课程资料仅索引 MinerU 转换后 PDF；课堂转录、速记与术语继续参与检索',waiting_conversion_count:3,sources:[source('cf_ready_pdf','active'),source('cf_pending','waiting_conversion'),source('cf_stale','stale'),source('cf_deleted','tombstoned'),source('cf_legacy_pdf',undefined),source('cf_duplicate_mineru','active')]})}));
     await page.goto(origin+'/course-files?category='+encodeURIComponent(record.category));
+    await page.getByRole('button',{name:'知识检索',exact:true}).click();
     await page.locator('#knowledgeIndexPolicy:not([hidden])').waitFor();
     assert.match(await page.locator('#knowledgeIndexPolicy').innerText(),/仅索引 MinerU 转换后 PDF/);
     assert.match(await page.locator('#knowledgeIndexPolicy').innerText(),/3 份资料待完成 MinerU 转换/);
@@ -189,6 +190,7 @@ async function fixtures(route) {
       return route.fulfill({status:200,contentType:'application/json',body:'{"cancelled":true}'});
     });
     await page.goto(origin+'/course-files?category='+encodeURIComponent(record.category));
+    await page.getByRole('button',{name:'知识检索',exact:true}).click();
     await page.locator('#knowledgeJobsBox:not(.hidden)').waitFor();
     assert.match(await page.locator('#knowledgeJobsText').innerText(),/索引已排队/);
     await page.locator('#knowledgeCancelJobBtn').click();await page.locator('#knowledgeJobsBox').waitFor({state:'hidden'});
@@ -210,10 +212,10 @@ async function fixtures(route) {
       return proof;
     }
     await inspect('large');await page.screenshot({path:path.join(output,'workbench-height-large.png')});
-    const left=page.locator('.control-panel');await left.hover();await page.mouse.wheel(0,900);await page.waitForFunction(()=>document.querySelector('.control-panel').scrollTop>0);
     const main=page.locator('#transcript');await main.hover();await page.mouse.wheel(0,-1500);await page.waitForFunction(()=>document.querySelector('#transcript').scrollTop<document.querySelector('#transcript').scrollHeight-document.querySelector('#transcript').clientHeight);
     await inspect('scrolled');
     await page.setViewportSize({width:1280,height:640});await inspect('short');
+    const left=page.locator('.control-panel');await left.hover();await page.mouse.wheel(0,900);await page.waitForFunction(()=>document.querySelector('.control-panel').scrollTop>0);
     await page.locator('#sideTabChat').click();await page.locator('#chatQuestion').waitFor({state:'visible'});await inspect('chat');
     const composer=await page.locator('#chatForm').boundingBox();assert.ok(composer.y+composer.height<=640,'chat composer stays in viewport');
     await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'narrow workbench has no horizontal clipping');
@@ -708,7 +710,8 @@ async function fixtures(route) {
       return proof;
     }
     await inspect('desktop');await page.screenshot({path:path.join(output,'note-scroll-desktop.png')});
-    await page.locator('#previewNoteProposal').click();await page.getByRole('button',{name:'保留原文并关闭',exact:true}).click();
+    await page.locator('#previewNoteProposal').click();
+    await page.getByRole('dialog',{name:'候选版本',exact:true}).getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(await page.evaluate(()=>document.documentElement.classList.contains('note-reader-open')),true,'nested preview close preserves main reader lock');
     await inspect('preview-closed');
     const reader=page.locator('#noteSummaryReader');await reader.hover();await page.mouse.wheel(0,900);await page.waitForFunction(()=>document.getElementById('noteSummaryReader').scrollTop>0);

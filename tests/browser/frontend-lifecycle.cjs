@@ -125,6 +125,12 @@ async function main(){
     await page.goto(origin+'/?chat=A&panel=scribbles');
     await page.waitForFunction(()=>!document.getElementById('scribbleInput').disabled);
   }
+  async function setAutoEnhance(page, enabled) {
+    const options=page.locator('.scribbles-options > summary');
+    await options.click();
+    await page.locator('#scribbleAutoEnhance').setChecked(enabled);
+    await options.click();
+  }
   async function captureFixture(context) {
     await context.addInitScript(()=>{
       const f=window.__capture={mics:[],sockets:[],contexts:[],holdResume:false};
@@ -163,7 +169,7 @@ async function main(){
   }
   try {
     await scenario('01-create-keeps-newer-draft',async(page,s,context,origin)=>{
-      await scribbles(page,origin); await page.locator('#scribbleAutoEnhance').uncheck();
+      await scribbles(page,origin); await setAutoEnhance(page,false);
       const g=gate();s.gates['/api/recordings/A/scribbles:POST']=g;
       await page.locator('#scribbleInput').fill('第一条速记');await page.locator('#saveScribbleBtn').click();
       await until(()=>g.reached,'Scribble POST was not submitted');
@@ -176,7 +182,7 @@ async function main(){
       s.proof={submitted:'第一条速记',preservedDraft:draft};
     });
     await scenario('02-create-response-stays-with-original-lesson',async(page,s,context,origin)=>{
-      await scribbles(page,origin);await page.locator('#scribbleAutoEnhance').check();
+      await scribbles(page,origin);await setAutoEnhance(page,true);
       const g=gate();s.gates['/api/recordings/A/scribbles:POST']=g;
       await page.locator('#scribbleInput').fill('A 的速记');await page.locator('#saveScribbleBtn').click();
       await until(()=>g.reached,'Scribble POST was not submitted');
@@ -399,7 +405,7 @@ async function main(){
       s.proof={sameLessonRefreshDiscoversSource:'cf_added',relatedDeepLinkOpensRelatedPanel:true};
     });
     await scenario('14-manual-anchor-validation-and-save-status',async(page,s,context,origin)=>{
-      await scribbles(page,origin);await page.locator('#scribbleAutoEnhance').uncheck();
+      await scribbles(page,origin);await setAutoEnhance(page,false);
       await page.locator('#scribbleAnchor').selectOption('manual');await page.locator('#scribbleInput').fill('保留这份时间草稿');
       for(const invalid of ['abc','-1','1:99','Infinity']) {
         await page.locator('#manualStartTime').fill(invalid);await page.locator('#saveScribbleBtn').click();
@@ -479,6 +485,32 @@ async function main(){
       await page.reload();await page.locator('.library-card').first().waitFor();
       assert.equal(await page.locator('#noteDialog').evaluate(e=>e.open),false);
       s.proof={closedNoteStaysClosedAfterReload:true,chapterFilterPreserved:true};
+    });
+    await scenario('20-restore-same-markdown-with-different-sources',async(page,s,context,origin)=>{
+      const versions='/api/recordings/A/versions';
+      const oldId='a'.repeat(64), currentId='b'.repeat(64);
+      const current=s.records.A.ai_note_summary;
+      const old={...current,source_map:{1:{start:10}}};
+      const list=gate(), detail=gate(), restore=gate();
+      list.resolve({data:{versions:[{id:oldId,characters:old.summary.length,updated_at:'2026-10-10T08:00:00+08:00'}]}});
+      detail.resolve({data:{version:old,diff:'',current_summary:current.summary,current_version_id:currentId,can_restore:true}});
+      s.gates[versions+':GET']=list;
+      s.gates[versions+'/'+oldId+':GET']=detail;
+      s.gates[versions+'/'+oldId+'/restore:POST']=restore;
+      await page.goto(origin+'/library?recording=A');
+      await page.locator('#openNoteVersions').click();
+      await page.locator('#noteVersionDiff').filter({hasText:'正文相同，配图或原文引用有变化'}).waitFor();
+      const button=page.locator('#restoreNoteVersion');
+      assert.equal(await button.isEnabled(),true);
+      await button.click();
+      await page.getByRole('button',{name:'确认恢复',exact:true}).click();
+      await until(()=>restore.reached,'Historical version was not restored');
+      const request=s.requests.find(r=>r.p===versions+'/'+oldId+'/restore');
+      assert.deepEqual(request.body,{expected_summary:current.summary,expected_version_id:currentId});
+      s.records.A.ai_note_summary=old;
+      restore.resolve({data:{summary:old,session:s.records.A}});
+      await page.locator('#noteVersionsDialog').waitFor({state:'hidden'});
+      s.proof={sameMarkdownVersionRestorable:true,restoreGuardsCurrentVersion:true};
     });
   } finally {await browser.close();await new Promise(r=>server.close(r));}
   console.log(JSON.stringify(results,null,2));

@@ -2,6 +2,7 @@ from tests import isolation  # noqa: F401
 
 import asyncio
 import hashlib
+import io
 import json
 import tempfile
 import threading
@@ -13,9 +14,11 @@ from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI, HTTPException
+from PIL import Image
 
 import app
 from sonalore_app.library_backup import BackupManager, BackupSource, backup_router, backup_sources, build_backup
+from sonalore_app.storage import RecordingRecord
 
 
 class BackupContentsTests(unittest.TestCase):
@@ -98,6 +101,70 @@ class BackupContentsTests(unittest.TestCase):
 
 
 class BackupAPITests(unittest.IsolatedAsyncioTestCase):
+    async def test_downloaded_zip_restores_legacy_note_and_its_figure(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            library = root / 'library'
+            relative = Path('物理光学/上课录音/2026-09-23 10-00-00')
+            folder = library / relative
+            folder.mkdir(parents=True)
+            record = RecordingRecord(folder, {'id': 'backup-history', 'title': '课堂', 'category': '物理光学',
+                                              'status': 'completed'})
+            task_id = 'a' * 24
+            asset = 'fig-' + 'b' * 16 + '.png'
+            asset_path = Path('.review-notes') / task_id / 'assets' / asset
+            png = io.BytesIO()
+            Image.new('RGB', (4, 4), 'navy').save(png, format='PNG')
+            figure = png.getvalue()
+            (folder / asset_path).parent.mkdir(parents=True)
+            (folder / asset_path).write_bytes(figure)
+            old = {'summary': f'# 旧版图示\n\n![配图]({asset})', 'review_package': f'.review-notes/{task_id}',
+                   'source_map': {'1': {'start': 12}}}
+            record.update_note_summary('新版笔记')
+            # A ZIP created today must preserve snapshots written before the ID change.
+            ident = hashlib.sha256(old['summary'].encode()).hexdigest()
+            history = folder / '.note-history' / f'{ident}.json'
+            history.parent.mkdir()
+            history.write_text(json.dumps(old, ensure_ascii=False))
+            manager = BackupManager()
+            service = FastAPI()
+            service.include_router(backup_router(manager, lambda: [BackupSource(library, '资料库')], lambda: None))
+            try:
+                async with httpx.AsyncClient(transport=httpx.ASGITransport(app=service), base_url='http://test') as client:
+                    response = await client.post('/api/library/backup', headers={'X-SonaLore-Client': 'library-backup'})
+                    self.assertEqual(response.status_code, 202)
+                    await manager.task
+                    self.assertEqual(manager.public()['status'], 'completed')
+                    download = await client.get(manager.public()['download_url'])
+                    self.assertEqual(download.status_code, 200)
+                extracted = root / 'extracted'
+                extracted.mkdir()
+                with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+                    archive.extractall(extracted)
+                restored_folder = extracted / '资料库' / relative
+                self.assertEqual((restored_folder / asset_path).read_bytes(), figure)
+                with patch.object(app.recording_store, 'find', side_effect=lambda _: RecordingRecord.load(restored_folder)):
+                    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app.app), base_url='http://test') as client:
+                        url = f'/api/recordings/{record.id}'
+                        listed = await client.get(url + '/versions')
+                        self.assertEqual([row['id'] for row in listed.json()['versions']], [ident])
+                        detail = await client.get(url + f'/versions/{ident}')
+                        self.assertEqual(detail.json()['version'], old)
+                        result = await client.post(url + f'/versions/{ident}/restore',
+                                                   json={'expected_summary': '新版笔记',
+                                                         'expected_version_id': detail.json()['current_version_id']})
+                        self.assertEqual(result.status_code, 200, result.text)
+                        self.assertEqual(result.json()['summary']['source_map'], old['source_map'])
+                        self.assertEqual((restored_folder / record.ai_summary_path.name).read_text(), old['summary'] + '\n')
+                        image = await client.get(url + f'/note-assets/{task_id}/{asset}')
+                        self.assertEqual(image.status_code, 200)
+                        self.assertEqual(image.content, figure)
+                        with Image.open(io.BytesIO(image.content)) as decoded:
+                            self.assertEqual(decoded.getpixel((0, 0)), (0, 0, 128))
+                self.assertEqual(record.ai_summary_path.read_text(), '新版笔记\n')
+            finally:
+                await manager.close()
+
     async def test_progress_download_busy_failure_cleanup_and_guard(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

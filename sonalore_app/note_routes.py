@@ -1,22 +1,27 @@
 """Recording search, note history and seekable audio routes."""
 import asyncio
-import shutil
-import tempfile
 import re
-from pathlib import Path
+from contextlib import asynccontextmanager
 from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse
 from .library_search import LibrarySearch
 from . import note_history
 from .audio import make_playback_audio
 from .course_replay import replay_target
-from .media_retention import TemporaryMediaResponse, file_worker
+from .playback_cache import PlaybackCache
 
 
 def note_router(store, recording_operation):
-    router = APIRouter()
-    search_index = LibrarySearch()
-    playback_locks = {}
+    search_index = LibrarySearch(store)
+    playback_cache = PlaybackCache(make_playback_audio)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        try:
+            yield
+        finally:
+            await playback_cache.close()
+
+    router = APIRouter(lifespan=lifespan)
 
     def record_for(ident):
         record = store.find(ident)
@@ -28,7 +33,7 @@ def note_router(store, recording_operation):
     async def search(q: str = '', category: str = '', offset: int = 0, limit: int = 30, chapter: str = '', date: str = ''):
         if len(q) > 200 or len(chapter) > 120 or offset < 0 or not 1 <= limit <= 100 or (date and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date)):
             raise HTTPException(400, '搜索参数无效')
-        return search_index.search(store.list_records(), q, category, offset, limit, chapter, date)
+        return await asyncio.to_thread(search_index.search, q, category, offset, limit, chapter, date)
 
     @router.get('/api/recordings/{session_id}/versions')
     async def versions(session_id: str):
@@ -49,16 +54,22 @@ def note_router(store, recording_operation):
             note = note_history.read_version(record, version_id)
         except ValueError as exc:
             raise HTTPException(404, str(exc)) from exc
-        current = str((record.metadata.get('ai_note_summary') or {}).get('summary') or '')
+        current_note = record.metadata.get('ai_note_summary') or {}
+        current = str(current_note.get('summary') or '')
+        current_id = note_history.version_id(current_note)
         diff = await asyncio.to_thread(note_history.difference, note['summary'], current)
-        return {'version': note, 'diff': diff, 'current_summary': current}
+        return {'version': note, 'diff': diff, 'current_summary': current,
+                'current_review_package': current_note.get('review_package'),
+                'current_version_id': current_id, 'can_restore': note_history.version_id(note) != current_id}
 
     @router.post('/api/recordings/{session_id}/versions/{version_id}/restore')
     @recording_operation
     async def restore(session_id: str, version_id: str, payload: dict = Body(...)):
         record = record_for(session_id)
-        current = str((record.metadata.get('ai_note_summary') or {}).get('summary') or '')
-        if payload.get('expected_summary') != current:
+        current = record.metadata.get('ai_note_summary') or {}
+        if (payload.get('expected_summary') != str(current.get('summary') or '')
+                or ('expected_version_id' in payload
+                    and payload['expected_version_id'] != note_history.version_id(current))):
             raise HTTPException(409, '笔记已经更新，请重新比较版本')
         try:
             previous = note_history.read_version(record, version_id)
@@ -73,24 +84,10 @@ def note_router(store, recording_operation):
         return {'summary': summary, 'session': record.public()}
 
     @router.get('/api/recordings/{session_id}/playback')
-    @recording_operation
     async def playback(session_id: str):
-        record = record_for(session_id)
+        record = await asyncio.to_thread(record_for, session_id)
         if record.metadata.get('status') != 'completed':
             raise HTTPException(409, '结束并保存录音后可以回听')
-        source = record.audio_path
-        if not source.is_file():
-            raise HTTPException(404, '录音文件已不存在')
-        lock = playback_locks.setdefault(session_id, asyncio.Lock())
-        directory = Path(tempfile.mkdtemp(prefix='sonalore-playback-'))
-        output = directory / 'playback.m4a'
-        try:
-            async with lock:
-                await file_worker(make_playback_audio, source, output)
-            return TemporaryMediaResponse(output, directory=directory, media_type='audio/mp4',
-                                          headers={'Cache-Control': 'no-store'})
-        except BaseException:
-            shutil.rmtree(directory, ignore_errors=True)
-            raise
+        return await playback_cache.response(record.audio_path)
 
     return router

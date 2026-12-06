@@ -37,10 +37,10 @@ class ChapterQueryTests(unittest.TestCase):
                 rec=RecordingRecord(folder,dict(id=str(i),category='光学',title='课堂',status='completed',
                     started_at=f'2026-10-0{i+1}T08:00:00+08:00',chapters=[label],ai_note_summary={'summary':'光学条件'}))
                 rec.save_metadata();records.append(rec)
-            search=LibrarySearch()
-            self.assertEqual(search.search(records,'光学',chapter='第3章 衍射')['total'],1)
-            self.assertEqual(search.search(records,'光学',chapter='第3章 衍射',date='2026-10-01')['total'],0)
-            self.assertEqual(search.search(records,'干涉')['matches'][0]['recording_id'],'0')
+            search=LibrarySearch(SimpleNamespace(recording_directories=lambda: [rec.directory for rec in records]))
+            self.assertEqual(search.search('光学',chapter='第3章 衍射')['total'],1)
+            self.assertEqual(search.search('光学',chapter='第3章 衍射',date='2026-10-01')['total'],0)
+            self.assertEqual(search.search('干涉')['matches'][0]['recording_id'],'0')
 
 
 class ChapterMetadataTests(unittest.TestCase):
