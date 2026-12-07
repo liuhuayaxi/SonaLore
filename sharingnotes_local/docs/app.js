@@ -44,7 +44,7 @@ import { createViewerPrefetch } from "./viewer-prefetch.js?v=1";
 import { initAI } from "./ai.js?v=guest-1";
 import { isDisplayableImage } from "./ai-images.js?v=ai-images-2";
 import { initAnnotations } from "./annotations.js?v=guest-1";
-import { initSiteGuide } from "./site-guide.js?v=guide-2";
+import { initSiteGuide } from "./site-guide.js?v=guide-3";
 import { GUIDE_PREFERENCE } from "./site-guide-state.js?v=guide-2";
 const $ = (id) => document.getElementById(id);
 const readingLayout = initReadingLayout();
