@@ -66,9 +66,3 @@
 @media (max-width:640px){
   .pv-title,.pv-range,.pv-note{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
-/* Nothing to show: drop the page controls and give the message room. */
-#viewer:has(.pv-status:not([hidden])):has(.pv-pages:empty):not(:has(.loading-spinner)) :is(.pv-controls,.pv-system[hidden]){display:none}
-#viewer:has(.pv-pages:empty):not(:has(.loading-spinner)) .pv-status:not([hidden]){margin:clamp(2rem,14vh,7rem) auto 0;inline-size:min(26rem,calc(100% - 2rem));box-sizing:border-box;padding:1.75rem 1.5rem;border-style:solid;border-radius:14px;background:var(--card,var(--paper));font-size:.9rem;line-height:1.7}
-@media (max-width:640px){
-  #viewer:has(.pv-status:not([hidden])):has(.pv-pages:empty):not(:has(.loading-spinner)) .pv-title{position:static;width:auto;height:auto;clip-path:none;padding-inline-start:.5rem;text-overflow:ellipsis}
-}
