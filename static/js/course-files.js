@@ -604,10 +604,16 @@ const suggestions = createCoursewareSuggestions({container: $('courseSuggestions
 initAutoConvertToggle({checkbox: $('autoConvert'), hint: $('autoConvertHint'), api, toast});
 load();
 
+// Capture phase: the menu closes and focus moves to its summary before the
+// picked action opens a dialog, so the dialog hands focus back to something visible.
 document.addEventListener('click', (event) => {
   const within = event.target.closest?.('details.compact-actions');
   const picked = event.target.closest?.('.compact-actions-menu button, .compact-actions-menu a');
   for (const menu of document.querySelectorAll('details.compact-actions[open]')) {
-    if (menu !== within || picked) menu.open = false;
+    if (menu !== within) menu.open = false;
+    else if (picked) {
+      menu.open = false;
+      menu.querySelector(':scope > summary')?.focus();
+    }
   }
-});
+}, true);
