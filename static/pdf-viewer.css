@@ -30,5 +30,5 @@
 @media (max-width:640px){.pv-bar{padding:.4rem .6rem}.pv-stage{padding-left:6px;padding-right:6px}.pv-zoom{margin-left:0}}
 @media print{.pv-bar,.pv-status{display:none!important}.pv-stage{padding:0}.pv-pages{gap:0}.pv-page{box-shadow:none;outline:none!important;break-after:page}.pv-page-no{display:none}}
 /* Nothing to show: drop the page controls and give the message room. */
-#viewer:has(.pv-status:not([hidden],[data-loading])):has(.pv-pages:empty) :is(.pv-controls,.pv-system){display:none}
+#viewer:has(.pv-status:not([hidden],[data-loading])):has(.pv-pages:empty) :is(.pv-controls,.pv-system[hidden]){display:none}
 #viewer:has(.pv-pages:empty) .pv-status:not([hidden],[data-loading]){margin:clamp(2rem,14vh,7rem) auto 0;inline-size:min(26rem,calc(100% - 2rem));box-sizing:border-box;padding:1.75rem 1.5rem;border-style:solid;border-radius:14px;background:var(--card,var(--paper));font-size:.9rem;line-height:1.7}
