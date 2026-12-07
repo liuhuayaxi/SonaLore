@@ -544,6 +544,8 @@ html.settings-embedded #settingsDialog.settings-dialog {
   min-width: 190px; padding: 6px; border: 1px solid var(--line); border-radius: 12px;
   background: var(--card); box-shadow: var(--elevation-3, var(--shadow));
 }
+.library-card:has(.library-more[open]) { position: relative; z-index: 5; }
+.library-more.opens-up .library-more-menu { top: auto; bottom: calc(100% + 6px); }
 .library-more-menu .library-downloads { display: grid; gap: 2px; }
 .library-more-menu :is(a, button), .library-more-menu .library-downloads a:first-child {
   justify-content: flex-start; width: 100%; min-height: 34px; padding: 6px 10px;
