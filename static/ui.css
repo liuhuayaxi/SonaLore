@@ -93,12 +93,12 @@ html[data-theme="dark"] {
   --drop-active: #213955;
   --heat-0: #1c293c;
   --heat-1: #223d5e;
-  --heat-2: #365a86;
-  --heat-3: #75a6df;
-  --heat-4: #a4c8fd;
+  --heat-2: #2c4f7a;
+  --heat-3: #37639a;
+  --heat-4: #4377b4;
   --heat-ink: #c9dcf5;
-  --heat-on-mid: #10233c;
-  --heat-on-high: #10233c;
+  --heat-on-mid: #f1f6ff;
+  --heat-on-high: #ffffff;
   --focus-ring: rgb(146 191 255 / .28);
   --search-highlight: #a67f1d;
   --search-highlight-ink: #fff7c7;
@@ -296,7 +296,8 @@ body { letter-spacing: -.01em; }
 .ideashell-preview-part:last-child { margin-bottom: 0; }
 .ideashell-preview-part h3 { margin: 0 0 12px; font-size: 14px; }
 
-#libraryPagination { display:flex; justify-content:center; align-items:center; gap:16px; padding:20px; }
+#libraryPagination { display:flex; justify-content:center; align-items:center; gap:clamp(8px, 3vw, 16px); padding:20px 0; white-space:nowrap; }
+#libraryPagination .ui-button { flex:none; }
 .search-match { display:grid; gap:8px; width:100%; padding:20px; margin:12px 0; text-align:left; border:1px solid var(--line); border-radius:12px; background:var(--card); color:var(--ink); }
 .search-match small { color:var(--muted); }
 .search-match:hover { border-color:var(--green); background:var(--green-soft); }

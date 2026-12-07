@@ -1096,26 +1096,54 @@ function renderLibrary() {
       ${record.ai_note_summary?.figures_pending ? `<p class="library-card-meta library-card-warning" role="status">${escapeHtml(record.ai_note_summary.figures_pending_reason || '暂缺配图 · 待补课件后可点击“重新生成复习笔记”补全')}</p>` : ''}
       ${!summaryBusy && record.ai_note_summary?.title_error ? `<p class="library-card-meta">自动取名未完成：${escapeHtml(record.ai_note_summary.title_error)}。可点击“AI 取名”重试。</p>` : ""}
       <div class="library-card-actions">
-        <input class="library-title-input" value="${escapeHtml(record.title || "")}" aria-label="录音名称" />
-        <button class="library-ai-title" type="button" ${canEdit ? "" : "disabled"}>AI 取名</button>
-        <select class="library-category-select" aria-label="分类">${categorySelectOptions(record.category)}</select>
-        <input class="library-category-new hidden" type="text" maxlength="80" placeholder="输入新分类名称" aria-label="新分类名称" />
-        <input class="library-chapter-input" value="${escapeHtml(chapterValue(record))}" data-original="${escapeHtml(chapterValue(record))}" maxlength="500" placeholder="章节待确认；跨章用；分隔" aria-label="所属章节" />
-        <button class="library-save" type="button" ${canEdit ? "" : "disabled"}>保存名称、分类与章节</button>
-        <button class="library-open" type="button">查看笔记</button>
-        <button class="library-sync" type="button" title="${escapeHtml(autoPushLabel(record))}" ${canEdit ? "" : "disabled"}>${syncLabel}</button>
-        ${["interrupted", "failed"].includes(record.status) ? '<button class="library-resume" type="button">继续处理</button>' : ""}
-        <button class="library-delete" type="button" ${canEdit ? "" : "disabled"}>删除</button>
-      </div>
-      ${canDownload ? `<div class="library-downloads">
-        <a href="${record.downloads.bundle}" title="按需生成，下载响应结束后从本机临时目录删除">打包 ZIP</a>
-        <a href="${record.downloads.audio}">AAC</a>
-        <a href="${record.downloads.raw_transcript || record.downloads.transcript}">原始转写 TXT</a>
-        <a href="${record.downloads.corrected_transcript || record.downloads.transcript}">AI 修正 TXT</a>
-        <a class="${detailedSummary ? "" : "disabled-download"}" href="${record.downloads.ai_summary}" download>复习笔记 Markdown</a>
-        ${courseReplayLinks(record).map((link) => `<a class="library-replay-link" href="${link.url}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(link.title || "在南邮 Smart Class 打开对应回放")}">${escapeHtml(link.label)}</a>`).join("")}
-        <button class="library-regenerate-summary" type="button" ${canGenerateSummary ? "" : "disabled"}>重新生成复习笔记</button>
-      </div>` : ""}`;
+        <div class="library-edit">
+          <div class="library-title-field">
+            <input class="library-title-input" value="${escapeHtml(record.title || "")}" aria-label="录音名称" />
+            <button class="library-ai-title" type="button" ${canEdit ? "" : "disabled"}>AI 取名</button>
+          </div>
+          <div class="library-category-field">
+            <select class="library-category-select" aria-label="分类">${categorySelectOptions(record.category)}</select>
+            <input class="library-category-new hidden" type="text" maxlength="80" placeholder="输入新分类名称" aria-label="新分类名称" />
+          </div>
+          <input class="library-chapter-input" value="${escapeHtml(chapterValue(record))}" data-original="${escapeHtml(chapterValue(record))}" maxlength="500" placeholder="所属章节" title="章节待确认时留空；跨章用；分隔" aria-label="所属章节" />
+          <button class="library-save" type="button" title="保存名称、分类与章节" aria-label="保存名称、分类与章节" ${canEdit ? "" : "disabled"}>保存</button>
+        </div>
+        <div class="library-card-footer">
+          <button class="library-open" type="button">查看笔记</button>
+          <button class="library-sync" type="button" title="${escapeHtml(autoPushLabel(record))}" ${canEdit ? "" : "disabled"}>${syncLabel}</button>
+          ${["interrupted", "failed"].includes(record.status) ? '<button class="library-resume" type="button">继续处理</button>' : ""}
+          <details class="library-more">
+            <summary aria-label="${canDownload ? "下载与更多操作" : "更多操作"}">更多</summary>
+            <div class="library-more-menu">
+              ${canDownload ? `<div class="library-downloads">
+                <a href="${record.downloads.bundle}" title="按需生成，下载响应结束后从本机临时目录删除">打包 ZIP</a>
+                <a href="${record.downloads.audio}">AAC</a>
+                <a href="${record.downloads.raw_transcript || record.downloads.transcript}">原始转写 TXT</a>
+                <a href="${record.downloads.corrected_transcript || record.downloads.transcript}">AI 修正 TXT</a>
+                <a class="${detailedSummary ? "" : "disabled-download"}" href="${record.downloads.ai_summary}" download>复习笔记 Markdown</a>
+                ${courseReplayLinks(record).map((link) => `<a class="library-replay-link" href="${link.url}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(link.title || "在南邮 Smart Class 打开对应回放")}">${escapeHtml(link.label)}</a>`).join("")}
+                <button class="library-regenerate-summary" type="button" ${canGenerateSummary ? "" : "disabled"}>重新生成复习笔记</button>
+              </div>` : ""}
+              <button class="library-delete" type="button" ${canEdit ? "" : "disabled"}>删除</button>
+            </div>
+          </details>
+        </div>
+      </div>`;
+    card.querySelector(".library-more").addEventListener("toggle", (event) => {
+      const more = event.currentTarget;
+      more.classList.remove("opens-up");
+      if (!more.open) return;
+      const trigger = more.querySelector("summary").getBoundingClientRect();
+      const height = more.querySelector(".library-more-menu").offsetHeight + 12;
+      const top = document.querySelector(".app-header")?.getBoundingClientRect().bottom || 0;
+      more.classList.toggle("opens-up", trigger.bottom + height > window.innerHeight && trigger.top - height >= top);
+    });
+    card.querySelector(".library-more-menu").addEventListener("click", (event) => {
+      if (!event.target.closest("a, button")) return;
+      const more = card.querySelector(".library-more");
+      more.open = false;
+      more.querySelector("summary").focus();
+    }, true);
     card.querySelector(".library-open").addEventListener("click", () => openLibraryRecord(record.id));
     card.querySelector(".library-category-select").addEventListener("change", (event) => {
       const creating = event.currentTarget.value === NEW_CATEGORY_VALUE;
@@ -1140,6 +1168,11 @@ function renderLibrary() {
     els.libraryList.appendChild(card);
   }
 }
+
+document.addEventListener("click", (event) => {
+  const within = event.target.closest?.("details.library-more");
+  for (const more of document.querySelectorAll("details.library-more[open]")) if (more !== within) more.open = false;
+});
 
 function postRecordingAiConfig(record = null) {
   const profile = state.categoryProfiles[record?.category || ""] || {};

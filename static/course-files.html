@@ -6,15 +6,15 @@
   <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
   <script src="/static/js/theme.js?v=20261202-studio"></script>
   <link rel="stylesheet" href="/static/course-files.css?v=20261203-mobile">
-  <link rel="stylesheet" href="/static/course-knowledge.css?v=20261014-knowledge-1">
+  <link rel="stylesheet" href="/static/course-knowledge.css?v=20261207-subpage">
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
   <script src="/static/vendor/katex/katex.min.js" defer></script>
   <link rel="stylesheet" href="/static/yuketang-bank.css?v=20261028-ykt-5">
   <link rel="stylesheet" href="/static/review-materials.css?v=20261013">
-  <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
+  <link rel="stylesheet" href="/static/ui.css?v=20261207-acceptance4">
   <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio">
 <script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
-<link rel="stylesheet" href="/static/workspace.css?v=20261202-studio"><link rel="stylesheet" href="/static/settings-bridge.css?v=20261111-current-surface"><link rel="stylesheet" href="/static/appearance.css?v=20261203-top-chrome">
+<link rel="stylesheet" href="/static/workspace.css?v=20261202-studio"><link rel="stylesheet" href="/static/settings-bridge.css?v=20261111-current-surface"><link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance5">
 </head>
 <body class="course-files-page">
     <header class="app-header">
@@ -170,14 +170,14 @@
   </div>
   <dialog id="fileDialog" class="ui-dialog category-dialog" aria-labelledby="fileDialogTitle">
     <form id="fileForm">
-      <div class="dialog-header"><h2 id="fileDialogTitle">重命名文件</h2><button id="closeFile" type="button" class="ui-button" aria-label="关闭">✕</button></div>
+      <div class="dialog-header"><h2 id="fileDialogTitle">重命名文件</h2><button id="closeFile" type="button" class="ui-button dialog-close" aria-label="关闭">✕</button></div>
       <div class="dialog-body"><p id="fileDescription" class="muted"></p><label id="fileNameLabel" class="field-label" for="fileName">文件名（保留扩展名）</label><input id="fileName" class="ui-field wide" maxlength="80" required><p id="fileError" class="notice error" role="alert" hidden></p></div>
       <div class="dialog-footer"><button id="cancelFile" type="button" class="ui-button">取消</button><button id="saveFile" type="submit" class="ui-button primary">保存名称</button></div>
     </form>
   </dialog>
   <dialog id="categoryDialog" class="ui-dialog category-dialog" aria-labelledby="categoryDialogTitle" aria-describedby="categoryDescription">
     <form id="categoryForm">
-      <div class="dialog-header"><h2 id="categoryDialogTitle">重命名分类</h2><button id="closeCategory" type="button" class="ui-button" aria-label="关闭分类管理">✕</button></div>
+      <div class="dialog-header"><h2 id="categoryDialogTitle">重命名分类</h2><button id="closeCategory" type="button" class="ui-button dialog-close" aria-label="关闭分类管理">✕</button></div>
       <div class="dialog-body">
         <p id="categoryDescription" class="muted"></p>
         <div id="categoryNameField"><label class="field-label" for="categoryName">新分类名称</label><input id="categoryName" class="ui-field wide" maxlength="80" autocomplete="off" required></div>
@@ -187,7 +187,7 @@
     </form>
   </dialog>
   <dialog id="syncDialog" class="ui-dialog" aria-labelledby="syncDialogTitle">
-    <div class="dialog-header"><div><p class="eyebrow">IDEASHELL</p><h2 id="syncDialogTitle">匹配笔记并上传附件</h2></div><button id="closeSync" aria-label="关闭" class="ui-button">✕</button></div>
+    <div class="dialog-header"><div><p class="eyebrow">IDEASHELL</p><h2 id="syncDialogTitle">匹配笔记并上传附件</h2></div><button id="closeSync" aria-label="关闭" class="ui-button dialog-close">✕</button></div>
     <div class="dialog-body">
       <div class="sync-file"><b id="syncFileName"></b><label for="variant">上传版本</label><select id="variant" class="ui-field"><option value="pdf">AI 易读 PDF</option><option value="original">原件</option></select></div>
       <div class="connection"><label class="sr-only" for="region">闪念贝壳账号区域</label><select id="region" class="ui-field"><option value="china">中国大陆账号</option><option value="global">全球账号</option></select><button id="connect" class="ui-button">连接闪念贝壳</button><span id="connectionStatus" class="muted"></span><a id="authorize" target="_blank" rel="noopener" hidden>打开授权页面</a></div>
@@ -206,7 +206,7 @@
   <div id="toast" role="status" hidden></div>
   <script type="module" src="/static/js/settings-bridge.js?v=sonalore-rename-1"></script>
   <script type="module" src="/static/js/knowledge-settings.js?v=20261119-paper"></script>
-  <script type="module" src="/static/js/course-files.js?v=20261202-studio"></script>
+  <script type="module" src="/static/js/course-files.js?v=20261207-subpage-2"></script>
   <script type="module" src="/static/js/course-knowledge.js?v=20261202-studio"></script>
   <script type="module" src="/static/js/yuketang-bank.js?v=sonalore-rename-1"></script>
 </body>
