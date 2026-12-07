@@ -566,6 +566,9 @@ html.settings-embedded #settingsDialog.settings-dialog {
   .library-card-footer .library-sync { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   .library-card-footer:has(.library-resume) { flex-wrap: wrap; }
 }
+@media (max-width: 359px) {
+  .library-card-footer { flex-wrap: wrap; }
+}
 
 /* Phone: keep the transcript actions on one line and the six nav labels apart. */
 .panel-actions .ghost-button { white-space: nowrap; flex: none; }
