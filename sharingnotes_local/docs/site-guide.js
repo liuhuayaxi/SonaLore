@@ -623,13 +623,14 @@ export function initSiteGuide({ sync, ai, annotations, showTimeline, endTimeline
     };
     if (reducedMotion.matches || coach.hidden) leave();
     else coach.animate([{ opacity: 1 }, { opacity: 0, translate: "0 6px" }], { duration: 200, easing: "ease-in" }).finished.then(leave, leave);
+    // Set before leaving practice: restoring the page emits account-sync, which would reopen the guide.
+    if (owner && sync.user?.id === owner) dismissedFor = owner;
     if (wasPracticing) {
       document.getSelection()?.removeAllRanges();
       annotations.endPractice();
       ai.endPractice(() => endTimeline(restore && owner === sync.user?.id));
     }
     if (owner && sync.user?.id === owner) {
-      dismissedFor = owner;
       if (completed && !sync.get("preference", GUIDE_PREFERENCE)?.seen) {
         try {
           sync.put("preference", GUIDE_PREFERENCE, { seen: true });
