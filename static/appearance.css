@@ -559,8 +559,10 @@ html.settings-embedded #settingsDialog.settings-dialog {
   .library-title-field { grid-column: 1 / -1; }
 }
 @media (max-width: 520px) {
-  .library-more { margin-left: 0; }
-  .library-more-menu { right: auto; left: 0; }
+  .library-card-footer { flex-wrap: nowrap; gap: 6px; }
+  .library-card-footer > button, .library-more > summary { padding-inline: 10px; }
+  .library-card-footer .library-sync { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .library-card-footer:has(.library-resume) { flex-wrap: wrap; }
 }
 
 /* Phone: keep the transcript actions on one line and the six nav labels apart. */
