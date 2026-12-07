@@ -7,12 +7,33 @@
   <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
   <script src="/static/js/theme.js?v=20261202-studio"></script>
   <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
-  <link rel="stylesheet" href="/static/appearance.css?v=20261203-top-chrome">
+  <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio">
+  <link rel="stylesheet" href="/static/settings-bridge.css?v=20261111-current-surface">
+  <link rel="stylesheet" href="/static/appearance.css?v=20261207-subpages">
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="/static/homework.css?v=2">
+  <link rel="stylesheet" href="/static/homework.css?v=3">
   <script defer src="/static/vendor/katex/katex.min.js"></script>
+  <script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
 </head>
 <body class="homework-page">
+    <header class="app-header">
+      <div class="app-header-inner">
+        <a class="app-brand" href="/" aria-label="SonaLore 本地学习工作台">
+          <img class="app-brand-mark" src="/static/favicon.svg?v=sonalore-1" width="34" height="34" alt="" aria-hidden="true">
+          <span><b>SonaLore</b></span>
+        </a>
+        <a class="header-search" href="/library#librarySearch" aria-label="搜索课堂记录、转写或笔记"><svg class="ui-icon" width="17" height="17" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#search"/></svg><span>搜索课堂记录、转写或笔记</span></a>
+        <nav class="app-nav" aria-label="主导航">
+          <a href="/workspace" aria-current="page"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#courses"/></svg>课程工作区</a>
+          <a href="/course-files"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#files"/></svg>课程资料库</a>
+          <a href="/"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#mic"/></svg>录音工作台</a>
+          <a href="/course/"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#replay"/></svg>回放导入</a>
+          <a href="/sharingnotes/"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#book"/></svg>复习笔记</a>
+          <a href="/tasks"><svg class="ui-icon" width="18" height="18" aria-hidden="true" focusable="false"><use href="/static/ui-icons.svg#tasks"/></svg>任务中心</a>
+        </nav>
+        <div class="app-header-tools"><button class="theme-toggle" type="button" data-theme-toggle aria-label="切换配色"><span data-theme-icon aria-hidden="true">☀</span><span data-theme-label>白纸</span></button><a class="header-settings" data-open-settings href="/?settings=ai"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--paper)"/><circle cx="15" cy="17" r="3" fill="var(--paper)"/></svg><span>设置</span></a></div>
+      </div>
+    </header>
   <main class="homework-shell">
     <a class="homework-back" id="homeworkBack" href="/workspace">‹ 返回课程工作区</a>
     <header class="homework-heading">
@@ -27,7 +48,7 @@
     <form id="questionForm">
       <header class="dialog-header">
         <h2 id="editorTitle">添加题目</h2>
-        <button id="cancel" class="ui-button" type="button">关闭</button>
+        <button id="cancel" class="ui-button" type="button" aria-label="关闭">✕</button>
       </header>
       <div class="dialog-body">
         <label>课程<select name="course" class="field-select" required></select></label>
@@ -37,7 +58,7 @@
           <datalist id="chapterList"></datalist>
         </div>
         <label>题目<textarea name="statement" class="ui-field" rows="5" placeholder="行内公式用 $…$，独立公式用 $$…$$"></textarea></label>
-        <label>题图或原题 PDF<input name="files" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
+        <label>题图或原题 PDF<input name="files" class="homework-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
         <p id="existing" class="homework-attachments"></p>
         <label>解析<textarea name="solution" class="ui-field" rows="6"></textarea></label>
         <label class="homework-check"><input type="checkbox" name="publish" value="true">收录到下次线上作业发布</label>
@@ -48,6 +69,7 @@
       </footer>
     </form>
   </dialog>
+  <script type="module" src="/static/js/settings-bridge.js?v=sonalore-rename-1"></script>
   <script type="module" src="/static/js/homework.js?v=20261203-homework"></script>
 </body>
 </html>
