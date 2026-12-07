@@ -25,7 +25,7 @@
 .homework-course .katex-display, .homework-course pre { max-width: 100%; overflow: auto; }
 .homework-course table { border-collapse: collapse; }
 .homework-course :is(td,th) { border: 1px solid var(--line); padding: 5px 9px; }
-.ui-dialog.homework-editor { width: min(660px, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; background: var(--card); }
+.ui-dialog.homework-editor { width: min(660px, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; }
 .homework-editor form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 30px); }
 .homework-editor .dialog-body { display: grid; gap: 12px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .homework-editor label { display: grid; gap: 5px; color: var(--ink); font-size: 13px; font-weight: 600; }
