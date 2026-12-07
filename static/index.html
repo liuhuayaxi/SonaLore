@@ -7,11 +7,11 @@
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261202-studio"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261206-note-history" />
+    <link rel="modulepreload" href="/static/app.js?v=20261207-acceptance" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
-    <link rel="stylesheet" href="/static/ui.css?v=20261203-history" />
+    <link rel="stylesheet" href="/static/ui.css?v=20261207-acceptance" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
     <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261202-notebook" />
     <link rel="stylesheet" href="/static/settings-layout.css?v=20261207-subpages" />
@@ -29,8 +29,8 @@
     if (fullNoteReader) document.body.classList.add('note-reader-mode');
   });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261207-subpages">
-<link rel="stylesheet" href="/static/note-versions.css?v=3">
+<link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance">
+<link rel="stylesheet" href="/static/note-versions.css?v=4">
 </head>
   <body class="workbench-page">
     <header class="app-header">
@@ -374,7 +374,7 @@
           <span class="version-icon" aria-hidden="true"><svg class="ui-icon" width="22" height="22"><use href="/static/ui-icons.svg?v=history-1#history"/></svg></span>
           <div><h2 id="noteVersionsTitle">笔记版本历史</h2><p id="noteVersionsSubtitle"></p></div>
         </div>
-        <button id="closeNoteVersions" class="ui-button icon-button version-close" type="button" aria-label="关闭版本历史" autofocus>×</button>
+        <button id="closeNoteVersions" class="ui-button dialog-close" type="button" aria-label="关闭版本历史" autofocus>✕</button>
       </header>
       <div class="version-layout">
         <aside class="version-sidebar">
@@ -409,7 +409,7 @@
     <dialog aria-label="全部设置" id="settingsDialog" class="settings settings-dialog">
       <div class="settings-dialog-header">
         <div><b>全部设置</b></div>
-        <button id="closeSettingsDialog" class="ghost-button" type="button">关闭</button>
+        <button id="closeSettingsDialog" class="ui-button dialog-close" type="button" aria-label="关闭设置">✕</button>
       </div>
       <div class="settings-dialog-body">
         <nav class="settings-navigation" aria-label="设置分类">
@@ -849,7 +849,7 @@
     <dialog id="regenerateSummaryDialog" class="ui-dialog summary-prompt-dialog" aria-label="重新生成课后复习笔记">
       <div class="settings-dialog-header">
         <div><b>重新生成课后复习笔记</b><small id="regenerateSummaryTitle">使用完整转写生成复习笔记</small></div>
-        <button id="closeRegenerateSummary" class="ghost-button" type="button">取消</button>
+        <button id="closeRegenerateSummary" class="ui-button dialog-close" type="button" aria-label="取消">✕</button>
       </div>
       <div class="summary-prompt-body">
         <fieldset class="regenerate-materials-box">
@@ -955,7 +955,7 @@
     </dialog>
 
     <dialog aria-label="推送到 IdeaShell" id="pushDialog" class="push-dialog">
-      <div class="settings-dialog-header"><div><b>推送到 IdeaShell</b><small id="pushTarget"></small></div><button id="closePushDialog" class="ghost-button" type="button">取消</button></div>
+      <div class="settings-dialog-header"><div><b>推送到 IdeaShell</b><small id="pushTarget"></small></div><button id="closePushDialog" class="ui-button dialog-close" type="button" aria-label="取消">✕</button></div>
       <div class="push-options"><label for="pushContentMode">选择推送内容</label><select id="pushContentMode" class="field-select"><option value="combined">总结＋精修原文（默认）</option><option value="summary">仅 课后复习笔记</option><option value="transcript">仅精修原文（含时间戳）</option></select><p id="pushPreviewStatus" role="status"></p></div>
       <div id="pushReconcile" class="push-options" hidden><p>上次新建结果未知。请先在 IdeaShell 查找笔记；填入 ID 后仅核对正文并关联。</p><input id="pushReconcileId" class="field-input" placeholder="IdeaShell 笔记 ID"><button id="pushReconcileButton" type="button" class="secondary-button">核对并关联</button></div>
       <div class="push-options"><label for="pushDestination">目标笔记</label><select id="pushDestination" class="field-select"><option value="update">普通推送／核对上次结果</option><option value="new">明确新建另一篇</option></select></div>
@@ -966,7 +966,7 @@
     <dialog aria-label="批量转写" id="batchDialog" class="batch-dialog">
       <div class="batch-header">
         <div><b>批量录音转写</b><small id="batchFileStatus">准备中</small></div>
-        <button id="closeBatchDialog" class="ghost-button" type="button">关闭窗口</button>
+        <button id="closeBatchDialog" class="ui-button dialog-close" type="button" aria-label="关闭窗口">✕</button>
       </div>
       <div class="batch-progress"><i id="batchProgressBar"></i></div>
       <p id="batchTiming" class="batch-stage"></p>
@@ -979,6 +979,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261206-note-history" type="module"></script>
+    <script src="/static/app.js?v=20261207-acceptance" type="module"></script>
   </body>
 </html>
