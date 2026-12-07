@@ -8,8 +8,8 @@
   <script src="./theme-init.js" blocking="render"></script>
   <title>AI 连接 · 一起复习</title>
   <link rel="stylesheet" href="./style.css">
-  <link rel="stylesheet" href="./connections.css">
-  <link rel="stylesheet" href="./theme.css">
+  <link rel="stylesheet" href="./connections.css?v=local-form-2">
+  <link rel="stylesheet" href="./theme.css?v=top-chrome-1">
   <script type="module" src="./liquid.js"></script>
 </head>
 <body class="connections-page">
@@ -25,21 +25,22 @@
   <section class="connection-panel" aria-labelledby="mcp-address-title">
     <div class="connection-section-heading"><h2 id="mcp-address-title">MCP 地址</h2><span class="connection-scope">笔记只读 · 批注与 AI 历史需单独授权</span></div>
     <div class="connection-code-row"><code id="mcp-address"></code><button class="quiet-button" type="button" data-copy="mcp-address" aria-label="复制 MCP 地址">复制</button></div>
-    <p>在本机 MCP 客户端添加此地址，并将生成的令牌填入 Bearer 认证。</p>
-    <form id="new-connection" class="connection-panel">
-      <label>客户端名称 <input name="name" maxlength="80" required></label>
-      <fieldset>
+    <p class="connection-hint">在本机 MCP 客户端添加此地址，并将下方生成的令牌填入 Bearer 认证。</p>
+    <form id="new-connection" class="connection-form">
+      <h3 class="connection-form-title">新建连接</h3>
+      <label class="connection-field"><span>客户端名称</span><input name="name" maxlength="80" required autocomplete="off" placeholder="例如 Claude、Codex"></label>
+      <fieldset class="connection-scopes">
         <legend>授权内容</legend>
-        <label><input type="checkbox" checked disabled> 读取课程笔记</label>
-        <label><input type="checkbox" name="scope" value="annotations:read"> 读取个人批注</label>
-        <label><input type="checkbox" name="scope" value="annotations:write"> 写入个人批注</label>
-        <label><input type="checkbox" name="scope" value="ai_history:read"> 读取站内 AI 对话</label>
+        <label><input type="checkbox" checked disabled><span>读取课程笔记<small>默认开启</small></span></label>
+        <label><input type="checkbox" name="scope" value="annotations:read"><span>读取个人批注</span></label>
+        <label><input type="checkbox" name="scope" value="annotations:write"><span>写入个人批注</span></label>
+        <label><input type="checkbox" name="scope" value="ai_history:read"><span>读取站内 AI 对话</span></label>
       </fieldset>
-      <button type="submit" class="primary-button">生成连接令牌</button>
+      <div class="connection-form-actions"><button type="submit" class="primary-button">生成连接令牌</button></div>
     </form>
-    <div id="token-result" hidden>
-      <p>连接令牌只显示一次。</p>
-      <div class="connection-code-row"><code id="connection-token"></code><button class="quiet-button" type="button" data-copy="connection-token">复制</button></div>
+    <div id="token-result" class="connection-token" role="status" hidden>
+      <p><strong>连接令牌已生成</strong>只显示这一次，请立即复制保存。</p>
+      <div class="connection-code-row"><code id="connection-token"></code><button class="quiet-button" type="button" data-copy="connection-token" aria-label="复制连接令牌">复制</button></div>
     </div>
   </section>
   <section class="connection-clients" aria-labelledby="clients-title">

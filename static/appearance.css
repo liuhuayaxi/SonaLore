@@ -493,3 +493,17 @@ html.settings-embedded #settingsDialog.settings-dialog {
 @media (forced-colors: active) {
   .app-nav a[aria-current="page"]:not(:focus-visible) { outline: 1px solid Highlight; outline-offset: -1px; }
 }
+
+/* Inside a course workspace tab the workspace heading is the page title; framed pages step down to a section title. */
+.workspace-embedded :is(.page-heading, .homework-heading) h1 { font-size: 20px; line-height: 1.4; letter-spacing: -.02em; }
+.workspace-embedded .page-heading { margin-bottom: 16px; }
+
+/* Plain text disclosures share the settings chevron instead of the browser triangle. */
+:is(.replay-page .card details:not(.pending-more-menu), .task-management, .task-details, .recognition-details, .record-preferences, .sources-disclosure, .ykt-details, .ykt-browse) > summary:not(.ui-button, .ghost-button, .pending-more) {
+  display: flex; align-items: center; gap: 8px; width: fit-content; list-style: none; border-radius: 8px;
+}
+:is(.replay-page .card details:not(.pending-more-menu), .task-management, .task-details, .recognition-details, .record-preferences, .sources-disclosure, .ykt-details, .ykt-browse) > summary:not(.ui-button, .ghost-button, .pending-more)::-webkit-details-marker { display: none; }
+:is(.replay-page .card details:not(.pending-more-menu), .task-management, .task-details, .recognition-details, .record-preferences, .sources-disclosure, .ykt-details, .ykt-browse) > summary:not(.ui-button, .ghost-button, .pending-more)::before {
+  content: "›"; flex: none; width: 10px; color: var(--muted); font-size: 16px; line-height: 1; text-align: center; transition: rotate .18s ease;
+}
+:is(.replay-page .card details:not(.pending-more-menu), .task-management, .task-details, .recognition-details, .record-preferences, .sources-disclosure, .ykt-details, .ykt-browse)[open] > summary:not(.ui-button, .ghost-button, .pending-more)::before { rotate: 90deg; }

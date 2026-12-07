@@ -41,3 +41,31 @@
   .homework-editor :is(.dialog-header, .dialog-body, .homework-footer) { padding-inline: 14px; }
   .homework-heading { margin-bottom: 16px; }
 }
+
+/* Shares the app header; inside the course workspace the tab already names the page. */
+body.workspace-embedded > .app-header { display: none; }
+.homework-back { gap: 4px; padding-inline: 10px; margin-inline-start: -10px; border-radius: 999px; transition: background-color .14s ease; }
+.homework-back:hover { background: var(--brand-soft, var(--surface)); text-decoration: none; }
+.workspace-embedded .homework-shell { width: min(920px, calc(100% - 40px)); padding-block: 24px; }
+.workspace-embedded :is(.homework-back, .homework-heading p) { display: none; }
+.workspace-embedded .homework-heading { margin-top: 0; padding-bottom: 16px; }
+.workspace-embedded .homework-heading h1 { font-size: 20px; letter-spacing: -.02em; }
+.homework-status { padding: clamp(28px, 6vw, 48px) 24px; }
+.homework-status[data-state="error"] { color: var(--danger); }
+.homework-course summary { list-style: none; display: flex; align-items: center; gap: 10px; border-radius: var(--radius-sm); }
+.homework-course summary::-webkit-details-marker { display: none; }
+.homework-course summary::before { content: "›"; flex: none; color: var(--muted); font-size: 18px; line-height: 1; transition: rotate .18s ease; }
+.homework-course details[open] > summary::before { rotate: 90deg; }
+.homework-course summary:hover { background: var(--surface); }
+.homework-course summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.homework-course summary small { margin-inline-start: auto; }
+.homework-file { font: inherit; font-weight: 400; color: var(--muted); font-size: 13px; }
+.homework-file::file-selector-button { min-height: 34px; margin-inline-end: 12px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--ink); font: inherit; font-weight: 600; cursor: pointer; transition: background-color .14s ease, border-color .14s ease; }
+.homework-file::file-selector-button:hover { background: var(--surface); border-color: var(--line-strong, var(--line)); }
+.homework-editor .homework-check { font-weight: 500; cursor: pointer; }
+.homework-editor .dialog-header .ui-button { flex: none; }
+@media (max-width: 500px) {
+  .homework-fields { grid-template-columns: minmax(0, 1fr); }
+  .homework-footer { padding-inline: 14px; }
+  .homework-footer .ui-button { flex: 1; }
+}

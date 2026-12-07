@@ -32,6 +32,8 @@
 .guide-progress { height: 3px; background: var(--soft); border-radius: 99px; overflow: hidden; margin: 8px 0 10px; }
 .guide-progress::before { content: ""; display: block; height: 100%; border-radius: inherit; background: var(--green); transform-origin: left; transform: scaleX(var(--guide-progress, 0)); }
 #guide-title { color: var(--ink); font-size: 18px; line-height: 1.4; margin: 3px 0 5px; }
+/* Focus lands here for screen readers; the heading is not a control, so no ring. */
+#guide-title:focus { outline: none; }
 #guide-hint { color: var(--muted); font-size: 13px; line-height: 1.55; margin: 0; }
 .guide-actions { margin-top: 9px; }
 .guide-actions button { min-height: 40px; font-size: 13px; padding: 6px 13px; border-radius: 999px; }

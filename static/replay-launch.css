@@ -9,3 +9,8 @@
 .bridge-install ol { padding-left:20px; color:var(--muted); line-height:1.9; }
 .bridge-install code { display:block; padding:12px; border-radius:var(--radius-sm); background:var(--surface); font-size:var(--text-sm); overflow-wrap:anywhere; }
 .muted { color:var(--muted); font-size:var(--text-sm); }
+/* The header only joins once the page has something to show; a successful jump stays blank. */
+body:has(> #replayNotice[hidden]) > .app-header { display: none; }
+.replay-launch.status-page { margin-block: clamp(24px, 6vh, 64px); }
+.launch-actions:not(:has(> :not([hidden]))) { display: none; }
+.launch-card > p:empty { display: none; }
