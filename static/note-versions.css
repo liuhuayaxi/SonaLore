@@ -6,9 +6,6 @@
   max-height: none;
   padding: 0;
   overflow: hidden;
-  background: var(--card);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   --version-removed-bg: color-mix(in srgb, var(--danger-soft) 52%, var(--card));
   --version-added-bg: color-mix(in srgb, var(--brand-soft) 55%, var(--card));
 }

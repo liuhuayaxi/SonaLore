@@ -1,5 +1,5 @@
 /* Settings uses the shared tokens and controls. Keep mobile rules last. */
-#settingsDialog.settings-dialog { width: min(1060px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+#settingsDialog.settings-dialog { width: min(1060px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none; border-radius: var(--radius-lg); }
 #settingsDialog .settings-dialog-header { min-height: 66px; padding: 16px 24px; }
 #settingsDialog .settings-dialog-header b { font-size: 17px; }
 #settingsDialog .settings-dialog-body { display: grid; grid-template-columns: 204px minmax(0, 1fr); overflow: hidden; padding: 0; }

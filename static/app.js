@@ -1105,7 +1105,7 @@ function renderLibrary() {
             <select class="library-category-select" aria-label="分类">${categorySelectOptions(record.category)}</select>
             <input class="library-category-new hidden" type="text" maxlength="80" placeholder="输入新分类名称" aria-label="新分类名称" />
           </div>
-          <input class="library-chapter-input" value="${escapeHtml(chapterValue(record))}" data-original="${escapeHtml(chapterValue(record))}" maxlength="500" placeholder="章节，跨章用；分隔" title="章节待确认时留空；跨章用；分隔" aria-label="所属章节" />
+          <input class="library-chapter-input" value="${escapeHtml(chapterValue(record))}" data-original="${escapeHtml(chapterValue(record))}" maxlength="500" placeholder="所属章节" title="章节待确认时留空；跨章用；分隔" aria-label="所属章节" />
           <button class="library-save" type="button" title="保存名称、分类与章节" aria-label="保存名称、分类与章节" ${canEdit ? "" : "disabled"}>保存</button>
         </div>
         <div class="library-card-footer">
