@@ -1129,6 +1129,15 @@ function renderLibrary() {
           </details>
         </div>
       </div>`;
+    card.querySelector(".library-more").addEventListener("toggle", (event) => {
+      const more = event.currentTarget;
+      more.classList.remove("opens-up");
+      if (!more.open) return;
+      const trigger = more.querySelector("summary").getBoundingClientRect();
+      const height = more.querySelector(".library-more-menu").offsetHeight + 12;
+      const top = document.querySelector(".app-header")?.getBoundingClientRect().bottom || 0;
+      more.classList.toggle("opens-up", trigger.bottom + height > window.innerHeight && trigger.top - height >= top);
+    });
     card.querySelector(".library-more-menu").addEventListener("click", (event) => {
       if (!event.target.closest("a, button")) return;
       const more = card.querySelector(".library-more");
