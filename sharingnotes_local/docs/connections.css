@@ -1,4 +1,4 @@
-.connections-page { min-block-size: 100dvh; }
+.connections-page { display: flow-root; isolation: isolate; min-block-size: 100dvh; }
 .connections-topbar { justify-content: space-between; }
 .connections-tools { display: flex; align-items: center; gap: 14px; }
 .connections-tools .connection-back { display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; font-size: 14px; color: var(--ink); }
@@ -121,11 +121,8 @@
 .connection-scopes label:has(input:checked) { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); background: var(--action-tint, var(--soft)); }
 .connection-scopes label:has(input:disabled) { cursor: default; }
 .connection-scopes label:has(input:focus-visible) { outline: 2px solid var(--green); outline-offset: 2px; }
-.connection-scopes input { appearance: none; flex: none; display: grid; place-content: center; inline-size: 18px; block-size: 18px; margin: 0; border: 1.5px solid var(--muted); border-radius: 5px; background: var(--paper); cursor: inherit; transition: background-color var(--dur-1, .14s) ease, border-color var(--dur-1, .14s) ease; }
-.connection-scopes input::after { content: ""; inline-size: 14px; block-size: 14px; background: var(--paper); clip-path: polygon(14% 52%, 26% 40%, 42% 56%, 76% 22%, 88% 34%, 42% 80%); opacity: 0; }
-.connection-scopes input:checked { border-color: var(--green); background: var(--green); }
-.connection-scopes input:checked::after { opacity: 1; }
-.connection-scopes input:disabled { opacity: .55; }
+.connection-scopes input:not(:checked) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent); }
+.connection-scopes input:disabled { opacity: .8; cursor: default; }
 .connection-scopes input:focus-visible { outline: none; }
 .connection-scopes span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-inline-size: 0; }
 .connection-scopes small { color: var(--muted); font-size: 12px; }
