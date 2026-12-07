@@ -1,5 +1,5 @@
 /* Settings uses the shared tokens and controls. Keep mobile rules last. */
-#settingsDialog.settings-dialog { width: min(1060px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+#settingsDialog.settings-dialog { width: min(1060px, calc(100vw - 48px)); height: min(800px, calc(100dvh - 48px)); max-height: none; border-radius: var(--radius-lg); }
 #settingsDialog .settings-dialog-header { min-height: 66px; padding: 16px 24px; }
 #settingsDialog .settings-dialog-header b { font-size: 17px; }
 #settingsDialog .settings-dialog-body { display: grid; grid-template-columns: 204px minmax(0, 1fr); overflow: hidden; padding: 0; }
@@ -110,3 +110,13 @@
   #settingsDialog .sensitivity { grid-template-columns: 100px minmax(0, 1fr) 60px !important; gap: 8px; }
   #settingsDialog .local-save-row { flex-wrap: wrap; }
 }
+
+/* Switch and checkbox rows sit on the settings surface as rounded rows, not bare white blocks. */
+#settingsDialog .toggle-row { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm, 10px); background: color-mix(in srgb, var(--card) 62%, transparent); }
+#settingsDialog .toggle-row > span:first-child { display: grid; gap: 4px; min-width: 0; }
+#settingsDialog .toggle-row b { color: var(--ink); font-size: 13px; font-weight: 600; }
+#settingsDialog .toggle-row small { color: var(--muted); font-size: 12px; line-height: 1.6; }
+#settingsDialog .toggle-row .toggle { flex: none; }
+#settingsDialog .settings-group-grid label:has(> #notifyToggle) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 4px 10px; cursor: pointer; }
+#settingsDialog .settings-group-grid label:has(> #notifyToggle) > span { color: var(--ink); }
+#settingsDialog .settings-group-grid label:has(> #notifyToggle) > small { grid-column: 2; margin: 0; }

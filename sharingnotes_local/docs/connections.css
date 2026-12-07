@@ -1,4 +1,4 @@
-.connections-page { min-block-size: 100dvh; }
+.connections-page { display: flow-root; isolation: isolate; min-block-size: 100dvh; }
 .connections-topbar { justify-content: space-between; }
 .connections-tools { display: flex; align-items: center; gap: 14px; }
 .connections-tools .connection-back { display: inline-flex; align-items: center; gap: 7px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; text-decoration: none; font-size: 14px; color: var(--ink); }
@@ -103,4 +103,40 @@
   .guide-tabs { border-radius: 14px; }
   .guide-steps > li { padding-inline-start: 38px; }
   .guide-ui { white-space: normal; }
+}
+
+/* Local reader: the token form sits inside the MCP address panel. */
+.connection-hint { margin: 14px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.connection-form { display: grid; gap: 18px; margin-block-start: 22px; padding-block-start: 22px; border-block-start: 1px solid var(--line); }
+.connection-form-title { margin: 0; font-size: 15px; font-weight: 650; }
+.connection-field { display: grid; gap: 8px; color: var(--muted); font-size: 13px; }
+.connection-field input { box-sizing: border-box; inline-size: 100%; max-inline-size: 420px; block-size: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; transition: border-color var(--dur-1, .14s) ease, box-shadow var(--dur-1, .14s) ease; }
+.connection-field input::placeholder { color: var(--muted); opacity: .7; }
+.connection-field input:hover { border-color: var(--control-border, var(--line)); }
+.connection-field input:focus-visible { outline: none; border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 18%, transparent); }
+.connection-scopes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.connection-scopes legend { margin-block-end: 8px; padding: 0; color: var(--muted); font-size: 13px; }
+.connection-scopes label { display: flex; align-items: center; gap: 10px; min-block-size: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.4; cursor: pointer; transition: border-color var(--dur-1, .14s) ease, background-color var(--dur-1, .14s) ease; }
+.connection-scopes label:hover { border-color: var(--control-border, var(--line)); }
+.connection-scopes label:has(input:checked) { border-color: color-mix(in srgb, var(--green) 45%, var(--line)); background: var(--action-tint, var(--soft)); }
+.connection-scopes label:has(input:disabled) { cursor: default; }
+.connection-scopes label:has(input:focus-visible) { outline: 2px solid var(--green); outline-offset: 2px; }
+.connection-scopes input:not(:checked) { box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ink) 40%, transparent); }
+.connection-scopes input:disabled { opacity: .8; cursor: default; }
+.connection-scopes input:focus-visible { outline: none; }
+.connection-scopes span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-inline-size: 0; }
+.connection-scopes small { color: var(--muted); font-size: 12px; }
+.connection-form-actions { display: flex; justify-content: flex-end; }
+.connection-form-actions .primary-button { min-block-size: 42px; padding: 9px 18px; }
+.connection-token { margin-block-start: 18px; padding: 14px 16px; border-radius: 12px; background: var(--action-tint, var(--soft)); }
+.connection-token p { margin: 0 0 10px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.connection-token strong { margin-inline-end: 8px; color: var(--green); font-weight: 650; }
+.connection-token .connection-code-row { background: var(--paper); }
+.connection-clients > p:has(> button[hidden]:first-child + button[hidden]) { display: none; }
+@media (max-width: 560px) {
+  .connection-scopes { grid-template-columns: 1fr; }
+  .connection-field input { max-inline-size: none; }
+  .connection-form-actions .primary-button { inline-size: 100%; }
+  .connection-section-heading { flex-wrap: wrap; }
+  .connection-scope { white-space: normal; }
 }

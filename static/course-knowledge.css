@@ -50,11 +50,18 @@
 .knowledge-search-input-group {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
+.knowledge-search-input-group > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .knowledge-search-input {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
   padding: 10px 14px;
   font-size: 14px;
   color: var(--ink);
@@ -435,4 +442,14 @@ html[data-theme="dark"] .ongoing-jobs-box {
 .source-rev-badge {
   font-family: var(--font-mono);
   font-size: 10px;
+}
+
+@media (max-width: 500px) {
+  .knowledge-search-input {
+    flex-basis: 100%;
+  }
+
+  .knowledge-search-input-group > button {
+    flex: 1;
+  }
 }

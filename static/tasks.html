@@ -5,12 +5,12 @@
   <meta name="theme-color" content="#f3f6fb"><title>任务中心 · SonaLore</title>
   <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml">
   <script src="/static/js/theme.js?v=20261202-studio"></script>
-  <link rel="stylesheet" href="/static/ui.css?v=20261202-studio">
+  <link rel="stylesheet" href="/static/ui.css?v=20261207-acceptance4">
   <link rel="stylesheet" href="/static/tasks.css?v=20261128-no-figures-note">
   <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio">
 <link rel="stylesheet" href="/static/workspace.css?v=20261202-studio"><script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
 <link rel="stylesheet" href="/static/settings-bridge.css?v=20261111-current-surface">
-<link rel="stylesheet" href="/static/appearance.css?v=20261203-top-chrome">
+<link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance5">
 </head>
 <body class="tasks-page">
     <header class="app-header">
@@ -62,7 +62,7 @@
     </main>
   </div>
   <dialog id="pdfDialog" class="ui-dialog" aria-labelledby="pdfDialogTitle">
-    <form id="pdfForm"><div class="dialog-header"><h2 id="pdfDialogTitle">新建 PDF 识别任务</h2><button id="closePdf" class="ui-button" type="button" aria-label="关闭">✕</button></div>
+    <form id="pdfForm"><div class="dialog-header"><h2 id="pdfDialogTitle">新建 PDF 识别任务</h2><button id="closePdf" class="ui-button dialog-close" type="button" aria-label="关闭">✕</button></div>
       <div class="dialog-body"><button id="choosePdf" class="ui-button" type="button">从 Finder 选择 PDF</button><label class="field-label" for="pdfPaths">文件绝对路径（每行一个，最多 20 个）</label><textarea id="pdfPaths" class="ui-field" rows="5" placeholder="~/Desktop/讲义.pdf" required></textarea><p id="pdfError" class="task-notice error" role="alert" hidden></p></div>
       <div class="dialog-footer"><button id="submitPdf" class="ui-button primary">加入识别队列</button></div></form>
   </dialog>
