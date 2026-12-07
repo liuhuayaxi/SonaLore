@@ -603,3 +603,11 @@ polling = createVisiblePoll({run: () => {
 const suggestions = createCoursewareSuggestions({container: $('courseSuggestions'), getFiles: () => state.files, getCategory: () => state.category, toast});
 initAutoConvertToggle({checkbox: $('autoConvert'), hint: $('autoConvertHint'), api, toast});
 load();
+
+document.addEventListener('click', (event) => {
+  const within = event.target.closest?.('details.compact-actions');
+  const picked = event.target.closest?.('.compact-actions-menu button, .compact-actions-menu a');
+  for (const menu of document.querySelectorAll('details.compact-actions[open]')) {
+    if (menu !== within || picked) menu.open = false;
+  }
+});
