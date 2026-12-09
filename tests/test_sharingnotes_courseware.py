@@ -221,6 +221,83 @@ class CoursewareTests(unittest.TestCase):
         value['ai_note_summary']['material_version']['course_files'] = {other: 'x' * 64}
         self.assertEqual(self.publish(value)['status'], 'invalid')
 
+    def test_unrelated_edit_preserves_unchanged_sections_by_content_sha(self):
+        from sonalore_app import section_pages as sp
+        markdown = (
+            '# 笔记\n\n'
+            '## 父节\n正文\n\n'
+            '### 保留的小节\n已核验内容\n\n'
+            '### 修正的小节\n旧公式\n\n'
+            '## 独立小节\n完整保留\n'
+        )
+        value = self.note_session()
+        value['ai_note_summary']['summary'] = markdown
+        note = export_note(value, self.read)['note']
+        sha = self.source.digest(self.pdf)
+        heads = sp.headings(markdown)
+        (self.links / f"{value['id']}.json").write_text(json.dumps({
+            'mapping_version': 'section-pages-v1',
+            'note_body_sha': note['sourceBodySha256'],
+            'sections': [
+                {'index': h['index'], 'heading': h['text'], 'content_sha': h['content_sha'],
+                 'status': 'verified', 'targets': [
+                     {'viewer_sha256': sha, 'page_start': 1, 'page_end': 1,
+                      'viewer_page_start': 1, 'viewer_page_end': 2}]}
+                for h in heads[1:]
+            ],
+        }), encoding='utf-8')
+        first = self.publish(value)
+        self.assertEqual(first['status'], 'accepted')
+        self.assertEqual([s['heading'] for s in self.api.notes[first['id']]['pageLinks']['sections']],
+                         ['父节', '保留的小节', '修正的小节', '独立小节'])
+
+        # Edit one child section: parent and edited child are invalidated; unchanged subtrees survive.
+        value['ai_note_summary']['summary'] = markdown.replace('旧公式', '修正后的公式')
+        second = self.publish(value)
+        self.assertEqual(second['status'], 'accepted')
+        stored = self.api.notes[second['id']]
+        self.assertEqual([(s['index'], s['heading']) for s in stored['pageLinks']['sections']],
+                         [(2, '保留的小节'), (4, '独立小节')])
+        self.assertEqual(stored['pageLinks']['mapping_version'], 'section-pages-v1')
+        self.assertEqual(len(stored['pageSets']), 1)
+
+        # Insert a new heading ahead of unchanged sections: unique content_sha tracks the shifted indices.
+        value['ai_note_summary']['summary'] = value['ai_note_summary']['summary'].replace(
+            '## 父节', '## 新增导言\n补充说明\n\n## 父节'
+        )
+        third = self.publish(value)
+        self.assertEqual(third['status'], 'accepted')
+        stored = self.api.notes[third['id']]
+        self.assertEqual([(s['index'], s['heading']) for s in stored['pageLinks']['sections']],
+                         [(3, '保留的小节'), (5, '独立小节')])
+        self.assertEqual(stored['pageLinks']['mapping_version'], 'section-pages-v1')
+
+    def test_stale_legacy_links_without_content_sha_stay_withheld(self):
+        value = self.link(self.note_session())
+        value['ai_note_summary']['summary'] += '\n补充一段'
+        result = self.publish(value)
+        stored = self.api.notes[result['id']]
+        self.assertEqual(stored['pageLinks']['sections'], [])
+        self.assertIsNone(stored['pageLinks']['mapping_version'])
+        self.assertEqual(stored['pageSets'], [])
+
+    def test_published_body_sha_allows_retained_review(self):
+        value = self.note_session()
+        note = export_note(value, self.read)['note']
+        sha = self.source.digest(self.pdf)
+        (self.links / f"{value['id']}.json").write_text(json.dumps({
+            'mapping_version': 'section-pages-v1',
+            'note_body_sha': 'a' * 64,
+            'published_body_sha': hashlib.sha256(note['markdown'].encode()).hexdigest(),
+            'sections': [{'index': 0, 'heading': '傅里叶', 'status': 'verified', 'targets': [
+                {'viewer_sha256': sha, 'page_start': 1, 'page_end': 1,
+                 'viewer_page_start': 1, 'viewer_page_end': 2}]}],
+        }), encoding='utf-8')
+        result = self.publish(value)
+        stored = self.api.notes[result['id']]
+        self.assertEqual([s['heading'] for s in stored['pageLinks']['sections']], ['傅里叶'])
+        self.assertEqual(stored['pageLinks']['mapping_version'], 'section-pages-v1')
+
     def test_link_review_and_conversion_wake_the_auto_publisher(self):
         from sonalore_app import section_pages as sp
         auto = AutoPublisher(None)
