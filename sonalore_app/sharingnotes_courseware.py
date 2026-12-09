@@ -129,16 +129,37 @@ class CoursewareSource:
             doc = json.loads((self.links_dir / f"{session.get('id')}.json").read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return [], None
-        if note.get('sourceBodySha256') and note['sourceBodySha256'] != doc.get('note_body_sha'):
-            return [], None  # links were reviewed against an older body
-        published = cp.published_headings(note.get('markdown') or '')
-        sections = []
+        published_markdown = note.get('markdown') or ''
+        published = cp.published_headings(published_markdown)
+        if doc.get('published_body_sha'):
+            body_matches = doc['published_body_sha'] == hashlib.sha256(published_markdown.encode()).hexdigest()
+        else:
+            body_matches = not note.get('sourceBodySha256') or note['sourceBodySha256'] == doc.get('note_body_sha')
+        raw_headings, by_content_sha = [], {}
+        if not body_matches:
+            raw_markdown = str((session.get('ai_note_summary') or {}).get('summary') or '')
+            raw_headings = sp.headings(raw_markdown)
+            for item in raw_headings:
+                by_content_sha.setdefault(item['content_sha'], []).append(item['index'])
+        sections, used_indices = [], set()
         for section in doc.get('sections', []):
             if section.get('status') not in cp.SHOWN or not section.get('targets'):
                 continue
             index = section.get('index')
-            if isinstance(index, bool) or not isinstance(index, int) or not 0 <= index < len(published) \
-                    or cp.heading_plain(published[index]) != cp.heading_plain(section.get('heading')):
+            valid_index = not isinstance(index, bool) and isinstance(index, int)
+            if body_matches:
+                target_index = index if valid_index else None
+            else:
+                section_sha = section.get('content_sha')
+                if not isinstance(section_sha, str) or not section_sha:
+                    continue  # legacy review without per-section content_sha cannot be verified after body edits
+                if valid_index and 0 <= index < len(raw_headings) and raw_headings[index]['content_sha'] == section_sha:
+                    target_index = index
+                else:
+                    matches = by_content_sha.get(section_sha, [])
+                    target_index = matches[0] if len(matches) == 1 else None
+            if target_index is None or target_index in used_indices or not 0 <= target_index < len(published) \
+                    or cp.heading_plain(published[target_index]) != cp.heading_plain(section.get('heading')):
                 continue
             targets = []
             for target in section['targets']:
@@ -150,8 +171,11 @@ class CoursewareSource:
                                 'viewer_page_start': target['viewer_page_start'],
                                 'viewer_page_end': target.get('viewer_page_end')})
             if targets:
-                sections.append({'index': index, 'heading': published[index], 'targets': targets})
-        return sections, doc.get('mapping_version')
+                used_indices.add(target_index)
+                sections.append({'index': target_index, 'heading': published[target_index], 'targets': targets})
+        sections.sort(key=lambda item: item['index'])
+        mapping_version = doc.get('mapping_version') if (body_matches or sections) else None
+        return sections, mapping_version
 
     # --------------------------------------------------------- page images
     def _page_folder(self, sha, pdf_path):
