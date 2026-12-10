@@ -201,6 +201,9 @@ async def lifespan(_: FastAPI):
                 await model_manager.close()
                 await close_ai_clients()
 
+from sonalore_app.platform_support import register_web_mime_types
+
+register_web_mime_types()
 app = FastAPI(title="Qwen3-ASR 本地语音工作台", lifespan=lifespan)
 record_operations: set[str] = set()
 summary_jobs: dict[str, dict[str, Any]] = {}

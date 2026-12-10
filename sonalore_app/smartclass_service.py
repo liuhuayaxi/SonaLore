@@ -305,6 +305,9 @@ async def lifespan(app):
     client.close()
 
 
+from .platform_support import register_web_mime_types
+
+register_web_mime_types()
 app = FastAPI(title="课程回放自动转写", lifespan=lifespan)
 app.include_router(replay_bridge_router(client, platform_lock))
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
