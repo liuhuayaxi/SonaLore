@@ -1990,7 +1990,7 @@ async def health() -> dict[str, Any]:
         "device": model_manager.device,
         "load_seconds": model_manager.load_seconds,
         "performance": model_manager.performance(),
-        "model": "Qwen3-ASR-1.7B BF16 (MLX)",
+        "model": f"Qwen3-ASR-1.7B BF16 ({model_manager.backend.upper()})",
         "model_path": str(MODEL_PATH),
         "asr_provider": "local",
         "local_model_loaded": worker_pid is not None,
