@@ -18,8 +18,6 @@ const SURFACES = [
   [":is(.search-dialog,.settings-dialog,.study-dialog)", { band: 22, scale: 34 }],
   [".ai-share-dialog", { band: 22, scale: 34, disposeOnClose: true }],
   [":is(.ai-drawer,.drawer)", { band: 20, scale: 30 }],
-  ["#reader-toc.toc-panel", { band: 18, scale: 28 }],
-  ["#expand-toc", { band: 14, scale: 22 }],
   [".sn-select-list", { band: 14, scale: 24 }],
   [":is(.annot-card,.annot-sheet)", { band: 18, scale: 28 }],
   [".annot-toolbar", { band: 10, scale: 15 }],
@@ -198,7 +196,7 @@ function startLens() {
 // (top bar, sidebar, outline). With reduced motion the bar light stays put.
 const BARS = ".topbar,.sidebar,#reader-toc.toc-panel,.pv-bar";
 const stillLight = matchMedia("(prefers-reduced-motion: reduce)");
-const LIT = ".nav-button,.top-actions .icon-button,.connection-back,.report-back,.connections-tools .icon-button,#auth-theme,.search-launch,#expand-toc,.sn-select-trigger,.sn-select-option,.settings-content .quiet-button,.workspace-note,.adjacent-note,.continue-reading,.annot-toolbar,.annot-image-ask,.ai-history-card,.ai-history-item.is-annotation";
+const LIT = ".nav-button,.top-actions .icon-button,#exit-fullscreen-reading,.connection-back,.report-back,.connections-tools .icon-button,#auth-theme,.search-launch,#expand-toc,.sn-select-trigger,.sn-select-option,.settings-content .quiet-button,.workspace-note,.adjacent-note,.continue-reading,.annot-toolbar,.annot-image-ask,.ai-history-card,.ai-history-item.is-annotation";
 function startLight() {
   if (!finePointer.matches) return;
   let frame = 0;

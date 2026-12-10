@@ -37,13 +37,20 @@ import {
 } from "./core.js?v=qa-1";
 import { initWorkspace } from "./workspace.js?v=course-sections-2";
 import { homeworkUrl, loadHomework, renderHomework } from "./exercises.js?v=course-sections-2";
-import { initLibrary, pdfCoverPages } from "./library.js?v=qa-1";
+import { initLibrary, pdfCoverPages, pdfViewerHref, relatedMaterials, safeResourceUrl } from "./library.js?v=qa-1";
 import { revealNote, revealIndex, revealSource } from "./cipher.js?v=search-1";
-import { pptJump, headingTexts, createPageLinksLoader } from "./ppt-jump.js?v=2";
+import {
+  pptJump,
+  headingTexts,
+  createPageLinksLoader,
+  resolveFigureCourseware,
+  figureCaptionText,
+  enclosingSectionTargets,
+} from "./ppt-jump.js?v=figure-jump-1";
 import { createViewerPrefetch } from "./viewer-prefetch.js?v=1";
 import { initAI } from "./ai.js?v=guest-1";
 import { isDisplayableImage } from "./ai-images.js?v=ai-images-2";
-import { initAnnotations } from "./annotations.js?v=guest-1";
+import { initAnnotations } from "./annotations.js?v=figure-jump-1";
 import { initSiteGuide } from "./site-guide.js?v=guide-3";
 import { GUIDE_PREFERENCE } from "./site-guide-state.js?v=guide-2";
 const $ = (id) => document.getElementById(id);
@@ -197,12 +204,36 @@ function materialHref(id, page) {
   const n = Number(page) || 1;
   return viewerHref({ pdf: id, page_start: n, page_end: n, sha256: pdf?.sha256 || "" });
 }
+function imageCourseware(img, block) {
+  const meta = state.current;
+  if (!meta || !img) return null;
+  const resources = state.resources;
+  const relatedPdfs = relatedMaterials(resources, meta.id);
+  const coursePdfs = (resources?.pdfs || []).filter(
+    (pdf) => pdf.course === meta.course && !pdf.pending && safeResourceUrl(pdf.url),
+  );
+  const resolved = resolveFigureCourseware({
+    captionText: figureCaptionText(img, block),
+    altText: img.getAttribute("alt") || "",
+    sectionTargets: enclosingSectionTargets(block, $("note-body")),
+    relatedPdfs,
+    coursePdfs,
+    coverPagesFor: (pdf) => pdfCoverPages(pdf),
+  });
+  if (!resolved) return null;
+  return {
+    href: resolved.kind === "target" ? viewerHref(resolved.target) : pdfViewerHref(resolved.pdf),
+    label: resolved.label,
+    title: resolved.title,
+  };
+}
 const annotations = initAnnotations({
   root: document.getElementById("note-body"),
   shell: document.getElementById("reader-shell"),
   getContext: (options) => noteContext(options),
   knownNote: hasNote,
   materialHref: (id, page) => materialHref(id, page),
+  getImageCourseware: (img, block) => imageCourseware(img, block),
   toast: (message) => toast(message),
   openNote: async (id, annotationId) => {
     const meta = state.catalog?.notes.find((n) => n.id === id);
@@ -611,21 +642,33 @@ function adjacent() {
     sort: "oldest",
   });
   const at = notes.findIndex((note) => note.id === state.current.id);
-  $("adjacent-notes").innerHTML = (
+  const items =
     at < 0
       ? []
       : [
-          at > 0 ? { note: notes[at - 1], label: "上一课" } : null,
+          at > 0 ? { note: notes[at - 1], label: "上一课", dir: "prev" } : null,
           at < notes.length - 1
-            ? { note: notes[at + 1], label: "下一课" }
+            ? { note: notes[at + 1], label: "下一课", dir: "next" }
             : null,
-        ]
-  )
-    .filter(Boolean)
-    .map(
-      ({ note, label }) =>
-        `<button class="adjacent-note" type="button" data-note="${note.id}"><span>${label} · ${esc(note.date)}</span>${esc(note.title)}<small class="chapter-subtitle">${esc(chapterLabel(note))}</small></button>`,
-    )
+        ].filter(Boolean);
+  const arrow =
+    '<svg class="ui-icon notion-icon adjacent-note-arrow" aria-hidden="true" focusable="false"><use href="./vendor/notion-icons/sprite.svg#arrow-right"/></svg>';
+  $("adjacent-notes").innerHTML = items
+    .map(({ note, label, dir }) => {
+      const chapter = chapterLabel(note);
+      const cue =
+        dir === "prev"
+          ? `<span class="adjacent-note-dir">${arrow}<span>${label}</span></span>`
+          : `<span class="adjacent-note-dir"><span>${label}</span>${arrow}</span>`;
+      const date = note.date
+        ? `<span class="adjacent-note-date">${esc(note.date)}</span>`
+        : "";
+      const top =
+        dir === "prev"
+          ? `<span class="adjacent-note-top">${cue}${date}</span>`
+          : `<span class="adjacent-note-top">${date}${cue}</span>`;
+      return `<button class="adjacent-note" type="button" data-note="${note.id}" data-direction="${dir}">${top}<strong class="adjacent-note-title">${esc(note.title)}</strong>${chapter ? `<small class="chapter-subtitle">${esc(chapter)}</small>` : ""}</button>`;
+    })
     .join("");
 }
 async function loadNote(
@@ -854,6 +897,7 @@ async function addPageLinks(meta, doc, epoch) {
       viewerHref,
     );
     if (jump) {
+      h._pptTargets = s.targets;
       h.append(jump);
       watchJump(jump, s.targets[0]);
     }
