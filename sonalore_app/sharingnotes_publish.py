@@ -281,18 +281,10 @@ class PublishState:
 @contextlib.contextmanager
 def _process_lock(path):
     """One publisher at a time per state file (the app and a manual run)."""
-    try:
-        import fcntl
-    except ImportError:  # pragma: no cover - non-POSIX
-        yield
-        return
+    from .platform_support import exclusive_lock
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with open(path.with_suffix('.lock'), 'a') as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+    with exclusive_lock(path.with_suffix('.lock')):
+        yield
 
 
 def course_selected(courses, category):
