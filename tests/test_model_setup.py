@@ -23,7 +23,7 @@ class ModelLaunchPolicyTests(unittest.TestCase):
                 with self.assertRaises(OSError):model_setup.prepare_model(download)
                 self.assertFalse(model_setup.launch_plan()['ready'])
                 self.assertEqual(download.call_args.kwargs['local_dir'],str(root/'custom-model'))
-                folder=root/'custom-model';folder.mkdir();(folder/'model.safetensors.index.json').write_text('{}')
+                folder=root/'custom-model';folder.mkdir();(folder/'model.safetensors.index.json').write_text('{"weight_map":{"w":"model-1.safetensors"}}');(folder/'model-1.safetensors').write_bytes(b'x')
                 self.assertTrue(model_setup.prepare_model(Mock(side_effect=AssertionError('already ready')))['ready'])
 
     @unittest.skipIf(os.name == 'nt', 'start_sonalore.command is the macOS launcher')
