@@ -74,6 +74,11 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         response = await self.client.get('/sharingnotes/data/' + second['file'])
         self.assertIn('修订后的正文', response.json()['markdown'])
 
+    async def test_page_links_report_enabled_like_the_published_site(self):
+        response = await self.client.get('/sharingnotes/data/page-links.json')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'enabled': True, 'notes': {}})
+
     async def test_shell_only_serves_local_reader_assets(self):
         response = await self.client.get('/sharingnotes/')
         self.assertEqual(response.status_code, 200)
