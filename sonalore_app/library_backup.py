@@ -138,7 +138,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                 info.external_attr = mode << 16
                 digest = hashlib.sha256()
                 if stat.S_ISLNK(mode):
-                    payload = os.readlink(path).encode("utf-8")
+                    payload = os.readlink(path).removeprefix("\\\\?\\").encode("utf-8")
                     archive.writestr(info, payload)
                     digest.update(payload)
                 else:
