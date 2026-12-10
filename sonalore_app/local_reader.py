@@ -187,7 +187,8 @@ class LocalLibrary:
                     links[note['id']] = {'version': note['version'], 'mapping_version': mapping_version,
                                          'sections': sections, 'materials': related[note['id']]}
             self.pdfs, self.pages = paths, pages
-            return {'pdfs': list(pdfs.values()), 'noteMaterials': related}, {'notes': links}
+            return ({'pdfs': list(pdfs.values()), 'noteMaterials': related},
+                    {'enabled': bool(self.courseware.enabled()), 'notes': links})
 
     def questions(self):
         for course in self.settings.categories:
