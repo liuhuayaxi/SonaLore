@@ -117,12 +117,12 @@ class LocalComputeGuard:
 
 @contextlib.contextmanager
 def operation_receipt_lock(path):
-    import fcntl
+    from .platform_support import exclusive_lock
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with path.with_suffix('.lock').open('a') as lock:
+    with contextlib.ExitStack() as stack:
         try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            stack.enter_context(exclusive_lock(path.with_suffix('.lock'), blocking=False))
         except BlockingIOError:
             raise ResultNeedsRepair('同一远程操作仍在运行，请等待现有操作完成') from None
         yield

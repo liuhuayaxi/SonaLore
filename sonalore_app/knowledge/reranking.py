@@ -53,7 +53,7 @@ def rank_candidates(query, results, *, timeout=45):
 
 def worker():
     import time
-    import resource
+    from ..platform_support import peak_rss_bytes
     request=json.load(sys.stdin)
     output=sys.stdout
     sys.stdout=sys.stderr
@@ -91,7 +91,7 @@ def worker():
                 yes=logits[:,tok.convert_tokens_to_ids('yes')]
                 scores.extend((yes-no).cpu().tolist())
         measured.append({'scores':scores,'seconds':time.monotonic()-start})
-    report={'contract':CONTRACT,'load_seconds':load_seconds,'peak_rss_bytes':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    report={'contract':CONTRACT,'load_seconds':load_seconds,'peak_rss_bytes':peak_rss_bytes(),
             'metal_driver_bytes':torch.mps.driver_allocated_memory() if request['device']=='mps' else 0}
     if request.get('queries'):
         report['results']=measured

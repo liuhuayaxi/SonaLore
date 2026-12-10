@@ -541,6 +541,13 @@ def note_library_router(settings: Any, recordings: Any, *, library: NoteLibrary 
             raise HTTPException(400, "提示词为空，无法复制")
         if len(value) > 100_000:
             raise HTTPException(400, "提示词过长，无法复制")
+        if sys.platform == "win32":
+            from .desktop import copy_text
+            try:
+                await asyncio.to_thread(copy_text, value)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise HTTPException(400, f"系统剪贴板写入失败：{exc}") from exc
+            return {"copied": True, "characters": len(value)}
         if sys.platform != "darwin":
             raise HTTPException(400, "当前系统没有可用的系统剪贴板，请手动复制结果框中的文字")
         try:

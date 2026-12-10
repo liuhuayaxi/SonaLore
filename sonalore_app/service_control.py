@@ -1,6 +1,6 @@
 """Launch the local SonaLore workbench and its course page as one service."""
 import argparse
-import fcntl
+import contextlib
 import json
 import os
 import shlex
@@ -14,6 +14,7 @@ import uuid
 
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT, ROOT
+from .platform_support import KILL_SIGNAL, WINDOWS, background_service_options, exclusive_lock
 
 PORT = int(os.getenv('SONALORE_PORT', '8765'))
 BASE_URL = f'http://127.0.0.1:{PORT}'
@@ -93,8 +94,24 @@ def request(name, path, method='GET', token=None, timeout=3):
         return json.load(response)
 
 
+def _windows_process_snapshot():
+    import psutil
+    rows = {}
+    for process in psutil.process_iter(['pid', 'ppid', 'status', 'create_time', 'cmdline', 'exe']):
+        info = process.info
+        argv = info.get('cmdline') or []
+        rows[info['pid']] = {'parent': info.get('ppid') or 0,
+                             'state': 'Z' if info.get('status') == psutil.STATUS_ZOMBIE else 'S',
+                             'started': f"{info.get('create_time') or 0:.3f}",
+                             'command': subprocess.list2cmdline(argv), 'argv': argv,
+                             'exe': info.get('exe') or ''}
+    return rows
+
+
 def process_snapshot():
     """OS evidence remains available even when the HTTP event loop is stuck."""
+    if WINDOWS:
+        return _windows_process_snapshot()
     # lstart follows the caller's locale ("日 11月/29 …" in a Chinese
     # terminal); the saved identity is always the C-locale form.
     output = subprocess.check_output(
@@ -115,6 +132,11 @@ def _same_python_runtime(command_path):
     expected = os.path.realpath(sys.executable)
     if actual == expected:
         return True
+    if WINDOWS:
+        # A Windows venv python.exe is a launcher; the server runs as its
+        # child under the base interpreter.
+        base = getattr(sys, '_base_executable', sys.executable)
+        return os.path.normcase(actual) in {os.path.normcase(expected), os.path.normcase(os.path.realpath(base))}
     marker = '/Python.framework/Versions/'
     if marker not in actual or marker not in expected:
         return False
@@ -130,12 +152,18 @@ def owned_process(saved, snapshot):
         return False
     if not token or (saved.get('started') and saved['started'] != row['started']):
         raise RuntimeError('服务进程标识已变化，已拒绝停止其他程序')
-    # ps prints argv as a string without quoting spaces in the executable path.
-    executable, separator, rest = row['command'].rpartition(' -m ')
-    try:
-        arguments = shlex.split(rest) if separator else []
-    except ValueError:
-        arguments = []
+    if 'argv' in row:
+        argv = row['argv']
+        separator = '-m' in argv
+        executable = row.get('exe') or (argv[0] if argv else '')
+        arguments = argv[argv.index('-m') + 1:] if separator else []
+    else:
+        # ps prints argv as a string without quoting spaces in the executable path.
+        executable, separator, rest = row['command'].rpartition(' -m ')
+        try:
+            arguments = shlex.split(rest) if separator else []
+        except ValueError:
+            arguments = []
     expected_tails = {
         (module, 'app:app', '--host', '127.0.0.1', '--port', str(PORT))
         for module in ('uvicorn', 'sonalore_app.server', 'qwen_asr_app.server')
@@ -149,9 +177,14 @@ def owned_process(saved, snapshot):
     if not executable_matches:
         raise RuntimeError('服务进程路径不匹配，已拒绝停止其他程序')
     # Check the launch token without printing environment variables or secrets.
-    environment = subprocess.check_output(
-        ['/bin/ps', 'eww', '-p', str(pid), '-o', 'command='], text=True, timeout=2)
-    if not {f'SONALORE_INSTANCE={token}', f'QWEN_ASR_INSTANCE={token}'}.intersection(environment.split()):
+    if WINDOWS:
+        import psutil
+        variables = psutil.Process(pid).environ()
+        environment = [f'{name}={variables.get(name)}' for name in ('SONALORE_INSTANCE', 'QWEN_ASR_INSTANCE')]
+    else:
+        environment = subprocess.check_output(
+            ['/bin/ps', 'eww', '-p', str(pid), '-o', 'command='], text=True, timeout=2).split()
+    if not {f'SONALORE_INSTANCE={token}', f'QWEN_ASR_INSTANCE={token}'}.intersection(environment):
         raise RuntimeError('服务启动标识不匹配，已拒绝停止未知进程')
     return True
 
@@ -201,7 +234,7 @@ def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
         remaining = alive()
     forced = bool(remaining)
     if remaining:
-        send(remaining, signal.SIGKILL)
+        send(remaining, KILL_SIGNAL)
         deadline = time.monotonic() + 1
         while remaining and time.monotonic() < deadline:
             time.sleep(.05)
@@ -251,6 +284,16 @@ def stop_services(instances):
     print('SonaLore 已停止（超时任务已强制结束）。' if forced else 'SonaLore 已停止。')
 
 
+def launched_by(pid, root):
+    """The server is the launched process, or on Windows the venv launcher's child."""
+    if pid == root:
+        return True
+    if not WINDOWS or not isinstance(pid, int):
+        return False
+    row = process_snapshot().get(pid)
+    return bool(row) and row['parent'] == root
+
+
 def health(name):
     try:
         return request(name, '/api/health' if name == 'workbench' else '/api/status')
@@ -264,10 +307,10 @@ def main():
     args = parser.parse_args()
     run = PRIVATE_ROOT / 'services'
     run.mkdir(parents=True, exist_ok=True)
-    with (run / 'controller.lock').open('a') as lock:
+    with contextlib.ExitStack() as stack:
         # A stuck start/controller must not hold the stop action hostage.
         if args.action != 'stop':
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            stack.enter_context(exclusive_lock(run / 'controller.lock'))
         path = run / 'instances.json'
         try:
             instances = json.loads(path.read_text())
@@ -309,7 +352,8 @@ def main():
             else:
                 with (ROOT / 'server.log').open('ab') as output:
                     process = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                               stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+                                               stdout=output, stderr=subprocess.STDOUT,
+                                               **background_service_options())
             started = process_snapshot().get(process.pid, {}).get('started')
             instances = {name: {'pid': process.pid, 'token': token, 'started': started} for name in ENDPOINTS}
             atomic_json(path, instances)
@@ -317,12 +361,17 @@ def main():
                 if process.poll() is not None:
                     raise RuntimeError('SonaLore 启动失败，请查看 server.log')
                 current = {name: health(name) for name in ENDPOINTS}
-                if all(value and value.get('instance') == token and value.get('pid') == process.pid
+                if all(value and value.get('instance') == token and launched_by(value.get('pid'), process.pid)
                        for value in current.values()):
                     break
                 time.sleep(.25)
             else:
                 raise RuntimeError('SonaLore 启动超时，请查看 server.log')
+            server_pid = current['workbench']['pid']
+            if server_pid != process.pid:
+                started = process_snapshot().get(server_pid, {}).get('started')
+                instances = {name: {'pid': server_pid, 'token': token, 'started': started} for name in ENDPOINTS}
+                atomic_json(path, instances)
             print('SonaLore 已就绪（工作台和课程回放共用一个端口）。')
             return
         stop_services(instances)
