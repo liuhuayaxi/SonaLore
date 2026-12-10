@@ -1,6 +1,7 @@
 ﻿# SonaLore launcher for Windows. Double-click start_sonalore.bat, or run:
 #   powershell -ExecutionPolicy Bypass -File start_sonalore.ps1
-$ErrorActionPreference = 'Stop'
+# Windows PowerShell turns native stderr into errors under 'Stop'; exit codes are checked instead.
+$ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
