@@ -330,16 +330,20 @@ button.annot-quote:hover {color:var(--ink);}
 #note-body .annot-note .annot-card-body {overflow:visible;}
 
 /* Image affordance ---------------------------------------------------------- */
+.annot-image-actions {
+  position:absolute;z-index:2;translate:-100% 0;display:inline-flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px;
+  width:max-content;max-width:calc(100% - 20px);
+  opacity:0;transition:opacity var(--dur-1) ease;
+}
 .annot-image-ask {
-  position:absolute;z-index:2;translate:-100% 0;display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:999px;cursor:pointer;
-  width:max-content;max-width:calc(100% - 20px);white-space:nowrap;
+  display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:0;border-radius:999px;cursor:pointer;text-decoration:none;
+  width:max-content;max-width:100%;white-space:nowrap;
   font:500 13.5px/1 var(--annot-font);letter-spacing:0;color:var(--ink);background:var(--annot-glass);box-shadow:var(--annot-glass-shadow);
   -webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5);
-  opacity:0;transition:opacity var(--dur-1) ease;
 }
 .annot-image-ask .ui-icon {flex:none;width:15px;height:15px;}
 .annot-image-ask > span {min-width:0;overflow:hidden;text-overflow:ellipsis;}
-[data-block-id]:hover > .annot-image-ask,.annot-image-ask:focus-visible {opacity:1;}
+[data-block-id]:hover > .annot-image-actions,.annot-image-actions:focus-within {opacity:1;}
 @media(hover:hover) and (pointer:fine) {
   .annot-image-ask:hover {
     background:radial-gradient(90px circle at var(--lg-x,50%) var(--lg-y,0%),var(--matte-glass-bloom),transparent),var(--annot-glass);
