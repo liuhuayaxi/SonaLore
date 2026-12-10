@@ -15,6 +15,7 @@ import json
 import mimetypes
 import os
 import re
+import sys
 import secrets
 import stat
 import tempfile
@@ -78,6 +79,10 @@ def stamp(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
         raise DriveError("文件不再是普通文件，请重新扫描")
+    if sys.platform == "win32":
+        # Windows fills os.stat and os.fstat from different APIs; compare like with like.
+        with path.open("rb") as handle:
+            info = os.fstat(handle.fileno())
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
@@ -150,7 +155,7 @@ def inventory(settings, recordings, notes, options):
     if options["notes"]:
         for note in notes.notes():
             path = Path(note["path"]).absolute()
-            if path.is_relative_to(root) or not path.exists():
+            if not path.exists() or path.resolve().is_relative_to(root):
                 continue
             ident = hashlib.sha256(str(path).encode()).hexdigest()[:12]
             add(path, f"外部笔记/{ident}/{path.name}", path.parent)
