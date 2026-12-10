@@ -21,16 +21,16 @@ try {
   Write-Host '╰──────────────────────────────────────╯'
 
   $ready = $false
-  if (Test-Path $Python) {
+  if (Test-Path -LiteralPath $Python) {
     & $Python (Join-Path $Root 'scripts\check_environment.py') *> $null
     $ready = ($LASTEXITCODE -eq 0)
   }
   if (-not $ready) {
     Say '首次运行：正在创建独立 Python 环境…'
     $Uv = if ($env:SONALORE_UV) { $env:SONALORE_UV } else { (Get-Command uv -ErrorAction SilentlyContinue).Source }
-    if (-not $Uv -and (Test-Path "$HOME\.local\bin\uv.exe")) { $Uv = "$HOME\.local\bin\uv.exe" }
+    if (-not $Uv -and (Test-Path -LiteralPath "$HOME\.local\bin\uv.exe")) { $Uv = "$HOME\.local\bin\uv.exe" }
     if (-not $Uv) { throw '未找到 uv。请先安装：https://docs.astral.sh/uv/' }
-    if (-not (Test-Path $Python)) { & $Uv venv --python 3.12 .venv; if ($LASTEXITCODE) { throw 'uv venv 失败' } }
+    if (-not (Test-Path -LiteralPath $Python)) { & $Uv venv --python 3.12 .venv; if ($LASTEXITCODE) { throw 'uv venv 失败' } }
     $Requirements = & $Python -m sonalore_app.model_setup requirements
     # The CUDA PyTorch wheels come from the PyTorch index named in the lock.
     & $Uv pip install --python $Python --index-strategy unsafe-best-match -r $Requirements
