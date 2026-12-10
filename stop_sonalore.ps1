@@ -5,7 +5,7 @@ Set-Location $Root
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
-if (-not (Test-Path $Python)) {
+if (-not (Test-Path -LiteralPath $Python)) {
   Write-Host '未找到 .venv，SonaLore 可能尚未安装；请先运行 start_sonalore.bat。'
   exit 1
 }
