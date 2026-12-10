@@ -30,10 +30,13 @@ export function groupTasks(tasks) {
   }
   return [...groups.values()];
 }
+// Local ASR runs on the Mac (MLX) or, on Windows, on this PC's NVIDIA GPU.
+const WINDOWS = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent || '');
+const LOCAL = WINDOWS ? '本机' : 'Mac';
 export function recognitionText(health, inference = {}) {
-  const strategy = {local:'本机识别', remote_only:'仅远程，不自动回退', remote_preferred:'远程确认未接受时使用 Mac'}[health.asr_provider] || '策略待确认';
-  const actual = {remote:'Windows 远程', local:'Mac 本机'}[inference?.provider];
-  return `识别来源：${actual || '待确认（尚无推理回执）'}${inference?.fallback ? ' · 已回退 Mac' : ''} · 当前状态：本地服务已连接${health.asr_provider !== 'local' ? '，远程连接未验证' : ''} · 失败策略：${strategy}`;
+  const strategy = {local:'本机识别', remote_only:'仅远程，不自动回退', remote_preferred:`远程确认未接受时使用 ${LOCAL}`}[health.asr_provider] || '策略待确认';
+  const actual = {remote:'Windows 远程', local:WINDOWS ? '本机 NVIDIA GPU' : 'Mac 本机'}[inference?.provider];
+  return `识别来源：${actual || '待确认（尚无推理回执）'}${inference?.fallback ? ` · 已回退 ${LOCAL}` : ''} · 当前状态：本地服务已连接${health.asr_provider !== 'local' ? '，远程连接未验证' : ''} · 失败策略：${strategy}`;
 }
 export function recordStages(record, tasks = []) {
   const note = record.ai_note_summary?.summary || record.has_ai_summary;
