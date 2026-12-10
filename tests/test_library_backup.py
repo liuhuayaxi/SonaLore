@@ -1,5 +1,6 @@
 from tests import isolation  # noqa: F401
 
+import os
 import asyncio
 import hashlib
 import io
@@ -69,7 +70,8 @@ class BackupContentsTests(unittest.TestCase):
                 self.assertEqual(result['file_count'], len(manifest['files']))
                 for item in manifest['files']:
                     self.assertEqual(item['sha256'], hashlib.sha256(archive.read(item['path'])).hexdigest())
-            self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual(destination.stat().st_mode & 0o777, 0o600)
 
     def test_changed_source_never_produces_a_successful_zip(self):
         with tempfile.TemporaryDirectory() as raw:

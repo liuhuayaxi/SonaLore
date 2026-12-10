@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import plistlib
+import re
 import shutil
 from pathlib import Path
 from .durable import atomic_bytes, atomic_json
@@ -91,9 +92,10 @@ def _rewrite_paths(root: Path, old: str, new: str, conflicts: set[str]) -> bool:
         if isinstance(value, str):
             if value == old:
                 return new
-            subpath = value.removeprefix(old + '/')
-            if subpath != value and subpath.split('/', 1)[0] not in conflicts:
-                return new + '/' + subpath
+            for separator in dict.fromkeys(('/', os.sep)):
+                subpath = value.removeprefix(old + separator)
+                if subpath != value and re.split(r'[\\/]', subpath, maxsplit=1)[0] not in conflicts:
+                    return new + separator + subpath
         return value
 
     def walk_error(error):

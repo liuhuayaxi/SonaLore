@@ -65,6 +65,7 @@ truststore==0.10.4
 typer==0.27.2
 typing-extensions==4.16.0
 typing-inspection==0.4.4
+tzdata==2026.6 ; sys_platform == "win32"
 uvicorn==0.52.4
 uvloop==0.22.1 ; sys_platform != "win32"
 watchfiles==1.2.0

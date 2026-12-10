@@ -35,7 +35,8 @@ class StandbyStateTests(unittest.TestCase):
         self.assertEqual((folder/(key+'.body')).read_bytes(),body)
         entry=json.loads((folder/(key+'.json')).read_text())
         self.assertNotIn('synthetic-secret',json.dumps(entry))
-        self.assertEqual(folder.stat().st_mode&0o777,0o700)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual(folder.stat().st_mode&0o777,0o700)
         self.assertFalse(standby.save_response(url,200,[('Content-Encoding','gzip')],
                                               gzip.compress(b'x'*(2*1024*1024+1))))
 

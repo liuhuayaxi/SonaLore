@@ -207,8 +207,10 @@ class DriveTests(unittest.IsolatedAsyncioTestCase):
         public = json.dumps(self.manager.public())
         for secret in ('synthetic-access', 'synthetic-refresh', 'synthetic-secret', 'upload_id'):
             self.assertNotIn(secret, public)
-        self.assertEqual(self.manager.path.stat().st_mode & 0o777, 0o600)
-        self.assertEqual(self.manager.directory.stat().st_mode & 0o777, 0o700)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual(self.manager.path.stat().st_mode & 0o777, 0o600)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual(self.manager.directory.stat().st_mode & 0o777, 0o700)
 
     async def test_lost_chunk_and_completion_resume_without_duplicates(self):
         self.connect()

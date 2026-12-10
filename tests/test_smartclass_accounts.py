@@ -1,5 +1,6 @@
 from tests import isolation
 
+import os
 import asyncio
 import json
 import tempfile
@@ -49,7 +50,8 @@ class AccountSwitchTests(unittest.IsolatedAsyncioTestCase):
         accounts = SavedAccounts(self.root)
         self.assertEqual(accounts.credentials(), ('B', 'second-secret'))
         self.assertEqual(accounts.credentials('A'), ('A', 'old-secret'))
-        self.assertEqual(accounts.path.stat().st_mode & 0o777, 0o600)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual(accounts.path.stat().st_mode & 0o777, 0o600)
         view = await service.get_status()
         self.assertEqual([a['username'] for a in view['saved_accounts']], ['A', 'B'])
         self.assertNotIn('secret', json.dumps(view))

@@ -3,6 +3,7 @@ try:
 except ImportError:
     import isolation  # noqa: F401
 
+import os
 import asyncio
 import copy
 import json
@@ -156,7 +157,8 @@ class ClassroomIntelligenceTests(unittest.IsolatedAsyncioTestCase):
         # Immediate atomic save: verify file exists on disk
         notes_file = self.record.directory / 'classroom-notes.json'
         self.assertTrue(notes_file.exists())
-        self.assertEqual(notes_file.stat().st_mode & 0o777, 0o600)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual(notes_file.stat().st_mode & 0o777, 0o600)
         saved = json.loads(notes_file.read_text(encoding='utf-8'))
         self.assertEqual(len(saved['notes']), 1)
         self.assertEqual(saved['notes'][0]['id'], note_curr['id'])

@@ -12,7 +12,8 @@ PLATFORM_MARKERS = {
     'mlx-metal': 'sys_platform == "darwin"',
     'uvloop': 'sys_platform != "win32"',
 }
-WINDOWS_ONLY = {'colorama': '0.4.6'}
+# Windows has no system zoneinfo database.
+WINDOWS_ONLY = {'colorama': '0.4.6', 'tzdata': '2026.6'}
 
 
 def capture(include_model=True):

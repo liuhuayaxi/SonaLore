@@ -26,6 +26,7 @@ class ModelLaunchPolicyTests(unittest.TestCase):
                 folder=root/'custom-model';folder.mkdir();(folder/'model.safetensors.index.json').write_text('{}')
                 self.assertTrue(model_setup.prepare_model(Mock(side_effect=AssertionError('already ready')))['ready'])
 
+    @unittest.skipIf(os.name == 'nt', 'start_sonalore.command is the macOS launcher')
     def test_actual_shell_launcher_with_fake_dependencies_never_downloads(self):
         source=Path(__file__).resolve().parents[1]/'start_sonalore.command'
         for fresh in (False,True):
