@@ -66,3 +66,19 @@
 @media (max-width:640px){
   .pv-title,.pv-range,.pv-note{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
+
+/* A page zoomed wider than the window scrolls the document sideways: the body
+   grows to fit it so the left edge stays reachable and the scrollbar stays in
+   the window, and the toolbar is pinned to the window's width. */
+html{container-type:inline-size}
+body{inline-size:max-content;min-inline-size:100%}
+.pv-bar{left:var(--tb-gap,0px);inline-size:calc(100cqi - 2 * var(--tb-gap,0px))}
+.pv-pages{align-items:safe center}
+/* Touch screens pan the visual viewport instead, which would carry the toolbar
+   away, so there the pages scroll sideways inside the stage. */
+@media (hover:none) and (pointer:coarse){
+  body{inline-size:auto;min-inline-size:0}
+  .pv-stage{overflow-x:auto;overscroll-behavior-x:contain}
+  .pv-pages{inline-size:max-content;min-inline-size:100%}
+}
+@media print{body{inline-size:auto}.pv-bar{inline-size:auto}.pv-stage{overflow:visible}}

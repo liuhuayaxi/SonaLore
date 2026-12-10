@@ -35,6 +35,7 @@ const SVG = {
   send: '<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 15.5v-11M5.5 9 10 4.5 14.5 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   spark: '<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.8l1.6 4.4 4.6 1.6-4.6 1.6L10 14.8l-1.6-4.4-4.6-1.6 4.6-1.6z" fill="currentColor"/><path d="M15.4 13.2l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor" opacity=".6"/></svg>',
   pin: '<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 17s5-4.6 5-8.6A5 5 0 0 0 5 8.4C5 12.4 10 17 10 17z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="10" cy="8.4" r="1.8" fill="currentColor"/></svg>',
+  courseware: '<svg class="ui-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M11 4.5h4.5V9M15.2 4.8 9 11M13.5 11.5v3a1.5 1.5 0 0 1-1.5 1.5h-6A1.5 1.5 0 0 1 4.5 14.5v-6A1.5 1.5 0 0 1 6 7h3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const el = (tag, cls = "", html = "") => { const n = document.createElement(tag); if (cls) n.className = cls; if (html) n.innerHTML = html; return n; };
@@ -70,7 +71,7 @@ export function plainQuote(value) {
 }
 const timeLabel = (ms) => new Date(ms).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-export function initAnnotations({ root, shell, getContext, knownNote, materialHref, toast, openNote, tools }) {
+export function initAnnotations({ root, shell, getContext, knownNote, materialHref, getImageCourseware, toast, openNote, tools }) {
   const state = {
     meta: null, doc: null, model: null, byId: new Map(), list: [], related: [], epoch: 0,
     openCards: new Set(), scrollEnd: new Set(), groupOpen: "", relocating: null, pendingOpen: "", lastFetch: 0, user: "", mode: "margin",
@@ -1799,20 +1800,33 @@ export function initAnnotations({ root, shell, getContext, knownNote, materialHr
   }
 
   // -------------------------------------------------------------- whole blocks
-  // Images cannot be text-selected: hovering one offers the same toolbar.
-  let imageButton = null;
+  // Images cannot be text-selected: hovering one offers courseware jump + ask toolbar.
+  let imageActions = null;
   root.addEventListener("pointerover", (e) => {
     const img = e.target.closest?.("img.note-image");
     if (practice || !img || !state.meta || matchMedia("(pointer: coarse)").matches) return;
     const target = img.closest("[data-block-id]");
     if (!target) return;
-    imageButton?.remove();
-    imageButton = el("button", "annot-image-ask", `${ICON("ai")}<span>问这幅图</span>`);
-    imageButton.type = "button";
-    imageButton.dataset.annotUi = "";
+    imageActions?.remove();
+    imageActions = el("div", "annot-image-actions");
+    imageActions.dataset.annotUi = "";
     const box = img.getBoundingClientRect(), base = target.getBoundingClientRect();
-    imageButton.style.cssText = `top:${box.top - base.top + 10}px;left:${box.right - base.left - 10}px`;
-    imageButton.onclick = (event) => {
+    imageActions.style.cssText = `top:${box.top - base.top + 10}px;left:${box.right - base.left - 10}px`;
+    const courseware = getImageCourseware?.(img, target);
+    if (courseware?.href) {
+      const jump = el("a", "annot-image-ask annot-image-courseware", `${SVG.courseware}<span>${esc(courseware.label || "对应课件")}</span>`);
+      jump.href = courseware.href;
+      jump.target = "_blank";
+      jump.rel = "noopener noreferrer";
+      jump.title = courseware.title || courseware.label || "在新页面打开对应课件";
+      jump.dataset.annotUi = "";
+      jump.onclick = (event) => event.stopPropagation();
+      imageActions.append(jump);
+    }
+    const ask = el("button", "annot-image-ask", `${ICON("ai")}<span>问这幅图</span>`);
+    ask.type = "button";
+    ask.dataset.annotUi = "";
+    ask.onclick = (event) => {
       event.stopPropagation();
       const block = state.byId.get(target.dataset.blockId);
       const sha = (/([a-f0-9]{64})\.png/.exec(img.getAttribute("src") || "") || [])[1];
@@ -1821,10 +1835,11 @@ export function initAnnotations({ root, shell, getContext, knownNote, materialHr
       snapshot = { anchor: makeAnchor(state.model, block, 0, block.text.length, { kind: "image", target: src }), image: img };
       showToolbar();
     };
+    imageActions.append(ask);
     target.style.position ||= "relative";
-    target.append(imageButton);
+    target.append(imageActions);
   });
-  root.addEventListener("pointerleave", () => { setTimeout(() => { if (imageButton && !imageButton.matches(":hover")) { imageButton.remove(); imageButton = null; } }, 400); });
+  root.addEventListener("pointerleave", () => { setTimeout(() => { if (imageActions && !imageActions.matches(":hover")) { imageActions.remove(); imageActions = null; } }, 400); });
 
   // Prefer opening an annotation when it shares a range with a highlight.
   function hitAt(x, y, target) {
@@ -2082,6 +2097,7 @@ export function initAnnotations({ root, shell, getContext, knownNote, materialHr
     }
     restoreInlineScroll = false;
     state.epoch++;
+    imageActions?.remove(); imageActions = null;
     markNotice?.remove(); markNotice = null;
     cancelAnimationFrame(selectionPaintFrame); selectionPaintFrame = 0;
     clearTimeout(selectionTimer); selectionTimer = 0;
