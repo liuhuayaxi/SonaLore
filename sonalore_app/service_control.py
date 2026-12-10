@@ -14,7 +14,8 @@ import uuid
 
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT, ROOT
-from .platform_support import KILL_SIGNAL, WINDOWS, background_service_options, exclusive_lock
+from .platform_support import (KILL_SIGNAL, WINDOWS, background_service_options, exclusive_lock,
+                               request_console_break)
 
 PORT = int(os.getenv('SONALORE_PORT', '8765'))
 BASE_URL = f'http://127.0.0.1:{PORT}'
@@ -226,7 +227,9 @@ def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
             except ProcessLookupError:
                 pass
     # Signal immediately; neither API readiness nor running work is a veto.
-    send(alive(), signal.SIGTERM)
+    # On Windows SIGTERM is TerminateProcess, so ask the server's console first.
+    if not (WINDOWS and any(request_console_break(pid) for pid in alive() & set(roots))):
+        send(alive(), signal.SIGTERM)
     deadline = time.monotonic() + grace_seconds
     remaining = alive()
     while remaining and time.monotonic() < deadline:
