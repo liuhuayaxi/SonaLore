@@ -21,7 +21,7 @@ from sonalore_app.remote_operations import ResultNeedsRepair, mark_local_fallbac
 from sonalore_app.storage import RecordingRecord
 
 
-def synthetic_model_worker(model_path, requests, results):
+def synthetic_model_worker(model_path, requests, results, backend='mlx'):
     """Only the heavyweight MLX implementation is replaced; IPC is real."""
     results.put({'type': 'ready'})
     while True:

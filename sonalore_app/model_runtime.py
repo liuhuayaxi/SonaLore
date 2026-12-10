@@ -17,16 +17,54 @@ from .settings import SAMPLE_RATE, normalize_asr_params
 np = lazy_module("numpy")
 
 
-def model_worker_main(model_path: str, requests: Any, results: Any) -> None:
-    """Own MLX and all model memory in a disposable child process."""
-    try:
-        from mlx_audio.stt import load
+def _load_mlx(model_path: str):
+    from mlx_audio.stt import load
 
+    model = load(model_path, lazy=False)
+
+    def generate(audio, language, context, asr_params):
+        generated = model.generate(audio, language=language, system_prompt=context or None, **asr_params)
+        detected = generated.language
+        if isinstance(detected, list):
+            detected = detected[0] if detected else ""
+        return generated.text, detected
+
+    return generate, None
+
+
+def _load_cuda(model_path: str):
+    import torch
+    from qwen_asr import Qwen3ASRModel
+    from qwen_asr.inference.utils import SUPPORTED_LANGUAGES, normalize_language_name
+
+    if not torch.cuda.is_available():
+        raise RuntimeError("未检测到可用的 NVIDIA 显卡（CUDA）；请安装最新的 NVIDIA 驱动，或在设置中改用云端转写")
+    # Turing and older GPUs have no fast BF16; FP16 keeps them on the GPU.
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    model = Qwen3ASRModel.from_pretrained(model_path, dtype=dtype, device_map="cuda:0",
+                                          max_inference_batch_size=1)
+    precision = "BF16" if dtype == torch.bfloat16 else "FP16"
+    device = f"{torch.cuda.get_device_name(0)} (CUDA · {precision})"
+
+    def generate(audio, language, context, asr_params):
+        # The Transformers backend decodes greedily; only the token budget applies.
+        model.max_new_tokens = asr_params["max_tokens"]
+        language = normalize_language_name(language) if language else None
+        result = model.transcribe(audio=(audio, SAMPLE_RATE), context=context or "",
+                                  language=language if language in SUPPORTED_LANGUAGES else None)[0]
+        return result.text, result.language
+
+    return generate, device
+
+
+def model_worker_main(model_path: str, requests: Any, results: Any, backend: str = "mlx") -> None:
+    """Own the ASR runtime and all model memory in a disposable child process."""
+    try:
         print(f"Qwen 子进程正在加载 {model_path}…", flush=True)
         from .local_compute import metal_lease
         with metal_lease(realtime=True, timeout=180):
-            model = load(model_path, lazy=False)
-        results.put({"type": "ready"})
+            generate, device = (_load_cuda if backend == "cuda" else _load_mlx)(model_path)
+        results.put({"type": "ready", "device": device})
     except Exception as exc:
         results.put({"type": "load_error", "message": str(exc)})
         return
@@ -40,20 +78,17 @@ def model_worker_main(model_path: str, requests: Any, results: Any) -> None:
             asr_params = normalize_asr_params(
                 request.get("asr_params"), int(request.get("max_tokens", 384))
             )
-            generated = model.generate(
+            text, detected = generate(
                 np.asarray(request["audio"], dtype=np.float32),
-                language=request.get("language"),
-                system_prompt=request.get("context") or None,
-                **asr_params,
+                request.get("language"),
+                request.get("context"),
+                asr_params,
             )
-            detected = generated.language
-            if isinstance(detected, list):
-                detected = detected[0] if detected else ""
             results.put(
                 {
                     "type": "result",
                     "id": request_id,
-                    "text": generated.text.strip(),
+                    "text": text.strip(),
                     "language": str(detected or ""),
                 }
             )
@@ -70,7 +105,9 @@ class ModelManager:
         self.next_request_id = 1
         self.status = "idle"
         self.detail = "Qwen3-ASR 已待命 · 点击转写时按需加载"
-        self.device = "Apple Silicon GPU (MLX · BF16)"
+        from .model_setup import asr_backend, backend_info
+        self.backend = asr_backend()
+        self.device = backend_info()["label"]
         self.load_seconds: float | None = None
         self.infer_lock = asyncio.Lock()
         self.scheduler = PriorityGate()
@@ -143,9 +180,9 @@ class ModelManager:
         self.result_queue = context.Queue(maxsize=2)
         self.worker = context.Process(
             target=model_worker_main,
-            args=(str(self.model_path), self.request_queue, self.result_queue),
+            args=(str(self.model_path), self.request_queue, self.result_queue, self.backend),
             daemon=True,
-            name="sonalore-mlx-worker",
+            name=f"sonalore-{self.backend}-worker",
         )
         self.worker.start()
         try:
@@ -156,6 +193,8 @@ class ModelManager:
         if message.get("type") != "ready":
             self._stop_worker_sync()
             raise RuntimeError(str(message.get("message") or "模型子进程加载失败"))
+        if message.get("device"):
+            self.device = message["device"]
 
     def _stop_worker_sync(self) -> None:
         worker = self.worker
@@ -347,8 +386,10 @@ class ModelManager:
             audio, language, context, max_tokens, asr_params, timeout_seconds, priority, metrics, is_current,
         )
         if metrics is not None:
+            from .model_setup import BACKENDS
+            info = BACKENDS[self.backend]
             metrics.update(provider='local', fallback=False, config_snapshot=local_settings(),
-                model='Qwen3-ASR-1.7B-MLX-bf16', dtype='bfloat16', device='Apple Silicon MLX',
+                model=info['model'], dtype='bfloat16', device=info['device'],
                 gpu_verification='unknown')
         return result
 

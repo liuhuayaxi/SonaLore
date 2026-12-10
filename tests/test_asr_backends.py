@@ -1,0 +1,105 @@
+from tests import isolation  # noqa: F401
+
+import os
+import sys
+import types
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from sonalore_app import model_runtime, model_setup
+
+
+class BackendSelectionTests(unittest.TestCase):
+    def test_platform_defaults_and_override(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('SONALORE_ASR_BACKEND', None)
+            with patch.object(model_setup.sys, 'platform', 'darwin'):
+                self.assertEqual(model_setup.asr_backend(), 'mlx')
+                self.assertTrue(str(model_setup.model_path()).endswith('Qwen3-ASR-1.7B-MLX-bf16'))
+                self.assertEqual(model_setup.requirements_path().name, 'requirements.lock')
+            with patch.object(model_setup.sys, 'platform', 'win32'):
+                self.assertEqual(model_setup.asr_backend(), 'cuda')
+                self.assertTrue(str(model_setup.model_path()).endswith('Qwen3-ASR-1.7B'))
+                self.assertEqual(model_setup.requirements_path().name, 'requirements-windows.lock')
+        with patch.dict(os.environ, {'SONALORE_ASR_BACKEND': 'tpu'}):
+            with self.assertRaises(ValueError):
+                model_setup.asr_backend()
+
+    def test_cuda_downloads_the_transformers_checkpoint(self):
+        calls = []
+        with patch.dict(os.environ, {'SONALORE_ASR_BACKEND': 'cuda', 'SONALORE_MODEL_PATH': '/nonexistent/asr'}):
+            with self.assertRaises(OSError):
+                model_setup.prepare_model(lambda **kw: (calls.append(kw), (_ for _ in ()).throw(OSError('offline'))))
+        self.assertEqual(calls[0]['repo_id'], 'Qwen/Qwen3-ASR-1.7B')
+
+    def test_windows_lock_pins_cuda_runtime(self):
+        lines = model_setup.ROOT.joinpath('requirements-windows.lock').read_text().splitlines()
+        pins = dict(line.split('==', 1) for line in lines if '==' in line and not line.startswith('#'))
+        self.assertTrue(pins['torch'].endswith('+cu128'))
+        self.assertIn('qwen-asr', pins)
+        self.assertNotIn('mlx-audio', pins)
+        self.assertNotIn('uvloop', pins)
+
+
+class CudaWorkerTests(unittest.TestCase):
+    def fake_runtime(self, *, cuda=True, bf16=True):
+        calls = {}
+        torch = types.SimpleNamespace(bfloat16='bf16', float16='fp16')
+        torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, is_bf16_supported=lambda: bf16,
+                                           get_device_name=lambda index: 'NVIDIA GeForce RTX 4070')
+
+        class Model:
+            max_new_tokens = 512
+
+            @classmethod
+            def from_pretrained(cls, path, **kwargs):
+                calls['load'] = (path, kwargs)
+                return cls()
+
+            def transcribe(self, audio, context, language):
+                calls['transcribe'] = (audio, context, language, self.max_new_tokens)
+                return [types.SimpleNamespace(text=' 你好 ', language='Chinese')]
+
+        qwen = types.ModuleType('qwen_asr')
+        qwen.Qwen3ASRModel = Model
+        utils = types.ModuleType('qwen_asr.inference.utils')
+        utils.SUPPORTED_LANGUAGES = ['Chinese', 'English']
+        utils.normalize_language_name = lambda value: value[:1].upper() + value[1:].lower()
+        modules = {'torch': torch, 'qwen_asr': qwen, 'qwen_asr.inference': types.ModuleType('qwen_asr.inference'),
+                   'qwen_asr.inference.utils': utils}
+        return modules, calls
+
+    def test_loads_on_gpu_and_maps_request_fields(self):
+        modules, calls = self.fake_runtime()
+        with patch.dict(sys.modules, modules):
+            generate, device = model_runtime._load_cuda('/models/asr')
+            audio = np.zeros(16000, dtype=np.float32)
+            text, language = generate(audio, 'chinese', '课程：信号与系统', {'max_tokens': 300})
+        self.assertEqual(calls['load'][1]['device_map'], 'cuda:0')
+        self.assertEqual(calls['load'][1]['dtype'], 'bf16')
+        self.assertEqual(device, 'NVIDIA GeForce RTX 4070 (CUDA · BF16)')
+        sent_audio, context, sent_language, budget = calls['transcribe']
+        self.assertIs(sent_audio[0], audio)
+        self.assertEqual(sent_audio[1], model_runtime.SAMPLE_RATE)
+        self.assertEqual((context, sent_language, budget), ('课程：信号与系统', 'Chinese', 300))
+        self.assertEqual((text, language), (' 你好 ', 'Chinese'))
+
+    def test_unknown_language_is_auto_detected_and_old_gpus_use_fp16(self):
+        modules, calls = self.fake_runtime(bf16=False)
+        with patch.dict(sys.modules, modules):
+            generate, device = model_runtime._load_cuda('/models/asr')
+            generate(np.zeros(10, dtype=np.float32), 'auto', None, {'max_tokens': 10})
+        self.assertEqual(calls['load'][1]['dtype'], 'fp16')
+        self.assertTrue(device.endswith('(CUDA · FP16)'))
+        self.assertEqual(calls['transcribe'][1:3], ('', None))
+
+    def test_missing_gpu_is_a_clear_load_error(self):
+        modules, _ = self.fake_runtime(cuda=False)
+        with patch.dict(sys.modules, modules), self.assertRaisesRegex(RuntimeError, 'NVIDIA'):
+            model_runtime._load_cuda('/models/asr')
+
+
+if __name__ == '__main__':
+    unittest.main()
