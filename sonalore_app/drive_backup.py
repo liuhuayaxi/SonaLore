@@ -81,8 +81,12 @@ def stamp(path):
         raise DriveError("文件不再是普通文件，请重新扫描")
     if sys.platform == "win32":
         # Windows fills os.stat and os.fstat from different APIs; compare like with like.
-        with path.open("rb") as handle:
-            info = os.fstat(handle.fileno())
+        # An unreadable file keeps its lstat stamp; snapshot then skips only that file.
+        try:
+            with path.open("rb") as handle:
+                info = os.fstat(handle.fileno())
+        except OSError:
+            pass
     return [info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
