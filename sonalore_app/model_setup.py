@@ -1,6 +1,7 @@
 """Shared launch/runtime model policy; downloads are an explicit operation."""
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from .paths import ROOT
@@ -37,6 +38,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['check', 'prepare', 'requirements'])
     args = parser.parse_args()
+    if sys.platform == 'win32':
+        # Without PYTHONUTF8 a redirected stdout uses the ANSI code page, which cannot print Chinese.
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(encoding='utf-8')
     if not os.getenv('SONALORE_DATA_DIR'):
         try:
             from dotenv import load_dotenv

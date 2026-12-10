@@ -201,6 +201,9 @@ async def lifespan(_: FastAPI):
                 await model_manager.close()
                 await close_ai_clients()
 
+from sonalore_app.platform_support import register_web_mime_types
+
+register_web_mime_types()
 app = FastAPI(title="Qwen3-ASR 本地语音工作台", lifespan=lifespan)
 record_operations: set[str] = set()
 summary_jobs: dict[str, dict[str, Any]] = {}
@@ -2122,6 +2125,12 @@ async def update_library_settings(payload: dict[str, Any] = Body(...)) -> dict[s
 @app.get("/api/library/choose-root")
 async def choose_library_root() -> dict[str, Any]:
     """Open the native system folder picker for the local web app."""
+    if sys.platform == "win32":
+        from sonalore_app.desktop import choose_folder
+        selected = await asyncio.to_thread(choose_folder, "选择 SonaLore 资料库位置", app_settings.storage_root)
+        if not selected:
+            return {"cancelled": True}
+        return {"cancelled": False, "storage_root": str(Path(selected).expanduser().resolve())}
     if sys.platform != "darwin":
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生文件夹选择器，请直接填写绝对路径")
     default_path = str(app_settings.storage_root).replace('\\', '\\\\').replace('"', '\\"')
@@ -2150,7 +2159,11 @@ def _pdf_ai_job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
 
 @app.get("/api/pdf-ai/choose-files")
 async def choose_pdf_ai_files() -> dict[str, Any]:
-    """Open Finder's native PDF picker for this local macOS application."""
+    """Open the native PDF picker (Finder on macOS, Explorer on Windows)."""
+    if sys.platform == "win32":
+        from sonalore_app.desktop import choose_pdf_files
+        paths = await asyncio.to_thread(choose_pdf_files, "选择需要生成 AI 友好版本的 PDF")
+        return {"cancelled": not paths, "paths": paths}
     if sys.platform != "darwin":
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生 PDF 选择器")
     script = """

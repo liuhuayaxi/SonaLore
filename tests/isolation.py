@@ -15,18 +15,34 @@ for key in tuple(os.environ):
 atexit.register(_root.cleanup)
 
 import socket
+import threading
 _connect = socket.socket.connect
 _connect_ex = socket.socket.connect_ex
+_socketpair = socket.socketpair
+_pairing = threading.local()
+
+def _blocked(sock):
+    return sock.family in (socket.AF_INET, socket.AF_INET6) and not getattr(_pairing, "active", False)
 
 def _isolated_connect(sock, address):
-    if sock.family in (socket.AF_INET, socket.AF_INET6):
+    if _blocked(sock):
         raise RuntimeError("Tests must mock network access; real accounts are isolated")
     return _connect(sock, address)
 
 def _isolated_connect_ex(sock, address):
-    if sock.family in (socket.AF_INET, socket.AF_INET6):
+    if _blocked(sock):
         raise RuntimeError("Tests must mock network access; real accounts are isolated")
     return _connect_ex(sock, address)
+
+def _isolated_socketpair(*args, **kwargs):
+    # Windows builds socketpair (used by every asyncio loop) from a loopback TCP connect.
+    _pairing.active = True
+    try:
+        return _socketpair(*args, **kwargs)
+    finally:
+        _pairing.active = False
+
+socket.socketpair = _isolated_socketpair
 
 socket.socket.connect = _isolated_connect
 socket.socket.connect_ex = _isolated_connect_ex

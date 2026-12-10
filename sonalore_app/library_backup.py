@@ -75,6 +75,14 @@ def _stamp(path):
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
 
 
+def link_target(path):
+    """Windows reports extended-length targets; keep the form a user would type."""
+    target = os.readlink(path)
+    if target.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + target[8:]
+    return target.removeprefix("\\\\?\\")
+
+
 def inventory(sources: list[BackupSource]):
     entries = []
     for source in sources:
@@ -138,7 +146,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                 info.external_attr = mode << 16
                 digest = hashlib.sha256()
                 if stat.S_ISLNK(mode):
-                    payload = os.readlink(path).encode("utf-8")
+                    payload = link_target(path).encode("utf-8")
                     archive.writestr(info, payload)
                     digest.update(payload)
                 else:

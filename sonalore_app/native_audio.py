@@ -8,6 +8,7 @@ import subprocess
 import sys
 from typing import Any
 from .lazy import lazy_module
+from .platform_support import open_shared_descriptor, release_shared_descriptor, share_descriptor
 from .settings import SAMPLE_RATE
 
 np = lazy_module('numpy')
@@ -20,13 +21,16 @@ def audio_operation(operation: str, *, output_fd: int | None = None, **arguments
     if 'destinations' in arguments:
         arguments['destinations'] = [str(Path(p).resolve()) for p in arguments['destinations']]
     request = {'operation': operation, **arguments}
-    inherited = ()
+    options = {}
     if output_fd is not None:
-        request['output_fd'] = output_fd
-        inherited = (output_fd,)
-    result = subprocess.run([sys.executable, '-m', 'sonalore_app.native_audio'],
-        input=json.dumps(request), capture_output=True, text=True, timeout=600,
-        pass_fds=inherited, cwd=Path(__file__).resolve().parent.parent)
+        request['output_fd'], options = share_descriptor(output_fd)
+    try:
+        result = subprocess.run([sys.executable, '-m', 'sonalore_app.native_audio'],
+            input=json.dumps(request), capture_output=True, text=True, timeout=600,
+            cwd=Path(__file__).resolve().parent.parent, **options)
+    finally:
+        if output_fd is not None:
+            release_shared_descriptor(output_fd)
     try:
         response = json.loads(result.stdout)
     except (ValueError, TypeError):
@@ -284,7 +288,7 @@ def _execute(request):
     operation = request['operation']
     source = Path(request['source'])
     if operation == 'decode':
-        return _decode_pcm(source, int(request['output_fd']))
+        return _decode_pcm(source, open_shared_descriptor(request['output_fd']))
     if operation == 'aac':
         return convert_audio_to_aac(source, Path(request['destination']), bit_rate=request['bit_rate'])
     if operation == 'split':

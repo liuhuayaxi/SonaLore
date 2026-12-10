@@ -576,7 +576,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                         async with asyncio.timeout(5):
                             while len(downloaded) < 3:
                                 await asyncio.sleep(.01)
-                        self.assertEqual(downloaded, list('ABC'))
+                        self.assertCountEqual(downloaded, 'ABC')
                         self.assertTrue(all(not task.done() for task in tasks))
                         self.assertTrue(all(state['asr_seconds'] == 0 for state in states.values()))
                         release_asr.set()

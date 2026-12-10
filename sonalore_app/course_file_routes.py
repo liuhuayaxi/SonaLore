@@ -357,8 +357,12 @@ class CourseFileAPI:
             self.guard(request)
             try:
                 _, path = store.file(payload.get("category"), asset_id, payload.get("variant", "original"))
+                if sys.platform == "win32":
+                    from .desktop import copy_file
+                    await asyncio.to_thread(copy_file, path)
+                    return {"copied": True, "name": path.name}
                 if sys.platform != "darwin":
-                    raise ValueError("复制文件到系统剪贴板目前仅支持 Mac；其他设备请下载文件")
+                    raise ValueError("复制文件到系统剪贴板目前仅支持 Mac 和 Windows；其他设备请下载文件")
                 # A bare alias is not a valid clipboard item on macOS and
                 # raises -10006. Finder's clipboard accepts a list of file
                 # aliases and publishes the promised-file flavors that apps
@@ -383,6 +387,10 @@ class CourseFileAPI:
             try:
                 async with self.lock:
                     folder = store.folder(payload.get("category"), create=True)
+                if sys.platform == "win32":
+                    from .desktop import reveal as reveal_folder
+                    await asyncio.to_thread(reveal_folder, folder)
+                    return {"directory": str(folder)}
                 if sys.platform != "darwin":
                     raise ValueError("当前系统请使用显示的课程目录路径")
                 await asyncio.to_thread(subprocess.run, ["/usr/bin/open", str(folder)], check=True, timeout=20)

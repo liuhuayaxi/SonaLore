@@ -272,7 +272,8 @@ class AISecretStoreTests(unittest.TestCase):
             status = store.update({"sentence": "secret-a", "review": "secret-b"}, {"sentence": "https://a.invalid/v1", "review": "https://b.invalid/v1"})
             self.assertTrue(status["sentence"])
             self.assertEqual(store.get("review", "https://b.invalid/v1"), "secret-b")
-            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
             store.clear()
             self.assertFalse(path.exists())
 

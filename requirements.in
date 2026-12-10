@@ -1,4 +1,4 @@
-mlx-audio>=0.5.1,<1
+mlx-audio>=0.5.1,<1 ; sys_platform == "darwin"
 fastapi>=0.115,<1
 uvicorn[standard]>=0.34,<1
 watchfiles>=1,<2

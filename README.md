@@ -107,7 +107,7 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 ## 快速开始
 
-**运行平台** · macOS（Apple Silicon）
+**运行平台** · macOS（Apple Silicon）· Windows 10/11（见下方「Windows」）
 
 安装 [uv](https://docs.astral.sh/uv/)，然后在任意检出目录从源码启动：
 
@@ -130,6 +130,23 @@ Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更新版本。打开「设
 ```
 
 基础录音和本地语音转写不需要 AI API Key。在设置中配置文本 AI 服务即可启用精修、总结和课堂问答；文档识别所需的 MinerU 4 可通过 `scripts/install_mineru4.command` 安装。
+
+<details>
+<summary><b>Windows</b></summary>
+
+需要 Windows 10/11 x64。先安装 [uv](https://docs.astral.sh/uv/getting-started/installation/)，在 PowerShell 中运行 `uv --version` 确认它已在 PATH 中。
+
+```powershell
+git clone https://github.com/liuhuayaxi/SonaLore.git
+cd SonaLore
+.\start_sonalore.bat
+```
+
+也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.12 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
+
+Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接口不可用，MinerU 4 文档识别还没有经过验证，也没有 macOS 的待机省电模式。
+
+</details>
 
 <details>
 <summary><b>停止服务与升级配置</b></summary>

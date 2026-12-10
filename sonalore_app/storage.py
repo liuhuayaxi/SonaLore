@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import copy
 import contextlib
-import fcntl
 import os
 import re
 import shutil
@@ -20,6 +19,7 @@ from .lazy import lazy_module
 
 from .paths import data_path, PRIVATE_ROOT
 from .durable import atomic_json
+from .platform_support import exclusive_lock
 from .settings_recovery import read_settings, save_settings
 from .library_layout import (HOMEWORK, AI_NOTES, RECORDINGS, COURSE_PROFILE, MATERIALS_MARKER,
                              default_library_root, manifest_time, metadata_names, metadata_path, recording_path, shared)
@@ -1137,9 +1137,9 @@ class RecordingStore:
     def service_startup(self):
         folder = PRIVATE_ROOT / 'services'
         folder.mkdir(parents=True, exist_ok=True)
-        with (folder / 'recording-owner.lock').open('a') as lock:
+        with contextlib.ExitStack() as stack:
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                stack.enter_context(exclusive_lock(folder / 'recording-owner.lock', blocking=False))
             except BlockingIOError:
                 raise RuntimeError('已有 SonaLore 服务持有录音任务，拒绝重复启动和更改任务状态') from None
             self.refresh(mark_interrupted=True)

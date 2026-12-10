@@ -4,7 +4,6 @@ import os
 import json
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import time
@@ -12,6 +11,7 @@ import zipfile
 import contextlib
 from pathlib import Path
 from typing import Callable, Iterable
+from .platform_support import process_group_options, signal_process_group
 from .mineru_settings import mineru_settings, normalize_mineru_settings, runtime_info
 from .conversion_control import check_stopped
 
@@ -32,6 +32,7 @@ def find_mineru_binary() -> Path | None:
         Path(configured).expanduser() if configured else None,
         # The one system install: `uv tool install mineru==4.0.10`.
         Path.home() / ".local" / "bin" / "mineru-kit",
+        Path.home() / ".local" / "bin" / "mineru-kit.exe",
         Path(shutil.which("mineru-kit")) if shutil.which("mineru-kit") else None,
     ]
     for candidate in candidates:
@@ -72,7 +73,7 @@ def validate_pdf_sources(raw_paths: Iterable[object]) -> list[Path]:
 def _stop_process(process):
     if process.poll() is None:
         try:
-            os.killpg(process.pid, signal.SIGTERM)
+            signal_process_group(process)
         except ProcessLookupError:
             process.wait()
             return
@@ -80,7 +81,7 @@ def _stop_process(process):
             process.wait(timeout=5)
         except subprocess.TimeoutExpired:
             try:
-                os.killpg(process.pid, signal.SIGKILL)
+                signal_process_group(process, force=True)
             except ProcessLookupError:
                 pass
             process.wait()
@@ -89,7 +90,7 @@ def _stop_process(process):
 def _run_checked(command: list[str], log_path: Path, stop=None, timeout=None) -> str:
     check_stopped(stop)
     with log_path.open("w", encoding="utf-8") as log:
-        result = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        result = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **process_group_options())
         started = time.monotonic()
         try:
             while result.poll() is None:
@@ -116,7 +117,7 @@ def _run_mineru(
     check_stopped(stop)
     last_update: tuple[str, int] | None = None
     with log_path.open("wb") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **process_group_options())
         try:
             while process.poll() is None:
                 check_stopped(stop)

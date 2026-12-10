@@ -12,6 +12,7 @@ from contextlib import contextmanager
 
 import httpx
 
+from .platform_support import pread, pwrite
 from .smartclass import PORTAL, SmartClassError
 
 BLOCK_BYTES = 8 * 1024 * 1024
@@ -48,7 +49,7 @@ class ParallelMediaReader(io.RawIOBase):
         self.validator = validator
         self.file = tempfile.TemporaryFile(prefix="sonalore-media-")
         self.file.truncate(total)
-        if os.pwrite(self.file.fileno(), first, 0) != len(first):
+        if pwrite(self.file.fileno(), first, 0) != len(first):
             self.file.close()
             raise OSError("incomplete cached media write")
         self.position = 0
@@ -79,7 +80,7 @@ class ParallelMediaReader(io.RawIOBase):
                     try:
                         with self.client.stream("GET", self.url, headers=headers) as response:
                             data = read_block(response, start, end, self.total, self.stop, self.abort)
-                        if os.pwrite(self.file.fileno(), data, start) != len(data):
+                        if pwrite(self.file.fileno(), data, start) != len(data):
                             raise OSError("incomplete cached media write")
                         del data
                         with self.condition:
@@ -135,7 +136,7 @@ class ParallelMediaReader(io.RawIOBase):
         available = min(self.total - self.position, BLOCK_BYTES - self.position % BLOCK_BYTES)
         if index not in self.ready and self.position < self.prefix_bytes:
             available = min(available, self.prefix_bytes - self.position)
-        data = os.pread(self.file.fileno(), available if size < 0 else min(size, available), self.position)
+        data = pread(self.file.fileno(), available if size < 0 else min(size, available), self.position)
         if not data:
             raise OSError("missing cached media range")
         self.position += len(data)

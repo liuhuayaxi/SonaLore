@@ -1,5 +1,6 @@
 from tests import isolation  # Must precede application imports.
 
+import os
 import base64
 import hashlib
 import json
@@ -101,7 +102,8 @@ class OAuthMigrationTests(unittest.IsolatedAsyncioTestCase):
             saved = connection.storage._read()
             self.assertEqual(saved["tokens"]["refresh_token"], "rotated")
             self.assertEqual(saved["client_info"]["issuer"], "https://api.ideashell.cn")
-            self.assertEqual(connection.storage.path.stat().st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual(connection.storage.path.stat().st_mode & 0o777, 0o600)
 
     async def test_new_or_different_issuer_grants_use_new_discovery(self):
         with tempfile.TemporaryDirectory() as raw:

@@ -1,5 +1,6 @@
 from tests import isolation
 
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -36,7 +37,8 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(reloaded['function_providers']['summary']['model'], 'deepseek-ai/DeepSeek-V3.2')
             self.assertNotIn('dummy-secret', json.dumps(reloaded))
             self.assertNotIn('must-not-leak', json.dumps(reloaded))
-            self.assertEqual(preferences.path.stat().st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual(preferences.path.stat().st_mode & 0o777, 0o600)
             self.assertEqual(AISecretStore(secrets.path).get('summary', 'https://api.siliconflow.cn/v1'), 'dummy-secret')
             self.assertEqual(secrets.get('summary', 'https://api.openai.com/v1'), '')
             preferences.save(reloaded, secrets)

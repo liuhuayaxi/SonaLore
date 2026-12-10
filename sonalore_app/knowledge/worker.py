@@ -29,8 +29,8 @@ def main():
     model = AutoModel.from_pretrained(folder, local_files_only=True,
                                      dtype=torch.float16, attn_implementation='sdpa').to(device).eval()
     def memory():
-        import resource
-        return {'peak_rss_bytes':resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+        from ..platform_support import peak_rss_bytes
+        return {'peak_rss_bytes':peak_rss_bytes(),
                 'metal_allocated_bytes':torch.mps.current_allocated_memory() if device=='mps' else 0,
                 'metal_driver_bytes':torch.mps.driver_allocated_memory() if device=='mps' else 0}
     def reply(value):
