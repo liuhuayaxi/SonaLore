@@ -136,7 +136,7 @@ def inventory(settings, recordings, notes, options):
     walk(root, "资料库")
     for record in recordings.list_records():
         folder = Path(record.directory).absolute()
-        if folder.is_relative_to(root):
+        if folder.resolve().is_relative_to(root):
             continue
         ident = hashlib.sha256(str(folder).encode()).hexdigest()[:12]
         walk(folder, f"外部录音/{folder.name}-{ident}")
