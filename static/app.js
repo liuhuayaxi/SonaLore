@@ -156,6 +156,8 @@ const {
   onRetrySegment: retrySegmentAi,
   onSessionShown: (session) => { summaryView?.renderSession(session); classroomChat?.showSession(session);
     continuation.remember(session);
+    // Show this session's inference receipt now instead of at the next idle health poll.
+    void healthPoll?.refresh().catch(() => {});
     const button = $("#openCompletedNote");
     button.classList.toggle("hidden", session.status === "active");
     button.dataset.recording = session.id;
