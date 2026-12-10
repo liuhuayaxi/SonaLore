@@ -20,6 +20,15 @@ else:
 KILL_SIGNAL = getattr(signal, 'SIGKILL', signal.SIGTERM)
 
 
+def register_web_mime_types():
+    """Serve scripts with their web types; Windows registry associations may say text/plain."""
+    import mimetypes
+    for suffix in ('.js', '.mjs'):
+        mimetypes.add_type('text/javascript', suffix)
+    mimetypes.add_type('text/css', '.css')
+    mimetypes.add_type('application/wasm', '.wasm')
+
+
 def _descriptor(handle):
     return handle if isinstance(handle, int) else handle.fileno()
 
