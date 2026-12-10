@@ -14,10 +14,11 @@ _PRELUDE = ('$ErrorActionPreference = "Stop"; '
             '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
             'Add-Type -AssemblyName System.Windows.Forms; ')
 # Windows keeps the browser in front of a dialog opened by the background
-# service, so once the dialog appears on this thread it is made topmost.
+# service. PowerShell callbacks do not run inside the dialog's modal loop, so a
+# native thread watches this thread's windows and makes the dialog topmost.
 _RAISE_DIALOG = (
     "Add-Type -TypeDefinition '"
-    'using System; using System.Runtime.InteropServices; using System.Text; '
+    'using System; using System.Runtime.InteropServices; using System.Text; using System.Threading; '
     'public static class SonaLoreDialog { '
     'delegate bool Visit(IntPtr window, IntPtr data); '
     '[DllImport(\"user32.dll\")] static extern bool EnumThreadWindows(uint thread, Visit visit, IntPtr data); '
@@ -26,15 +27,17 @@ _RAISE_DIALOG = (
     '[DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr window); '
     '[DllImport(\"user32.dll\")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags); '
     '[DllImport(\"user32.dll\")] static extern bool SetForegroundWindow(IntPtr window); '
-    'public static bool Raise() { bool raised = false; '
-    'EnumThreadWindows(GetCurrentThreadId(), (window, data) => { '
+    'static bool Raise(uint thread) { bool raised = false; '
+    'EnumThreadWindows(thread, (window, data) => { '
     'var name = new StringBuilder(16); GetClassName(window, name, name.Capacity); '
     'if (name.ToString() != \"#32770\" || !IsWindowVisible(window)) return true; '
     'SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x43); SetForegroundWindow(window); '
-    'raised = true; return false; }, IntPtr.Zero); return raised; } }'
+    'raised = true; return false; }, IntPtr.Zero); return raised; } '
+    'public static void Watch() { uint thread = GetCurrentThreadId(); '
+    'var watcher = new Thread(() => { for (int i = 0; i < 600 && !Raise(thread); i++) Thread.Sleep(100); }); '
+    'watcher.IsBackground = true; watcher.Start(); } }'
     "'; "
-    '$raise = New-Object System.Windows.Forms.Timer -Property @{Interval = 100}; '
-    '$raise.Add_Tick({ if ([SonaLoreDialog]::Raise()) { $raise.Stop() } }); $raise.Start(); ')
+    '[SonaLoreDialog]::Watch(); ')
 _OWNER = _RAISE_DIALOG + '$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; '
 
 
