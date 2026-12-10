@@ -17,7 +17,7 @@ OLD = 'c' * 64
 
 
 def git(repo, *args, env):
-    subprocess.run(['git', *args], cwd=repo, check=True, env=env, stdout=subprocess.DEVNULL)
+    subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=repo, check=True, env=env, stdout=subprocess.DEVNULL)
 
 
 class PublishTests(unittest.TestCase):

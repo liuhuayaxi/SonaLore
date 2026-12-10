@@ -304,7 +304,8 @@ def sharingnotes_state() -> Path:
 
 
 def _git(sharing: Path, args: list[str], env: dict | None = None) -> str:
-    run = subprocess.run(['git', *args], cwd=sharing, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    # Deck page paths exceed Windows' 260-character limit inside deep checkouts.
+    run = subprocess.run(['git', '-c', 'core.longpaths=true', *args], cwd=sharing, check=True, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
     return run.stdout.strip()
 
 
