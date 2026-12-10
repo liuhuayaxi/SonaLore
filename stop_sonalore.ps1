@@ -1,4 +1,5 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿# Windows PowerShell turns native stderr into errors under 'Stop'; exit codes are checked instead.
+$ErrorActionPreference = 'Continue'
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
