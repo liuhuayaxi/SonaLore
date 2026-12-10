@@ -226,6 +226,11 @@ def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
                 os.kill(pid, sig)
             except ProcessLookupError:
                 pass
+            except PermissionError:
+                # TerminateProcess refuses a process that is already exiting;
+                # alive() below still confirms that it is gone.
+                if not WINDOWS:
+                    raise
     # Signal immediately; neither API readiness nor running work is a veto.
     # On Windows SIGTERM is TerminateProcess, so ask the server's console first.
     if not (WINDOWS and any(request_console_break(pid) for pid in alive() & set(roots))):
