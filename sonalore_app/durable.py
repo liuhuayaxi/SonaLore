@@ -4,6 +4,8 @@ import os
 import tempfile
 from pathlib import Path
 
+from .platform_support import fsync_directory
+
 
 def atomic_bytes(path: Path, value: bytes):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -14,11 +16,7 @@ def atomic_bytes(path: Path, value: bytes):
             output.flush()
             os.fsync(output.fileno())
         os.replace(name, path)
-        directory = os.open(path.parent, os.O_RDONLY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        fsync_directory(path.parent)
     finally:
         Path(name).unlink(missing_ok=True)
 

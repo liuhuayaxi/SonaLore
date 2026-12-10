@@ -71,7 +71,7 @@ function render() {
   $('ykt-browse').hidden = !bound || !(status.counts || {}).total;
   $('ykt-browseSummary').textContent = `浏览题目 · ${countsText(status.counts)}`;
   const needsLogin = job.status === 'login_required';
-  if (!status.playwright) setNotice('需要先安装 Playwright：.venv/bin/pip install playwright', {error: true});
+  if (!status.playwright) setNotice(`需要先安装 Playwright：${/Windows/.test(navigator.userAgent) ? 'uv pip install --python .venv\\Scripts\\python.exe' : '.venv/bin/pip install'} playwright`, {error: true});
   else if (!running && (status.auto_sync?.login_pending || []).includes(state.category)) setNotice('雨课堂登录已过期，登录后会自动同步新课次的习题。', {error: true, login: true, loginLabel: '扫码登录后自动同步'});
   else if (needsLogin) setNotice('雨课堂登录已过期或尚未登录。', {error: true, login: true});
   else if (!running && job.status === 'partial') setNotice('同步部分完成，有题目或图片读取失败，请查看同步详情后重试。', {error: true});

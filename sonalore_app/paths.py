@@ -5,14 +5,15 @@ Default: ``<project>/local-data`` (gitignored). Overrides:
 - ``SONALORE_DATA_DIR``: isolated data root (tests, previews) -> ``<root>/private``.
 Older installs kept this state in ``~/.qwenasr``; it is moved here once.
 """
-import fcntl
 import json
 import logging
 import os
 import plistlib
+import re
 import shutil
 from pathlib import Path
 from .durable import atomic_bytes, atomic_json
+from .platform_support import exclusive_lock
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_ROOT = Path(os.environ["SONALORE_DATA_DIR"]).expanduser() if os.getenv("SONALORE_DATA_DIR") else None
@@ -39,8 +40,7 @@ def migrate_legacy_private_root(legacy: Path = LEGACY_PRIVATE_ROOT, target: Path
     if legacy.resolve() == target.resolve() or not (legacy.is_dir() or target.is_dir()):
         return []
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (target / '.legacy-private-migration.lock').open('a') as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with exclusive_lock(target / '.legacy-private-migration.lock'):
         return _migrate_locked(legacy, target)
 
 
@@ -92,9 +92,10 @@ def _rewrite_paths(root: Path, old: str, new: str, conflicts: set[str]) -> bool:
         if isinstance(value, str):
             if value == old:
                 return new
-            subpath = value.removeprefix(old + '/')
-            if subpath != value and subpath.split('/', 1)[0] not in conflicts:
-                return new + '/' + subpath
+            for separator in dict.fromkeys(('/', os.sep)):
+                subpath = value.removeprefix(old + separator)
+                if subpath != value and re.split(r'[\\/]', subpath, maxsplit=1)[0] not in conflicts:
+                    return new + separator + subpath
         return value
 
     def walk_error(error):

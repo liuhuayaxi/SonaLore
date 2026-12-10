@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -240,6 +241,8 @@ class LocalReaderProcess:
             if self.process and self.process.returncode is None:
                 return self.socket_path
             await self._close()
+            if sys.platform == 'win32':
+                raise HTTPException(503, '本地 Sharing Notes 阅读器暂不支持 Windows')
             node = shutil.which('node') or next((candidate for candidate in (
                 '/opt/homebrew/bin/node', '/usr/local/bin/node',
             ) if os.access(candidate, os.X_OK)), None)

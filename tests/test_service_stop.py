@@ -17,6 +17,7 @@ from sonalore_app import service_control as control
 
 
 class ProcessStopTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'TERM/KILL process-group semantics are POSIX-specific')
     def test_unresponsive_server_and_detached_child_are_killed_without_http(self):
         with tempfile.TemporaryDirectory() as raw:
             # A real process with the launcher's command, token, and a worker
@@ -94,6 +95,15 @@ time.sleep(60)
                 self.assertTrue(queue['paused'])
                 self.assertEqual(queue['paused_reason'], reason)
                 self.assertEqual(queue['items'][0]['state'], 'paused')
+
+    def test_windows_process_already_exiting_is_not_an_error(self):
+        snapshot = {7: {'parent': 1, 'started': 'a', 'state': 'S', 'command': ''}}
+        snapshots = iter([snapshot, snapshot, {}])
+        with patch.object(control, 'WINDOWS', True), \
+                patch.object(control, 'request_console_break', return_value=False), \
+                patch.object(control, 'process_snapshot', side_effect=lambda: next(snapshots, {})), \
+                patch.object(control.os, 'kill', side_effect=PermissionError(13, 'Access is denied')):
+            self.assertFalse(control.terminate_processes({7}, dict(snapshot), grace_seconds=1))
 
     def test_missing_process_is_already_stopped(self):
         with patch.object(control, 'process_snapshot', return_value={}), patch.object(control.os, 'kill') as kill:

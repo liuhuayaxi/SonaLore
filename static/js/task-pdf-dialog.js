@@ -14,6 +14,10 @@ export function createTaskPdfDialog({api, toast, onCreated}) {
     if (dialog.open) return;
     session += 1; notice(''); controls(); dialog.showModal(); paths.focus();
   }
+  if (/Windows/.test(navigator.userAgent)) {
+    $('choosePdf').textContent = '从资源管理器选择 PDF';
+    paths.placeholder = 'C:\\Users\\我\\Desktop\\讲义.pdf';
+  }
   const ownsDraft = ticket => ticket.session === session && ticket.edits === edits;
   paths.addEventListener('input', () => { edits += 1; notice(''); });
   $('newPdf').addEventListener('click', open);
@@ -22,7 +26,8 @@ export function createTaskPdfDialog({api, toast, onCreated}) {
     if (picking || submitting) return;
     const ticket = {session, edits}; picking = ticket; controls(); notice('');
     try {
-      const result = await api('/api/pdf-ai/choose-files');
+      // The native dialog stays open while the user browses.
+      const result = await api('/api/pdf-ai/choose-files', undefined, 30 * 60 * 1000);
       if (!dialog.open || ticket.session !== session || result.cancelled) return;
       if (!ownsDraft(ticket)) { notice('文件选择已完成，但输入已修改，未覆盖当前路径。请重新选择或手动补充。'); return; }
       if (!Array.isArray(result.paths)) throw new Error('文件选择结果不完整，请重试');

@@ -1,7 +1,6 @@
 """Cross-process Metal lease; realtime ASR gets the next batch boundary."""
 from __future__ import annotations
 
-import fcntl
 import os
 import threading
 import time
@@ -9,6 +8,7 @@ import uuid
 from contextlib import contextmanager
 
 from .paths import PRIVATE_ROOT
+from .platform_support import lock_file, unlock_file
 
 
 @contextmanager
@@ -34,7 +34,7 @@ def metal_lease(*, realtime=False, timeout=180):
                             waiting = True
                 if not waiting:
                     try:
-                        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        lock_file(lock, blocking=False)
                         break
                     except BlockingIOError:
                         pass
@@ -44,7 +44,7 @@ def metal_lease(*, realtime=False, timeout=180):
             try:
                 yield
             finally:
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+                unlock_file(lock)
     finally:
         if realtime:
             marker.unlink(missing_ok=True)

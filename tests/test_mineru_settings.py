@@ -1,5 +1,6 @@
 from tests import isolation
 
+import os
 import asyncio
 import json
 import tempfile
@@ -87,7 +88,8 @@ class SettingsTests(unittest.TestCase):
                             {'image_analysis': 'false'}, {'processing_window_size': 1.5}, {'remote': True}):
                 with self.assertRaises(ValueError): store.save(invalid)
                 self.assertEqual(store.path.read_bytes(), before)
-            self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual(store.path.stat().st_mode & 0o777, 0o600)
 
     def test_corrupt_configuration_is_not_overwritten(self):
         with tempfile.TemporaryDirectory() as raw:

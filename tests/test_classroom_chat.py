@@ -1,5 +1,6 @@
 import isolation  # noqa: F401
 
+import os
 import asyncio
 import copy
 import json
@@ -111,7 +112,8 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         saved = (await self.client.get(self.path)).json()
         self.assertEqual(len(saved['turns']), 2)
         self.assertEqual(saved['context']['transcribed_until'], 130)
-        self.assertEqual((self.record.directory / 'classroom-chat.json').stat().st_mode & 0o777, 0o600)
+        if os.name == 'posix':  # Windows has no POSIX permission bits
+            self.assertEqual((self.record.directory / 'classroom-chat.json').stat().st_mode & 0o777, 0o600)
         self.assertEqual((await self.client.get(f'/api/recordings/{self.other.id}/chat')).json()['turns'], [])
 
     async def test_request_retry_is_idempotent_and_clear_rejects_stale_question(self):

@@ -156,6 +156,8 @@ const {
   onRetrySegment: retrySegmentAi,
   onSessionShown: (session) => { summaryView?.renderSession(session); classroomChat?.showSession(session);
     continuation.remember(session);
+    // Show this session's inference receipt now instead of at the next idle health poll.
+    void healthPoll?.refresh().catch(() => {});
     const button = $("#openCompletedNote");
     button.classList.toggle("hidden", session.status === "active");
     button.dataset.recording = session.id;
@@ -525,8 +527,9 @@ async function restoreApiSettings() {
     const saved = payload.settings;
     try { localStorage.removeItem(API_STORAGE_KEY); } catch (_) { /* Cache is never authoritative. */ }
     if (!fromDisk) {
-      apiSettingsReady = false;
-      throw new Error('本机尚未保存 AI 设置；网页缓存不会作为配置来源，请在设置中填写并保存');
+      // Nothing is saved yet, so the form's defaults cannot overwrite anything.
+      apiSettingsReady = true;
+      return;
     }
     els.aiBaseUrl.value = saved.base_url || els.aiBaseUrl.value;
     els.aiModel.value = saved.model || els.aiModel.value;
