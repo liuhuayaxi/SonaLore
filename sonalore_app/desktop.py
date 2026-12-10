@@ -25,20 +25,26 @@ _RAISE_DIALOG = (
     '[DllImport(\"kernel32.dll\")] static extern uint GetCurrentThreadId(); '
     '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size); '
     '[DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr window); '
+    '[DllImport(\"user32.dll\")] static extern IntPtr GetWindow(IntPtr window, uint cmd); '
+    '[DllImport(\"user32.dll\")] static extern int GetWindowLong(IntPtr window, int index); '
     '[DllImport(\"user32.dll\")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags); '
     '[DllImport(\"user32.dll\")] static extern bool SetForegroundWindow(IntPtr window); '
-    'static bool Raise(uint thread) { bool raised = false; '
+    'static bool IsTopMost(IntPtr window) { return (GetWindowLong(window, -20) & 0x8) != 0; } '
+    'static bool Raise(uint thread) { bool confirmed = false; '
     'EnumThreadWindows(thread, (window, data) => { '
     'var name = new StringBuilder(16); GetClassName(window, name, name.Capacity); '
     'if (name.ToString() != \"#32770\" || !IsWindowVisible(window)) return true; '
-    'SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x43); SetForegroundWindow(window); '
-    'raised = true; return false; }, IntPtr.Zero); return raised; } '
+    'if (!IsTopMost(window)) { '
+    'IntPtr owner = GetWindow(window, 4); '
+    'if (owner != IntPtr.Zero) SetWindowPos(owner, new IntPtr(-1), 0, 0, 0, 0, 0x13); '
+    'SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x53); SetForegroundWindow(window); } '
+    'confirmed = IsTopMost(window); return false; }, IntPtr.Zero); return confirmed; } '
     'public static void Watch() { uint thread = GetCurrentThreadId(); '
-    'var watcher = new Thread(() => { for (int i = 0; i < 600 && !Raise(thread); i++) Thread.Sleep(100); }); '
+    'var watcher = new Thread(() => { int stable = 0; for (int i = 0; i < 600 && stable < 5; i++) { '
+    'stable = Raise(thread) ? stable + 1 : 0; Thread.Sleep(100); } }); '
     'watcher.IsBackground = true; watcher.Start(); } }'
     "'; "
     '[SonaLoreDialog]::Watch(); ')
-_OWNER = _RAISE_DIALOG + '$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; '
 
 
 def _powershell(script, *, stdin=None, env=None, timeout=None):
@@ -50,12 +56,12 @@ def _powershell(script, *, stdin=None, env=None, timeout=None):
 
 def choose_folder(prompt, default):
     """Return the selected folder, or None when the dialog is cancelled."""
-    result = _powershell(_OWNER + (
+    result = _powershell(_RAISE_DIALOG + (
         '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; '
         '$dialog.Description = $env:SONALORE_DIALOG_PROMPT; '
         '$dialog.SelectedPath = $env:SONALORE_DIALOG_DEFAULT; '
         '$dialog.ShowNewFolderButton = $true; '
-        'if ($dialog.ShowDialog($owner) -ne "OK") { exit 1 }; '
+        'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
         '[Console]::Out.Write($dialog.SelectedPath)'),
         env={'SONALORE_DIALOG_PROMPT': prompt, 'SONALORE_DIALOG_DEFAULT': str(default)})
     selected = result.stdout.strip()
@@ -63,12 +69,12 @@ def choose_folder(prompt, default):
 
 
 def choose_pdf_files(prompt):
-    result = _powershell(_OWNER + (
+    result = _powershell(_RAISE_DIALOG + (
         '$dialog = New-Object System.Windows.Forms.OpenFileDialog; '
         '$dialog.Title = $env:SONALORE_DIALOG_PROMPT; '
         '$dialog.Filter = "PDF (*.pdf)|*.pdf"; '
         '$dialog.Multiselect = $true; '
-        'if ($dialog.ShowDialog($owner) -ne "OK") { exit 1 }; '
+        'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
         '[Console]::Out.Write(($dialog.FileNames -join "`n"))'),
         env={'SONALORE_DIALOG_PROMPT': prompt})
     if result.returncode != 0:
