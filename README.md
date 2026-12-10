@@ -23,7 +23,7 @@ A local-first AI workspace for transcription, intelligent notes, and course know
   <img src="docs/assets/readme/workspace-light.png" alt="SonaLore 课程工作区：课堂记录、课程资料和任务" width="100%">
 </picture>
 
-<sub>课程工作区 · 支持浅色、暖纸与深色阅读主题</sub>
+<sub>课程工作区 · 支持白纸、暖纸与深色阅读主题，截图随系统浅色 / 深色模式切换</sub>
 
 </div>
 
@@ -40,13 +40,21 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 ### 课堂笔记 · 听过的内容，随时回顾
 
-<img src="docs/assets/readme/notes.png" alt="SonaLore 课堂笔记阅读器：左侧带时间戳的录音原文，右侧 Markdown 笔记与数学公式" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/notes-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/notes-light.png">
+  <img src="docs/assets/readme/notes-light.png" alt="SonaLore 课堂笔记阅读器：左侧带时间戳的录音原文，右侧 Markdown 笔记与数学公式" width="100%">
+</picture>
 
 录音原文与 AI 笔记双栏阅读，支持时间戳回听、Markdown 与 LaTeX 公式渲染、逐段编辑和版本历史。
 
 ### 课程资料 · 把分散的知识放在一起
 
-<img src="docs/assets/readme/documents.png" alt="SonaLore PDF 资料库：课程课件、讲义、作业和识别结果" width="100%">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/documents-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/readme/documents-light.png">
+  <img src="docs/assets/readme/documents-light.png" alt="SonaLore 课程资料库：课件、讲义、作业与 MinerU 识别结果" width="100%">
+</picture>
 
 通过 MinerU 4 解析课件、讲义和习题，保留原件与逐页来源，建立可以检索的课程资料库。
 
