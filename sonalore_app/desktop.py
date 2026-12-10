@@ -12,12 +12,30 @@ import subprocess
 _PRELUDE = ('$ErrorActionPreference = "Stop"; '
             '[Console]::InputEncoding = [Text.Encoding]::UTF8; '
             '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
-            'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ')
-# Dialogs from the background service otherwise open behind the browser.
-_OWNER = ('$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false; '
-          'StartPosition = "Manual"; Location = New-Object System.Drawing.Point(-32000, -32000); '
-          'Size = New-Object System.Drawing.Size(1, 1)}; '
-          '$owner.Show(); $owner.Activate(); ')
+            'Add-Type -AssemblyName System.Windows.Forms; ')
+# Windows keeps the browser in front of a dialog opened by the background
+# service, so once the dialog appears on this thread it is made topmost.
+_RAISE_DIALOG = (
+    "Add-Type -TypeDefinition '"
+    'using System; using System.Runtime.InteropServices; using System.Text; '
+    'public static class SonaLoreDialog { '
+    'delegate bool Visit(IntPtr window, IntPtr data); '
+    '[DllImport(\"user32.dll\")] static extern bool EnumThreadWindows(uint thread, Visit visit, IntPtr data); '
+    '[DllImport(\"kernel32.dll\")] static extern uint GetCurrentThreadId(); '
+    '[DllImport(\"user32.dll\", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr window, StringBuilder name, int size); '
+    '[DllImport(\"user32.dll\")] static extern bool IsWindowVisible(IntPtr window); '
+    '[DllImport(\"user32.dll\")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int cx, int cy, uint flags); '
+    '[DllImport(\"user32.dll\")] static extern bool SetForegroundWindow(IntPtr window); '
+    'public static bool Raise() { bool raised = false; '
+    'EnumThreadWindows(GetCurrentThreadId(), (window, data) => { '
+    'var name = new StringBuilder(16); GetClassName(window, name, name.Capacity); '
+    'if (name.ToString() != \"#32770\" || !IsWindowVisible(window)) return true; '
+    'SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x43); SetForegroundWindow(window); '
+    'raised = true; return false; }, IntPtr.Zero); return raised; } }'
+    "'; "
+    '$raise = New-Object System.Windows.Forms.Timer -Property @{Interval = 100}; '
+    '$raise.Add_Tick({ if ([SonaLoreDialog]::Raise()) { $raise.Stop() } }); $raise.Start(); ')
+_OWNER = _RAISE_DIALOG + '$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; '
 
 
 def _powershell(script, *, stdin=None, env=None, timeout=None):
