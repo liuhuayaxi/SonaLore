@@ -276,6 +276,7 @@ $('upgradeLegacy').addEventListener('click', event => busy(event.currentTarget, 
   toast(`已加入 ${result.queued || 0} 个旧版结果的 MinerU 4 升级队列，原件保留，旧 PDF 会自动备份`);
   await load();
 }));
+if (/Windows/.test(navigator.userAgent)) $('reveal').textContent = '在资源管理器中打开';
 $('reveal').addEventListener('click', event => busy(event.currentTarget, () => api('/api/course-files/reveal', {category: state.category})));
 $('addFiles').addEventListener('click', () => $('filesInput').click());
 let vgaJob = null, vgaStarting = false;
