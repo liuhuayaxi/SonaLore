@@ -527,8 +527,9 @@ async function restoreApiSettings() {
     const saved = payload.settings;
     try { localStorage.removeItem(API_STORAGE_KEY); } catch (_) { /* Cache is never authoritative. */ }
     if (!fromDisk) {
-      apiSettingsReady = false;
-      throw new Error('本机尚未保存 AI 设置；网页缓存不会作为配置来源，请在设置中填写并保存');
+      // Nothing is saved yet, so the form's defaults cannot overwrite anything.
+      apiSettingsReady = true;
+      return;
     }
     els.aiBaseUrl.value = saved.base_url || els.aiBaseUrl.value;
     els.aiModel.value = saved.model || els.aiModel.value;

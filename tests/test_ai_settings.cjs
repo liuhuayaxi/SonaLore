@@ -57,7 +57,9 @@ async function main() {
   const migration=environment({},silicon);
   await migration.ctx.restoreApiSettings();
   assert.equal(migration.requests.length,1); // Empty disk does not migrate browser cache.
-  assert.ok(migration.notices.length);
+  assert.equal(migration.notices.length,0); // A fresh install is not a read failure.
+  await migration.ctx.saveApiSettings();
+  assert.equal(migration.requests.at(-1).method,'PUT'); // and its first edit can be saved.
   const failed=environment(silicon,null,false);
   await failed.ctx.saveApiSettings();
   assert.equal(failed.requests.length,0); // Uninitialized defaults cannot overwrite the disk.
