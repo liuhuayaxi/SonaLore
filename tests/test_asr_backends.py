@@ -34,6 +34,18 @@ class BackendSelectionTests(unittest.TestCase):
                 model_setup.prepare_model(lambda **kw: (calls.append(kw), (_ for _ in ()).throw(OSError('offline'))))
         self.assertEqual(calls[0]['repo_id'], 'Qwen/Qwen3-ASR-1.7B')
 
+    def test_sharded_weights_are_ready_only_when_every_shard_exists(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as raw:
+            path = model_setup.Path(raw)
+            (path / 'model.safetensors.index.json').write_text(json.dumps(
+                {'weight_map': {'a': 'model-00001-of-00002.safetensors', 'b': 'model-00002-of-00002.safetensors'}}))
+            (path / 'model-00001-of-00002.safetensors').write_bytes(b'x')
+            self.assertFalse(model_setup.weights_ready(path))
+            (path / 'model-00002-of-00002.safetensors').write_bytes(b'x')
+            self.assertTrue(model_setup.weights_ready(path))
+
     def test_windows_lock_pins_cuda_runtime(self):
         lines = model_setup.ROOT.joinpath('requirements-windows.lock').read_text().splitlines()
         pins = dict(line.split('==', 1) for line in lines if '==' in line and not line.startswith('#'))

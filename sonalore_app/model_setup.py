@@ -1,5 +1,6 @@
 """Shared launch/runtime model policy; downloads are an explicit operation."""
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
@@ -35,11 +36,21 @@ def model_path():
     return (path if path.is_absolute() else ROOT / path).resolve()
 
 
+def weights_ready(path):
+    if (path / 'model.safetensors').is_file():
+        return True
+    try:
+        index = json.loads((path / 'model.safetensors.index.json').read_text())
+        shards = set(index['weight_map'].values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    # An interrupted download can leave the index without every shard.
+    return bool(shards) and all((path / shard).is_file() for shard in shards)
+
+
 def launch_plan():
     path = model_path()
-    return {'mode': 'local', 'path': path, 'local_required': True,
-            'ready': (path / 'model.safetensors').is_file() or
-                     (path / 'model.safetensors.index.json').is_file()}
+    return {'mode': 'local', 'path': path, 'local_required': True, 'ready': weights_ready(path)}
 
 
 def requirements_path():
