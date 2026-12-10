@@ -112,7 +112,9 @@ def signal_process_group(process, *, force=False):
 
 
 _CONSOLE_BREAK = """
-import ctypes, sys
+import ctypes, signal, sys
+# The broadcast also reaches this helper; survive it to report success.
+signal.signal(signal.SIGBREAK, signal.SIG_IGN)
 kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
 kernel32.FreeConsole()
 if not kernel32.AttachConsole(int(sys.argv[1])):
