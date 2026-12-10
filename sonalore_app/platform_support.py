@@ -111,6 +111,30 @@ def signal_process_group(process, *, force=False):
         raise
 
 
+_CONSOLE_BREAK = """
+import ctypes, sys
+kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+kernel32.FreeConsole()
+if not kernel32.AttachConsole(int(sys.argv[1])):
+    sys.exit(1)
+kernel32.SetConsoleCtrlHandler(None, True)
+sys.exit(0 if kernel32.GenerateConsoleCtrlEvent(1, 0) else 1)
+"""
+
+
+def request_console_break(pid):
+    """Send Ctrl+Break to every process on pid's hidden console (uvicorn exits gracefully).
+
+    A helper does it because attaching to another console detaches the caller
+    from its own.
+    """
+    if not WINDOWS:
+        return False
+    result = subprocess.run([sys.executable, '-c', _CONSOLE_BREAK, str(pid)], capture_output=True,
+                            timeout=10, check=False, creationflags=subprocess.CREATE_NO_WINDOW)
+    return result.returncode == 0
+
+
 def share_descriptor(fd):
     """Return (token, Popen options) that hand a writable descriptor to a child."""
     if WINDOWS:
