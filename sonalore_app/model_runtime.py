@@ -29,7 +29,7 @@ def _load_mlx(model_path: str):
             detected = detected[0] if detected else ""
         return generated.text, detected
 
-    return generate, None
+    return generate, None, "BF16"
 
 
 def _load_cuda(model_path: str):
@@ -54,7 +54,7 @@ def _load_cuda(model_path: str):
                                   language=language if language in SUPPORTED_LANGUAGES else None)[0]
         return result.text, result.language
 
-    return generate, device
+    return generate, device, precision
 
 
 def model_worker_main(model_path: str, requests: Any, results: Any, backend: str = "mlx") -> None:
@@ -63,8 +63,8 @@ def model_worker_main(model_path: str, requests: Any, results: Any, backend: str
         print(f"Qwen 子进程正在加载 {model_path}…", flush=True)
         from .local_compute import metal_lease
         with metal_lease(realtime=True, timeout=180):
-            generate, device = (_load_cuda if backend == "cuda" else _load_mlx)(model_path)
-        results.put({"type": "ready", "device": device})
+            generate, device, precision = (_load_cuda if backend == "cuda" else _load_mlx)(model_path)
+        results.put({"type": "ready", "device": device, "precision": precision})
     except Exception as exc:
         results.put({"type": "load_error", "message": str(exc)})
         return
@@ -108,6 +108,7 @@ class ModelManager:
         from .model_setup import asr_backend, backend_info
         self.backend = asr_backend()
         self.device = backend_info()["label"]
+        self.precision = "BF16"
         self.load_seconds: float | None = None
         self.infer_lock = asyncio.Lock()
         self.scheduler = PriorityGate()
@@ -149,13 +150,13 @@ class ModelManager:
                 await self._worker_thread(start_worker)
                 self.load_seconds = round(time.monotonic() - started, 1)
                 self.status = "ready"
-                self.detail = f"Qwen3-ASR-1.7B BF16 已就绪 · {self.device}"
+                self.detail = f"Qwen3-ASR-1.7B {self.precision} 已就绪 · {self.device}"
                 self.schedule_unload()
             except asyncio.CancelledError:
                 # Loading may have completed after its requester disconnected.
                 if load_completed and self.worker is not None and self.worker.is_alive():
                     self.status = "ready"
-                    self.detail = f"Qwen3-ASR-1.7B BF16 已就绪 · {self.device}"
+                    self.detail = f"Qwen3-ASR-1.7B {self.precision} 已就绪 · {self.device}"
                     self.load_seconds = round(time.monotonic() - started, 1)
                 elif self.worker is not None and self.worker.is_alive():
                     self._retained_unready_worker = True
@@ -195,6 +196,11 @@ class ModelManager:
             raise RuntimeError(str(message.get("message") or "模型子进程加载失败"))
         if message.get("device"):
             self.device = message["device"]
+        self.precision = message.get("precision") or self.precision
+
+    @property
+    def dtype(self) -> str:
+        return "float16" if self.precision == "FP16" else "bfloat16"
 
     def _stop_worker_sync(self) -> None:
         worker = self.worker
@@ -389,7 +395,7 @@ class ModelManager:
             from .model_setup import BACKENDS
             info = BACKENDS[self.backend]
             metrics.update(provider='local', fallback=False, config_snapshot=local_settings(),
-                model=info['model'], dtype='bfloat16', device=info['device'],
+                model=info['model'], dtype=self.dtype, device=info['device'],
                 gpu_verification='unknown')
         return result
 
