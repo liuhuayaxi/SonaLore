@@ -94,7 +94,9 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
         for module in ('uvicorn','sonalore_app.server'):
             row={'state':'S','started':'synthetic',
                  'command':f'{sys.executable} -m {module} app:app --host 127.0.0.1 --port {control.PORT} --timeout-graceful-shutdown 10'}
-            with patch.object(control.subprocess,'check_output',return_value='SONALORE_INSTANCE=synthetic-token'):
+            process = SimpleNamespace(environ=lambda: {'SONALORE_INSTANCE': 'synthetic-token'})
+            with patch.object(control.subprocess,'check_output',return_value='SONALORE_INSTANCE=synthetic-token'), \
+                    patch('psutil.Process', return_value=process):
                 self.assertTrue(control.owned_process({'pid':42,'token':'synthetic-token','started':'synthetic'},{42:row}))
                 with self.assertRaisesRegex(RuntimeError,'启动标识不匹配'):
                     control.owned_process({'pid':42,'token':'wrong','started':'synthetic'},{42:row})
