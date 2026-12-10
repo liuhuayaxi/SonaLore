@@ -40,7 +40,7 @@ def _load_cuda(model_path: str):
     if not torch.cuda.is_available():
         raise RuntimeError("未检测到可用的 NVIDIA 显卡（CUDA）；请安装最新的 NVIDIA 驱动，或在设置中改用云端转写")
     # Turing and older GPUs have no fast BF16; FP16 keeps them on the GPU.
-    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
     model = Qwen3ASRModel.from_pretrained(model_path, dtype=dtype, device_map="cuda:0",
                                           max_inference_batch_size=1)
     precision = "BF16" if dtype == torch.bfloat16 else "FP16"
