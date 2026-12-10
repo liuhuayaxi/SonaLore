@@ -47,7 +47,7 @@ class CudaWorkerTests(unittest.TestCase):
     def fake_runtime(self, *, cuda=True, bf16=True):
         calls = {}
         torch = types.SimpleNamespace(bfloat16='bf16', float16='fp16')
-        torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, is_bf16_supported=lambda: bf16,
+        torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, is_bf16_supported=lambda including_emulation=True: bf16 and not including_emulation,
                                            get_device_name=lambda index: 'NVIDIA GeForce RTX 4070')
 
         class Model:
