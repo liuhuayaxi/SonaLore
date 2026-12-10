@@ -45,11 +45,11 @@ function refreshAsrResources() {
 
 function notice(id, message) { $(id).textContent = message; $(id).hidden = !message; }
 function toast(message) { notice('toast', message); clearTimeout(toastTimer); toastTimer = setTimeout(() => $('toast').hidden = true, 5000); }
-async function api(path, body) {
+async function api(path, body, timeout = 30000) {
   let response, data;
   // A busy owner answers 409 + Retry-After; retry the same request up to 5 times.
   for (let attempt = 0; ; attempt++) {
-    response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(30000), ...(body === undefined ? {} : {
+    response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(timeout), ...(body === undefined ? {} : {
       method: 'POST', headers: {'Content-Type': 'application/json', 'X-SonaLore-Client': 'task-center'}, body: JSON.stringify(body),
     })});
     if (response.status !== 409 || body === undefined || attempt >= 5 || !response.headers.get('Retry-After')) break;

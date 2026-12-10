@@ -12,9 +12,12 @@ import subprocess
 _PRELUDE = ('$ErrorActionPreference = "Stop"; '
             '[Console]::InputEncoding = [Text.Encoding]::UTF8; '
             '[Console]::OutputEncoding = [Text.Encoding]::UTF8; '
-            'Add-Type -AssemblyName System.Windows.Forms; ')
+            'Add-Type -AssemblyName System.Windows.Forms, System.Drawing; ')
 # Dialogs from the background service otherwise open behind the browser.
-_OWNER = '$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true}; '
+_OWNER = ('$owner = New-Object System.Windows.Forms.Form -Property @{TopMost = $true; ShowInTaskbar = $false; '
+          'StartPosition = "Manual"; Location = New-Object System.Drawing.Point(-32000, -32000); '
+          'Size = New-Object System.Drawing.Size(1, 1)}; '
+          '$owner.Show(); $owner.Activate(); ')
 
 
 def _powershell(script, *, stdin=None, env=None, timeout=None):
