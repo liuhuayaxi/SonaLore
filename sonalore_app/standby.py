@@ -6,7 +6,6 @@ Cached reads and static assets do not load FastAPI, inference or PDF modules.
 import hashlib
 import json
 import os
-import resource
 import select
 import signal
 import socket
@@ -94,6 +93,7 @@ def health_body(path):
 
 
 def run(args):
+    import resource  # POSIX only; the idle host never runs on Windows.
     state = Path(os.environ['SONALORE_STANDBY_STATE'])
     metadata = json.loads(state.read_text())
     root = Path(metadata['root'])
