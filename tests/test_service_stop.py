@@ -17,6 +17,7 @@ from sonalore_app import service_control as control
 
 
 class ProcessStopTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'posix', 'TERM/KILL process-group semantics are POSIX-specific')
     def test_unresponsive_server_and_detached_child_are_killed_without_http(self):
         with tempfile.TemporaryDirectory() as raw:
             # A real process with the launcher's command, token, and a worker

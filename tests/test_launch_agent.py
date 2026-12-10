@@ -3,6 +3,7 @@ from tests import isolation  # noqa: F401
 import plistlib
 from pathlib import Path
 from subprocess import CompletedProcess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 from sonalore_app import launch_agent
 
 
+@unittest.skipUnless(sys.platform == 'darwin' or hasattr(__import__('os'), 'getuid'), 'launchd is macOS-only')
 class LaunchAgentTests(unittest.TestCase):
     def test_service_uses_login_session_and_private_nonpersistent_job(self):
         with tempfile.TemporaryDirectory() as directory:

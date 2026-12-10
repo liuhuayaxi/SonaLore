@@ -1,4 +1,5 @@
 from tests import isolation  # Must precede application imports.
+import os
 import json
 import tempfile
 import unittest
@@ -152,7 +153,8 @@ class ProtocolTests(unittest.TestCase):
             client = SmartClassClient(Path(directory), httpx.MockTransport(handle))
             self.assertEqual(client.login("student", "test-password")["name"], "测试用户")
             client.close()
-            self.assertEqual((Path(directory)/"identity.json").stat().st_mode & 0o777, 0o600)
+            if os.name == 'posix':  # Windows has no POSIX permission bits
+                self.assertEqual((Path(directory)/"identity.json").stat().st_mode & 0o777, 0o600)
         self.assertTrue(all(r.url.scheme == "https" for r in seen))
 
     def test_do_not_forward_login_payload_to_other_host(self):

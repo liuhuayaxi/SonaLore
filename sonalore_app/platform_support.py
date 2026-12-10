@@ -7,6 +7,7 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 WINDOWS = sys.platform == 'win32'
@@ -143,3 +144,22 @@ def peak_rss_bytes():
         except (ImportError, OSError):
             return 0
     return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
+_POSITIONED_IO = threading.Lock()
+
+
+def pwrite(fd, data, offset):
+    if hasattr(os, 'pwrite'):
+        return os.pwrite(fd, data, offset)
+    with _POSITIONED_IO:
+        os.lseek(fd, offset, os.SEEK_SET)
+        return os.write(fd, data)
+
+
+def pread(fd, size, offset):
+    if hasattr(os, 'pread'):
+        return os.pread(fd, size, offset)
+    with _POSITIONED_IO:
+        os.lseek(fd, offset, os.SEEK_SET)
+        return os.read(fd, size)
