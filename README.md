@@ -129,6 +129,14 @@ Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更新版本。打开「设
 .venv/bin/python -m sonalore_app.model_setup prepare
 ```
 
+Windows 上的本地 ASR 使用 NVIDIA 显卡（CUDA）。需要安装最新的 NVIDIA 驱动；启动器会装上 CUDA 12.8 版 PyTorch（约 2.8 GB），模型约 4.7 GB，请预留 10 GB 以上磁盘空间。准备模型的命令如下，下载中断后重跑会接着下载：
+
+```powershell
+.venv\Scripts\python.exe -m sonalore_app.model_setup prepare
+```
+
+支持 BF16 的显卡（RTX 30 系及以上）使用 BF16，较老的显卡自动改用 FP16。
+
 基础录音和本地语音转写不需要 AI API Key。在设置中配置文本 AI 服务即可启用精修、总结和课堂问答；文档识别所需的 MinerU 4 可通过 `scripts/install_mineru4.command` 安装。
 
 <details>
