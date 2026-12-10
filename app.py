@@ -1990,7 +1990,7 @@ async def health() -> dict[str, Any]:
         "device": model_manager.device,
         "load_seconds": model_manager.load_seconds,
         "performance": model_manager.performance(),
-        "model": f"Qwen3-ASR-1.7B BF16 ({model_manager.backend.upper()})",
+        "model": f"Qwen3-ASR-1.7B {model_manager.precision} ({model_manager.backend.upper()})",
         "model_path": str(MODEL_PATH),
         "asr_provider": "local",
         "local_model_loaded": worker_pid is not None,
@@ -4121,7 +4121,8 @@ async def batch_transcription_stream(
         record.metadata['inference'] = {
             'provider': 'local', 'fallback': False, 'config_snapshot': local_config,
             'metrics': {'model': str(getattr(model_manager, 'model_path', Path('未知模型')).name),
-                        'dtype': 'bfloat16', 'device': 'Apple Silicon MLX', 'gpu_release_state': 'unknown'},
+                        'dtype': getattr(model_manager, 'dtype', 'bfloat16'),
+                        'device': getattr(model_manager, 'device', 'Apple Silicon MLX'), 'gpu_release_state': 'unknown'},
         }
         record.metadata['inference_attempts'][-1]['actual'] = record.metadata['inference']
         record.save_metadata()

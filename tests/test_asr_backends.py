@@ -86,7 +86,7 @@ class CudaWorkerTests(unittest.TestCase):
     def test_loads_on_gpu_and_maps_request_fields(self):
         modules, calls = self.fake_runtime()
         with patch.dict(sys.modules, modules):
-            generate, device = model_runtime._load_cuda('/models/asr')
+            generate, device, _ = model_runtime._load_cuda('/models/asr')
             audio = np.zeros(16000, dtype=np.float32)
             text, language = generate(audio, 'chinese', '课程：信号与系统', {'max_tokens': 300})
         self.assertEqual(calls['load'][1]['device_map'], 'cuda:0')
@@ -101,9 +101,14 @@ class CudaWorkerTests(unittest.TestCase):
     def test_unknown_language_is_auto_detected_and_old_gpus_use_fp16(self):
         modules, calls = self.fake_runtime(bf16=False)
         with patch.dict(sys.modules, modules):
-            generate, device = model_runtime._load_cuda('/models/asr')
+            generate, device, precision = model_runtime._load_cuda('/models/asr')
             generate(np.zeros(10, dtype=np.float32), 'auto', None, {'max_tokens': 10})
         self.assertEqual(calls['load'][1]['dtype'], 'fp16')
+        self.assertEqual(precision, 'FP16')
+        manager = model_runtime.ModelManager(model_setup.Path('/models/asr'))
+        self.assertEqual(manager.dtype, 'bfloat16')
+        manager.precision = precision
+        self.assertEqual(manager.dtype, 'float16')
         self.assertTrue(device.endswith('(CUDA · FP16)'))
         self.assertEqual(calls['transcribe'][1:3], ('', None))
 
