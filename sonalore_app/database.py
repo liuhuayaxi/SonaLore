@@ -158,6 +158,20 @@ _EXCLUDED_DIR_PARTS = frozenset({
     ".github",
     ".venv",
     "models",
+    "backups",
+    "compat-backups",
+    "library-migrations",
+    "repair-backups",
+    "mineru-upgrade-backups",
+    "sonalore-rename-backup",
+    "note-backups",
+    "local-git-backups",
+    "runtimes",
+    "mineru4",
+    "note-audit-20261103",
+    "course-title-renames-20261117",
+    "wj-fix",
+    "yk-fix",
 })
 
 _REPO_STATIC_SUBDIRS = frozenset({
@@ -445,22 +459,16 @@ class UnifiedDatabase:
         if namespace == "settings":
             conn.execute(
                 """
-                INSERT INTO settings_store(key, namespace, doc_path, payload_json, updated_at)
+                INSERT OR REPLACE INTO settings_store(key, namespace, doc_path, payload_json, updated_at)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(doc_path) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
                 """,
                 (doc_path, filename, doc_path, payload_str, now),
             )
         elif namespace == "secrets":
             conn.execute(
                 """
-                INSERT INTO secrets_store(key, namespace, doc_path, payload_json, updated_at)
+                INSERT OR REPLACE INTO secrets_store(key, namespace, doc_path, payload_json, updated_at)
                 VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(doc_path) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
                 """,
                 (doc_path, filename, doc_path, payload_str, now),
             )
@@ -507,26 +515,12 @@ class UnifiedDatabase:
                 note_md = str(note_obj.get("summary") or "") if isinstance(note_obj, dict) else ""
                 conn.execute(
                     """
-                    INSERT INTO recordings(
+                    INSERT OR REPLACE INTO recordings(
                         recording_id, category, title, status, kind, directory,
                         started_at, recorded_at, ended_at, updated_at, sample_count,
                         metadata_json, note_markdown, updated_epoch
                     )
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(recording_id) DO UPDATE SET
-                        category = excluded.category,
-                        title = excluded.title,
-                        status = excluded.status,
-                        kind = excluded.kind,
-                        directory = excluded.directory,
-                        started_at = excluded.started_at,
-                        recorded_at = excluded.recorded_at,
-                        ended_at = excluded.ended_at,
-                        updated_at = excluded.updated_at,
-                        sample_count = excluded.sample_count,
-                        metadata_json = excluded.metadata_json,
-                        note_markdown = excluded.note_markdown,
-                        updated_epoch = excluded.updated_epoch
                     """,
                     (
                         rec_id,
@@ -577,16 +571,13 @@ class UnifiedDatabase:
                 )
         elif namespace == "yuketang":
             parts = doc_path.replace("\\", "/").split("/yuketang/", 1)[-1].split("/")
-            scope = parts[0] if parts else "root"
+            scope = "/".join(parts[:-1]) if len(parts) > 1 else "root"
             cid = parts[1] if len(parts) > 2 else ""
             item_id = Path(doc_path).stem
             conn.execute(
                 """
-                INSERT INTO yuketang_store(scope, classroom_id, item_id, doc_path, payload_json, updated_at)
+                INSERT OR REPLACE INTO yuketang_store(scope, classroom_id, item_id, doc_path, payload_json, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(doc_path) DO UPDATE SET
-                    payload_json = excluded.payload_json,
-                    updated_at = excluded.updated_at
                 """,
                 (scope, cid, item_id, doc_path, payload_str, now),
             )
@@ -694,7 +685,10 @@ class UnifiedDatabase:
                 ),
             )
             if is_valid:
-                self._sync_domain_tables(conn, doc_path, filename, namespace, owner_id, parsed, now)
+                try:
+                    self._sync_domain_tables(conn, doc_path, filename, namespace, owner_id, parsed, now)
+                except sqlite3.IntegrityError:
+                    pass
 
     def write_bytes(self, path: str | os.PathLike, data: bytes, *, mode: int | None = None,
                     require_parent: bool = False) -> None:
