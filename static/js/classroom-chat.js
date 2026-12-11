@@ -271,7 +271,8 @@ export function createClassroomChat({ openSettings, toast }) {
     e.ModelSelect.value = current;
     $("#chatModelOptions").replaceChildren(...models.map(item => new Option(item.name, item.id)));
   }
-  async function loadModels(refresh = false) {
+  async function loadModels(refresh = false, explicit = false) {
+    if (!explicit && (!settings || settings.saved_key === false)) return;
     if (modelsLoading) return modelsLoading;
     const source = settings?.provider;
     modelsLoading = (async () => {
@@ -302,7 +303,7 @@ export function createClassroomChat({ openSettings, toast }) {
     try {
       const previous = settings.provider;
       settings = await api("/api/ai/classroom-chat/settings", jsonOptions("PUT", body));
-      if (previous.transport !== settings.provider.transport || previous.base_url !== settings.provider.base_url || body.provider?.api_key) {
+      if (settings.saved_key !== false && (previous.transport !== settings.provider.transport || previous.base_url !== settings.provider.base_url || body.provider?.api_key)) {
         models = []; modelsUpdatedAt = 0;
         const previousLoad = modelsLoading;
         if (previousLoad) void previousLoad.then(() => loadModels(true));
@@ -331,7 +332,7 @@ export function createClassroomChat({ openSettings, toast }) {
     } catch (exc) { if (sessionId === id) error(exc.message); }
   });
   e.Settings.addEventListener("click", () => openSettings($("#chatModel")));
-  e.RefreshModels.addEventListener("click", () => void loadModels(true));
+  e.RefreshModels.addEventListener("click", () => void loadModels(true, true));
   $("#chatResetPrompt").addEventListener("click", () => {
     $("#chatPrompt").value = defaultPrompt; settingsDirty = true;
     settingsEditVersion++;
@@ -359,11 +360,11 @@ export function createClassroomChat({ openSettings, toast }) {
     delay: () => loadedId !== sessionId || sessionActive || submitting.has(sessionId) || docFor(sessionId).running ? 4000 : 60000,
     events: ['sonalore:viewchange']});
   const refreshModelCatalog = () => {
-    if (!document.hidden && settings && Date.now() - modelsUpdatedAt >= 300000 &&
+    if (!document.hidden && settings && settings.saved_key !== false && Date.now() - modelsUpdatedAt >= 300000 &&
         (classroomPanelVisible($('#chatPanel')) || $('#settingsDialog')?.open)) void loadModels();
   };
   setInterval(refreshModelCatalog, 60000);
   document.addEventListener("visibilitychange", refreshModelCatalog);
   controls(); void loadSettings();
-  return { showSession, loadSettings, refreshModels: () => loadModels(true) };
+  return { showSession, loadSettings, refreshModels: () => { if (settings?.saved_key !== false) void loadModels(true, false); } };
 }

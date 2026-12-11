@@ -259,17 +259,17 @@ def task_pdf_reopen(p):
 
 @test('tasks_pdf_late_picker_does_not_erase_typed_path')
 def task_pdf_picker_edit(p):
- setup_tasks(p);hold(p,'GET','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#choosePdf').click();p.locator('#pdfPaths').fill('/tmp/typed.pdf');reply(p,{'paths':['/tmp/picked.pdf']})
+ setup_tasks(p);hold(p,'POST','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#choosePdf').click();p.locator('#pdfPaths').fill('/tmp/typed.pdf');reply(p,{'paths':['/tmp/picked.pdf']})
  expect(p.locator('#choosePdf')).to_be_enabled();expect(p.locator('#pdfPaths')).to_have_value('/tmp/typed.pdf')
 
 @test('tasks_pdf_late_picker_does_not_cross_dialog_sessions')
 def task_pdf_picker_reopen(p):
- setup_tasks(p);hold(p,'GET','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#choosePdf').click();p.keyboard.press('Escape');p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/new.pdf');reply(p,{'paths':['/tmp/old-choice.pdf']})
+ setup_tasks(p);hold(p,'POST','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#choosePdf').click();p.keyboard.press('Escape');p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/new.pdf');reply(p,{'paths':['/tmp/old-choice.pdf']})
  expect(p.locator('#choosePdf')).to_be_enabled();expect(p.locator('#pdfPaths')).to_have_value('/tmp/new.pdf')
 
 @test('tasks_pdf_cannot_submit_during_file_picker')
 def task_pdf_picker_guard(p):
- setup_tasks(p);hold(p,'GET','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/old.pdf');p.locator('#choosePdf').click();expect(p.locator('#submitPdf')).to_be_disabled();reply(p,{'cancelled':True});expect(p.locator('#submitPdf')).to_be_enabled()
+ setup_tasks(p);hold(p,'POST','/api/pdf-ai/choose-files');p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/old.pdf');p.locator('#choosePdf').click();expect(p.locator('#submitPdf')).to_be_disabled();reply(p,{'cancelled':True});expect(p.locator('#submitPdf')).to_be_enabled()
 
 @test('tasks_pdf_whitespace_is_not_submitted')
 def task_pdf_empty(p):
@@ -294,7 +294,7 @@ def task_pdf_error(p):
 
 @test('tasks_pdf_picker_cancel_preserves_draft')
 def task_pdf_cancel(p):
- setup_tasks(p);p.evaluate("__net.fail('GET','/api/pdf-ai/choose-files',200,{cancelled:true})");p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/keep.pdf');p.locator('#choosePdf').click();expect(p.locator('#pdfPaths')).to_have_value('/tmp/keep.pdf')
+ setup_tasks(p);p.evaluate("__net.fail('POST','/api/pdf-ai/choose-files',200,{cancelled:true})");p.locator('#newPdf').click();p.locator('#pdfPaths').fill('/tmp/keep.pdf');p.locator('#choosePdf').click();expect(p.locator('#pdfPaths')).to_have_value('/tmp/keep.pdf')
 
 @test('tasks_pdf_entry_query_keeps_course_and_embedding')
 def task_pdf_query(p):

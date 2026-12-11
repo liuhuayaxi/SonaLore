@@ -52,6 +52,7 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
         "library-migrations", "repair-backups", "mineru-upgrade-backups",
         "remote-operations", "tasks", "uploads", "library-last-index.json",
         "smartclass/queue.json", "smartclass/imports.json",
+        "sonalore.db", "sonalore.db-wal", "sonalore.db-shm",
     ))
     add(SETTINGS_PATH, "配置/app-settings.json")
     for path in sorted(SETTINGS_PATH.parent.glob(SETTINGS_PATH.name + ".*")):
@@ -140,7 +141,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                 if stat.S_ISDIR(mode):
                     archive.writestr(name.rstrip("/") + "/", b"")
                     continue
-                info = (zipfile.ZipInfo(name) if stat.S_ISLNK(mode)
+                info = (zipfile.ZipInfo(name) if (stat.S_ISLNK(mode) or stamp[0] == -1)
                         else zipfile.ZipInfo.from_file(path, arcname=name, strict_timestamps=False))
                 info.create_system = 3
                 info.external_attr = mode << 16
@@ -149,6 +150,15 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                     payload = link_target(path).encode("utf-8")
                     archive.writestr(info, payload)
                     digest.update(payload)
+                elif stamp[0] == -1:
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    payload = path.read_bytes()
+                    if _stamp(path) != stamp:
+                        raise ValueError(f"备份期间文件发生变化，请重试：{path.name}")
+                    archive.writestr(info, payload)
+                    digest.update(payload)
+                    processed += len(payload)
+                    update(processed_bytes=processed)
                 else:
                     # Already compressed recordings/PDFs need little CPU.
                     info.compress_type = (zipfile.ZIP_STORED if path.suffix.lower() in

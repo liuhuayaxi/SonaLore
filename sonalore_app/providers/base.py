@@ -28,18 +28,14 @@ class ProviderVerificationRequired(ProviderError):
 
 
 def private_json(path: Path, value: Any) -> None:
-    """Write JSON atomically with 0o700 directory permissions for provider credentials/state."""
+    """Persist provider credentials/state into the unified SQLite database."""
+    from ..durable import atomic_json
     path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".write-")
+    atomic_json(path, value)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(value, handle, ensure_ascii=False, indent=2)
-            handle.flush()
-            os.fsync(handle.fileno())
-        Path(name).replace(path)
-    finally:
-        Path(name).unlink(missing_ok=True)
+        path.chmod(0o600)
+    except OSError:
+        pass
 
 
 class _DictDataclass(Mapping[str, Any]):

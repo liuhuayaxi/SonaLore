@@ -133,6 +133,7 @@ const state = {
 };
 let healthPoll, aiTasksPoll, summaryStatusPoll;
 let healthStatus = "loading", healthSignature = "";
+let lastHealth = { status: "idle", asr_provider: "local" };
 let capturePollingActive = false, lastAiTasksAt = 0, aiTasksFailed = false;
 const summaryStatusRequests = new Map(), summaryStatuses = new Map();
 const settingsNavigation = createSettingsNavigation();
@@ -157,6 +158,10 @@ const {
   onRetrySegment: retrySegmentAi,
   onSessionShown: (session) => { summaryView?.renderSession(session); classroomChat?.showSession(session);
     continuation.remember(session);
+    if (healthStatus !== "error") {
+      $("#recognitionStatus").textContent = recognitionText(lastHealth, session?.inference);
+      healthSignature = "";
+    }
     // Show this session's inference receipt now instead of at the next idle health poll.
     void healthPoll?.refresh().catch(() => {});
     const button = $("#openCompletedNote");
@@ -2160,7 +2165,11 @@ async function chooseStorageRoot() {
   if (!els.chooseStorageRoot) return;
   els.chooseStorageRoot.disabled = true;
   try {
-    const response = await fetch("/api/library/choose-root", { cache: "no-store" });
+    const response = await fetch("/api/library/choose-root", {
+      method: "POST",
+      headers: { "X-SonaLore-Client": "workbench" },
+      cache: "no-store",
+    });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || "无法打开文件夹选择器");
     if (payload.cancelled) return;
@@ -2205,6 +2214,7 @@ async function pollHealth() {
     if (!response.ok) throw new Error("服务健康检查失败");
     const health = await response.json();
     healthStatus = health.status;
+    lastHealth = health;
     const signature = JSON.stringify([health.status, health.detail, health.model, health.device, health.asr_provider, state.shownSession?.inference]);
     if (healthSignature === signature) return;
     healthSignature = signature;

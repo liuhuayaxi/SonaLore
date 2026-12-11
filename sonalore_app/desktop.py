@@ -1,13 +1,58 @@
-"""Native Windows desktop actions (dialogs, clipboard, Explorer, Chrome).
+"""Native desktop actions (dialogs, clipboard, Explorer/Finder, Chrome).
 
-macOS keeps its Finder/AppleScript implementations at the call sites.
+Provides a single concurrency-guarded boundary for native OS dialogs and
+parameterized script execution on both Windows and macOS.
 """
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import threading
+
+from .request_security import validate_local_input_path
+
+_DIALOG_LOCK = threading.Lock()
+_APPROVED_LOCK = threading.Lock()
+_APPROVED_PATHS: set[str] = set()
+
+
+class DialogBusyError(RuntimeError):
+    """Raised when another native file/folder picker dialog is already open."""
+
+
+@contextlib.contextmanager
+def dialog_slot():
+    """Ensure at most one native OS file/folder dialog is open at any moment."""
+    if not _DIALOG_LOCK.acquire(blocking=False):
+        raise DialogBusyError("已有系统文件选择窗口正在打开，请先完成或取消当前选择")
+    try:
+        yield
+    finally:
+        _DIALOG_LOCK.release()
+
+
+def record_approved_paths(paths: list[str] | tuple[str, ...]) -> None:
+    with _APPROVED_LOCK:
+        for item in paths:
+            if item:
+                try:
+                    _APPROVED_PATHS.add(str(Path(item).expanduser().resolve()))
+                except OSError:
+                    _APPROVED_PATHS.add(str(item))
+
+
+def is_approved_picker_path(path: str | os.PathLike) -> bool:
+    with _APPROVED_LOCK:
+        try:
+            key = str(Path(path).expanduser().resolve())
+        except OSError:
+            key = str(path)
+        return key in _APPROVED_PATHS
+
 
 _PRELUDE = ('$ErrorActionPreference = "Stop"; '
             '[Console]::InputEncoding = [Text.Encoding]::UTF8; '
@@ -56,30 +101,91 @@ def _powershell(script, *, stdin=None, env=None, timeout=None):
 
 def choose_folder(prompt, default):
     """Return the selected folder, or None when the dialog is cancelled."""
-    result = _powershell(_RAISE_DIALOG + (
-        '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; '
-        '$dialog.Description = $env:SONALORE_DIALOG_PROMPT; '
-        '$dialog.SelectedPath = $env:SONALORE_DIALOG_DEFAULT; '
-        '$dialog.ShowNewFolderButton = $true; '
-        'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
-        '[Console]::Out.Write($dialog.SelectedPath)'),
-        env={'SONALORE_DIALOG_PROMPT': prompt, 'SONALORE_DIALOG_DEFAULT': str(default)})
+    with dialog_slot():
+        if sys.platform == "darwin":
+            return choose_folder_macos(prompt, default)
+        result = _powershell(_RAISE_DIALOG + (
+            '$dialog = New-Object System.Windows.Forms.FolderBrowserDialog; '
+            '$dialog.Description = $env:SONALORE_DIALOG_PROMPT; '
+            '$dialog.SelectedPath = $env:SONALORE_DIALOG_DEFAULT; '
+            '$dialog.ShowNewFolderButton = $true; '
+            'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
+            '[Console]::Out.Write($dialog.SelectedPath)'),
+            env={'SONALORE_DIALOG_PROMPT': str(prompt), 'SONALORE_DIALOG_DEFAULT': str(default)})
+        selected = result.stdout.strip()
+        if result.returncode == 0 and selected:
+            record_approved_paths([selected])
+            return selected
+        return None
+
+
+def choose_folder_macos(prompt: str, default: str | os.PathLike) -> str | None:
+    """Open the macOS Finder folder chooser passing parameters via argv (no string interpolation)."""
+    script = (
+        "on run argv\n"
+        "set dialogPrompt to item 1 of argv\n"
+        "set defaultDir to POSIX file (item 2 of argv)\n"
+        "return POSIX path of (choose folder with prompt dialogPrompt default location defaultDir)\n"
+        "end run"
+    )
+    result = subprocess.run(
+        ["osascript", "-e", script, str(prompt), str(default)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
     selected = result.stdout.strip()
-    return selected if result.returncode == 0 and selected else None
+    if selected:
+        record_approved_paths([selected])
+        return selected
+    return None
 
 
 def choose_pdf_files(prompt):
-    result = _powershell(_RAISE_DIALOG + (
-        '$dialog = New-Object System.Windows.Forms.OpenFileDialog; '
-        '$dialog.Title = $env:SONALORE_DIALOG_PROMPT; '
-        '$dialog.Filter = "PDF (*.pdf)|*.pdf"; '
-        '$dialog.Multiselect = $true; '
-        'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
-        '[Console]::Out.Write(($dialog.FileNames -join "`n"))'),
-        env={'SONALORE_DIALOG_PROMPT': prompt})
+    with dialog_slot():
+        if sys.platform == "darwin":
+            return choose_pdf_files_macos(prompt)
+        result = _powershell(_RAISE_DIALOG + (
+            '$dialog = New-Object System.Windows.Forms.OpenFileDialog; '
+            '$dialog.Title = $env:SONALORE_DIALOG_PROMPT; '
+            '$dialog.Filter = "PDF (*.pdf)|*.pdf"; '
+            '$dialog.Multiselect = $true; '
+            'if ($dialog.ShowDialog() -ne "OK") { exit 1 }; '
+            '[Console]::Out.Write(($dialog.FileNames -join "`n"))'),
+            env={'SONALORE_DIALOG_PROMPT': str(prompt)})
+        if result.returncode != 0:
+            return []
+        paths = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        record_approved_paths(paths)
+        return paths
+
+
+def choose_pdf_files_macos(prompt: str) -> list[str]:
+    """Open the macOS Finder PDF file chooser passing prompt via argv."""
+    script = (
+        "on run argv\n"
+        "set dialogPrompt to item 1 of argv\n"
+        'set chosenFiles to choose file with prompt dialogPrompt of type {"com.adobe.pdf"} with multiple selections allowed\n'
+        'set outputText to ""\n'
+        "repeat with chosenFile in chosenFiles\n"
+        "    set outputText to outputText & POSIX path of chosenFile & linefeed\n"
+        "end repeat\n"
+        "return outputText\n"
+        "end run"
+    )
+    result = subprocess.run(
+        ["osascript", "-e", script, str(prompt)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     if result.returncode != 0:
         return []
-    return [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    paths = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    record_approved_paths(paths)
+    return paths
 
 
 def copy_text(value):
@@ -90,17 +196,19 @@ def copy_text(value):
 
 
 def copy_file(path):
+    validated = validate_local_input_path(path, label="复制文件路径")
     result = _powershell(
         '$files = New-Object System.Collections.Specialized.StringCollection; '
         '[void]$files.Add($env:SONALORE_CLIPBOARD_FILE); '
         '[System.Windows.Forms.Clipboard]::SetFileDropList($files)',
-        env={'SONALORE_CLIPBOARD_FILE': str(path)}, timeout=20)
+        env={'SONALORE_CLIPBOARD_FILE': str(validated)}, timeout=20)
     if result.returncode:
         raise ValueError('未能复制文件：' + result.stderr[-300:])
 
 
 def reveal(folder):
-    os.startfile(str(folder))  # noqa: S606 - a validated local folder opened in Explorer
+    validated = validate_local_input_path(folder, label="打开目录路径")
+    os.startfile(str(validated))  # noqa: S606 - a validated local folder opened in Explorer
 
 
 def chrome_executable():
