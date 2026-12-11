@@ -425,7 +425,7 @@ function renderLessons() {
           `<button type="button" class="lesson-button${state.current?.id === n.id ? " active" : ""}" data-note="${n.id}" ${state.current?.id === n.id ? 'aria-current="page"' : ""}><span class="lesson-title">${esc(n.title)}</span><span class="lesson-meta">${esc(String(n.date).slice(5))} · ${esc(state.course ? chapterLabel(n) : n.course)}</span></button>`,
       )
       .join("") ||
-    '<p class="empty-list">当前课程、章节内没有笔记。可以切换筛选条件。</p>';
+    `<p class="empty-list">${esc(sync.error || "当前课程、章节内没有笔记。可以切换筛选条件。")}</p>`;
 }
 function closeMenu() {
   readingLayout.closeMobile();
@@ -1672,6 +1672,7 @@ window.addEventListener("account-sync", () => {
       sync.get("annotation", state.current?.id)?.text || "";
   renderConflicts();
   renderContinue();
+  if (sync.error) renderLessons();
   if (state.view === "workspace") {
     workspace?.updateReading();
     void workspace?.loadReadingTime();
@@ -1760,6 +1761,7 @@ try {
     getNotes: courseNotes,
     getProgress: (id) => sync.get("progress", id),
     getUserId: () => sync.user?.id,
+    getSyncError: () => sync.error,
     openNote: (id) => loadNote(id, { restore: true }),
   });
   renderCourses();

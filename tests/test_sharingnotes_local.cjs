@@ -105,3 +105,19 @@ test('local MCP credentials enforce scopes and can be revoked', async t => {
   assert.equal((await run('/api/connections', 'POST', { id })).status, 200);
   assert.equal((await run('/mcp', 'POST', listTools, authorized)).status, 401);
 });
+
+test('account sync exposes Windows 503 limitation detail instead of generic retry', async () => {
+  const { createAccountSync } = await import('../sharingnotes_local/docs/account-sync.js');
+  const events = [];
+  const sync = createAccountSync({
+    fetcher: async () => new Response(JSON.stringify({ detail: '本地 Sharing Notes 阅读器暂不支持 Windows' }), {
+      status: 503,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+    notify: detail => events.push(detail),
+  });
+  await sync.pull();
+  assert.equal(sync.error, '本地 Sharing Notes 阅读器暂不支持 Windows');
+  assert.equal(sync.state, '本地 Sharing Notes 阅读器暂不支持 Windows');
+  assert.equal(events.at(-1)?.error, '本地 Sharing Notes 阅读器暂不支持 Windows');
+});

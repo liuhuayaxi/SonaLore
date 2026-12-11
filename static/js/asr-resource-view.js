@@ -3,7 +3,8 @@ export function asrResourceView(phase, live, now = Date.now()) {
   const saved = phase?.execution || {};
   const execution = saved.provider && (!live?.provider || Number(saved.updated_at || 0) >= Number(live.updated_at || 0))
     ? saved : live || saved;
-  const name = {local: 'Mac', remote: 'Windows'}[execution.provider];
+  const localName = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent || '') ? '本机' : 'Mac';
+  const name = {local: execution.device || live?.device || localName, remote: 'Windows'}[execution.provider];
   const label = name ? `${name} 转写${execution.fallback ? '（已回退）' : ''}` : '转写设备待确认';
   const usage = live?.usage;
   const age = typeof usage?.sampled_at === 'number' ? now / 1000 - usage.sampled_at : Infinity;

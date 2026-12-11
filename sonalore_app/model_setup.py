@@ -1,26 +1,59 @@
 """Shared launch/runtime model policy; downloads are an explicit operation."""
 import argparse
+import json
 import os
 import sys
 from pathlib import Path
 
 from .paths import ROOT
 
+# Local Qwen3-ASR runs on Apple Silicon through MLX, and on Windows/Linux
+# through PyTorch on an NVIDIA GPU (CUDA). Both use the same 1.7B model.
+BACKENDS = {
+    'mlx': {'repo_id': 'mlx-community/Qwen3-ASR-1.7B-bf16', 'directory': 'models/Qwen3-ASR-1.7B-MLX-bf16',
+            'model': 'Qwen3-ASR-1.7B-MLX-bf16', 'device': 'Apple Silicon MLX',
+            'label': 'Apple Silicon GPU (MLX · BF16)'},
+    'cuda': {'repo_id': 'Qwen/Qwen3-ASR-1.7B', 'directory': 'models/Qwen3-ASR-1.7B',
+             'model': 'Qwen3-ASR-1.7B', 'device': 'NVIDIA CUDA',
+             'label': 'NVIDIA GPU · CUDA (BF16)'},
+}
+
+
+def asr_backend():
+    chosen = os.getenv('SONALORE_ASR_BACKEND') or ('mlx' if sys.platform == 'darwin' else 'cuda')
+    if chosen not in BACKENDS:
+        raise ValueError(f'SONALORE_ASR_BACKEND 只能是 {"、".join(BACKENDS)}')
+    return chosen
+
+
+def backend_info():
+    return BACKENDS[asr_backend()]
+
 
 def model_path():
-    path = Path(os.getenv('SONALORE_MODEL_PATH', ROOT / 'models/Qwen3-ASR-1.7B-MLX-bf16')).expanduser()
+    path = Path(os.getenv('SONALORE_MODEL_PATH', ROOT / backend_info()['directory'])).expanduser()
     return (path if path.is_absolute() else ROOT / path).resolve()
+
+
+def weights_ready(path):
+    if (path / 'model.safetensors').is_file():
+        return True
+    try:
+        index = json.loads((path / 'model.safetensors.index.json').read_text(encoding='utf-8'))
+        shards = set(index['weight_map'].values())
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    # An interrupted download can leave the index without every shard.
+    return bool(shards) and all((path / shard).is_file() for shard in shards)
 
 
 def launch_plan():
     path = model_path()
-    return {'mode': 'local', 'path': path, 'local_required': True,
-            'ready': (path / 'model.safetensors').is_file() or
-                     (path / 'model.safetensors.index.json').is_file()}
+    return {'mode': 'local', 'path': path, 'local_required': True, 'ready': weights_ready(path)}
 
 
 def requirements_path():
-    return ROOT / 'requirements.lock'
+    return ROOT / ('requirements-windows.lock' if sys.platform == 'win32' else 'requirements.lock')
 
 
 def prepare_model(download=None):
@@ -30,7 +63,7 @@ def prepare_model(download=None):
     if download is None:
         from huggingface_hub import snapshot_download
         download = snapshot_download
-    download(repo_id='mlx-community/Qwen3-ASR-1.7B-bf16', local_dir=str(plan['path']), max_workers=2)
+    download(repo_id=backend_info()['repo_id'], local_dir=str(plan['path']), max_workers=2)
     return launch_plan()
 
 
@@ -58,7 +91,8 @@ def main():
     if plan['ready']:
         print(f"本地模型已准备：{plan['path']}；实际转写时加载。")
     else:
-        print('网页服务可以启动；本地转写前请运行 .venv/bin/python -m sonalore_app.model_setup prepare。')
+        python = r'.venv\Scripts\python.exe' if sys.platform == 'win32' else '.venv/bin/python'
+        print(f'网页服务可以启动；本地转写前请运行 {python} -m sonalore_app.model_setup prepare。')
 
 
 if __name__ == '__main__':

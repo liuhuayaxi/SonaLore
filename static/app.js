@@ -95,6 +95,7 @@ const els = {
   batchStage: $("#batchStage"), batchRaw: $("#batchRaw"), batchAi: $("#batchAi"), batchQueue: $("#batchQueue"),
   footerDevice: $("#footerDevice"), toast: $("#toast"),
 };
+if (/Windows/.test(navigator.userAgent)) els.hardwareMode.options[0].textContent = "NVIDIA GPU · CUDA（推荐）";
 
 const API_STORAGE_KEY = "sonalore-api-settings-v1";
 const CONTEXT_MIGRATION_KEY = "sonalore-context-model-aware-v2";

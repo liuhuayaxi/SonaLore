@@ -9,6 +9,7 @@ Nothing here submits answers or changes anything on Yuketang.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -47,8 +48,9 @@ def _playwright():
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:  # pragma: no cover - depends on local install
+        cmd = r"uv pip install --python .venv\Scripts\python.exe playwright" if sys.platform == "win32" else ".venv/bin/pip install playwright"
         raise PlaywrightMissing(
-            "未安装 Playwright：请运行 .venv/bin/pip install playwright（使用本机 Google Chrome，无需下载浏览器）"
+            f"未安装 Playwright：请运行 {cmd}（使用本机 Google Chrome，无需下载浏览器）"
         ) from exc
     return sync_playwright
 

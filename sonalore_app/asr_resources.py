@@ -9,6 +9,10 @@ import sys
 import time
 
 
+# 'Windows' already names the remote inference node.
+LOCAL_NAME = 'Mac' if sys.platform == 'darwin' else '本机'
+
+
 def percent(value):
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -34,7 +38,7 @@ def execution(record):
             mode = 'local' if meta.get('status') in {'active', 'processing'} else config.get('asr_provider')
             provider = {'local': 'local', 'remote_only': 'remote'}.get(mode)
             basis = 'configured' if provider else 'unknown'
-    name = {'local': 'Mac', 'remote': 'Windows'}.get(provider)
+    name = {'local': LOCAL_NAME, 'remote': 'Windows'}.get(provider)
     label = f'{name} 转写' if name else '转写设备待确认'
     if fallback:
         label += '（已回退）'
@@ -43,7 +47,7 @@ def execution(record):
 
 
 def mac_usage():
-    result = {'device': 'Mac', 'scope': 'host', 'cpu_percent': None, 'gpu_percent': None,
+    result = {'device': LOCAL_NAME, 'scope': 'host', 'cpu_percent': None, 'gpu_percent': None,
               'sampled_at': time.time()}
     if sys.platform != 'darwin':
         return result

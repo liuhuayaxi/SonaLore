@@ -4,6 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
+export SONALORE_START_EPOCH="${SONALORE_START_EPOCH:-$(date +%s)}"
 export SONALORE_CLASSROOM_EDITION="${SONALORE_CLASSROOM_EDITION-${QWEN_ASR_CLASSROOM_EDITION:-1}}"
 
 PORT="${SONALORE_PORT-${QWEN_ASR_PORT:-8765}}"
@@ -70,7 +71,14 @@ fi
 "$PYTHON" -m sonalore_app.model_setup check
 
 say_line "正在启动本地服务；模型将在点击转写时按需加载…"
-"$PYTHON" -m sonalore_app.service_control start
+"$PYTHON" -m sonalore_app.service_control start || {
+  code=$?
+  if [ "$code" -eq 130 ]; then
+    say_line "启动已由停止命令取消。"
+    exit 0
+  fi
+  exit "$code"
+}
 if [ "${WTP_NO_OPEN:-0}" != "1" ] && [ "${SONALORE_RESTART-${QWEN_ASR_RESTART:-0}}" != "1" ]; then
   open "$URL"
 fi

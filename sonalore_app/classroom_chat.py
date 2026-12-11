@@ -354,10 +354,17 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
             credential = secrets.get('chat', base)
             if not credential and secrets is ai_secret_store:
                 _, credential = provider_credentials({'ai': {'chat_provider': provider}}, 'chat')
+            if not credential and not refresh and not preferences.path.exists():
+                return {'models': [], 'source': 'unconfigured'}
             identity = (base, hashlib.sha256(credential.encode()).hexdigest())
             async with model_lock:
                 if refresh or model_cache.get('identity') != identity or time.monotonic() - model_cache.get('at', 0) > 300:
-                    models = await list_api_models(provider, credential=credential)
+                    try:
+                        models = await list_api_models(provider, credential=credential)
+                    except AIRequestError:
+                        if not credential and not refresh:
+                            return {'models': [], 'source': 'unconfigured'}
+                        raise
                     model_cache.update(models=models, identity=identity, at=time.monotonic())
                 return {'models': model_cache['models'], 'source': 'api'}
         except (OSError, ValueError, RuntimeError) as exc:
