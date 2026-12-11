@@ -64,14 +64,16 @@ _pairing = threading.local()
 def _blocked(sock):
     return sock.family in (socket.AF_INET, socket.AF_INET6) and not getattr(_pairing, "active", False)
 
-def _isolated_connect(sock, address):
+def _require_mocked_network(sock):
     if _blocked(sock):
         raise RuntimeError("Tests must mock network access; real accounts are isolated")
+
+def _isolated_connect(sock, address):
+    _require_mocked_network(sock)
     return _connect(sock, address)
 
 def _isolated_connect_ex(sock, address):
-    if _blocked(sock):
-        raise RuntimeError("Tests must mock network access; real accounts are isolated")
+    _require_mocked_network(sock)
     return _connect_ex(sock, address)
 
 def _isolated_socketpair(*args, **kwargs):
@@ -86,3 +88,15 @@ socket.socketpair = _isolated_socketpair
 
 socket.socket.connect = _isolated_connect
 socket.socket.connect_ex = _isolated_connect_ex
+
+if sys.platform == "win32":
+    from asyncio.windows_events import IocpProactor
+
+    _proactor_connect = IocpProactor.connect
+
+    def _isolated_proactor_connect(self, sock, address):
+        # Proactor asyncio uses ConnectEx rather than socket.connect.
+        _require_mocked_network(sock)
+        return _proactor_connect(self, sock, address)
+
+    IocpProactor.connect = _isolated_proactor_connect

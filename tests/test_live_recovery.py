@@ -157,6 +157,7 @@ class DurableJobTests(unittest.IsolatedAsyncioTestCase):
                 record.save_all()
             with patch.object(app, 'recording_store', store), patch.object(record, 'complete', complete), \
                  patch.object(app, 'build_note_summary', side_effect=summarize), \
+                 patch.object(app, 'generate_recording_title', side_effect=ValueError('mock naming failure')) as generate_title, \
                  patch.object(app.ai_secret_store, 'update') as save_keys, \
                  patch.object(RecordingRecord, 'make_bundle'):
                 await app.begin_recording_end(session, payload)
@@ -167,6 +168,7 @@ class DurableJobTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(finish, 2)
                 job = app.background_summary_tasks.get(record.id)
                 if job: await asyncio.wait_for(job, 2)
+                generate_title.assert_awaited_once()
                 self.assertTrue(save_keys.called)
             saved = RecordingRecord.load(record.directory)
             self.assertEqual(saved.metadata['status'], 'completed')
