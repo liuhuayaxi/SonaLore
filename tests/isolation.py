@@ -1,10 +1,19 @@
 """All tests use disposable settings, credentials, libraries and OAuth tokens."""
 import atexit
 import os
+import sys
 import tempfile
 
-_root = tempfile.TemporaryDirectory(prefix="sonalore-tests-")
-os.environ["SONALORE_DATA_DIR"] = _root.name
+if "tests.isolation" in sys.modules and "isolation" not in sys.modules:
+    sys.modules["isolation"] = sys.modules["tests.isolation"]
+elif "isolation" in sys.modules and "tests.isolation" not in sys.modules:
+    sys.modules["tests.isolation"] = sys.modules["isolation"]
+
+if not os.environ.get("_SONALORE_ISOLATED_PID") == str(os.getpid()):
+    _root = tempfile.TemporaryDirectory(prefix="sonalore-tests-")
+    os.environ["SONALORE_DATA_DIR"] = _root.name
+    os.environ["_SONALORE_ISOLATED_PID"] = str(os.getpid())
+    atexit.register(_root.cleanup)
 os.environ["SONALORE_TESTING"] = "1"
 os.environ["SONALORE_AUTO_CONVERT"] = "0"
 for key in ("SONALORE_STORAGE_ROOT", "SONALORE_SETTINGS_PATH", "SONALORE_LEGACY_RECORDINGS_DIR"):
@@ -12,7 +21,6 @@ for key in ("SONALORE_STORAGE_ROOT", "SONALORE_SETTINGS_PATH", "SONALORE_LEGACY_
 for key in tuple(os.environ):
     if (key.startswith("AI_") or key.startswith("OPENAI_")) and ("KEY" in key or "TOKEN" in key):
         os.environ.pop(key, None)
-atexit.register(_root.cleanup)
 
 import socket
 import threading

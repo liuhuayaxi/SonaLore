@@ -2122,32 +2122,18 @@ async def update_library_settings(payload: dict[str, Any] = Body(...)) -> dict[s
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/library/choose-root")
-async def choose_library_root() -> dict[str, Any]:
+@app.post("/api/library/choose-root")
+async def choose_library_root(request: Request) -> dict[str, Any]:
     """Open the native system folder picker for the local web app."""
-    if sys.platform == "win32":
-        from sonalore_app.desktop import choose_folder
-        selected = await asyncio.to_thread(choose_folder, "选择 SonaLore 资料库位置", app_settings.storage_root)
-        if not selected:
-            return {"cancelled": True}
-        return {"cancelled": False, "storage_root": str(Path(selected).expanduser().resolve())}
-    if sys.platform != "darwin":
+    if not request.headers.get("origin") and not service_header(request.headers, "client"):
+        raise HTTPException(status_code=403, detail="请从本机工作台操作")
+    if sys.platform not in {"win32", "darwin"}:
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生文件夹选择器，请直接填写绝对路径")
-    default_path = str(app_settings.storage_root).replace('\\', '\\\\').replace('"', '\\"')
-    script = (
-        'POSIX path of (choose folder with prompt "选择 SonaLore 资料库位置" '
-        f'default location POSIX file "{default_path}")'
-    )
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["osascript", "-e", script],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        return {"cancelled": True}
-    selected = result.stdout.strip()
+    from sonalore_app.desktop import DialogBusyError, choose_folder
+    try:
+        selected = await asyncio.to_thread(choose_folder, "选择 SonaLore 资料库位置", app_settings.storage_root)
+    except DialogBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not selected:
         return {"cancelled": True}
     return {"cancelled": False, "storage_root": str(Path(selected).expanduser().resolve())}
@@ -2157,33 +2143,18 @@ def _pdf_ai_job_snapshot(job: dict[str, Any]) -> dict[str, Any]:
     return pdf_jobs.snapshot(job)
 
 
-@app.get("/api/pdf-ai/choose-files")
-async def choose_pdf_ai_files() -> dict[str, Any]:
+@app.post("/api/pdf-ai/choose-files")
+async def choose_pdf_ai_files(request: Request) -> dict[str, Any]:
     """Open the native PDF picker (Finder on macOS, Explorer on Windows)."""
-    if sys.platform == "win32":
-        from sonalore_app.desktop import choose_pdf_files
-        paths = await asyncio.to_thread(choose_pdf_files, "选择需要生成 AI 友好版本的 PDF")
-        return {"cancelled": not paths, "paths": paths}
-    if sys.platform != "darwin":
+    if not request.headers.get("origin") and not service_header(request.headers, "client"):
+        raise HTTPException(status_code=403, detail="请从本机工作台操作")
+    if sys.platform not in {"win32", "darwin"}:
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生 PDF 选择器")
-    script = """
-set chosenFiles to choose file with prompt "选择需要生成 AI 友好版本的 PDF" of type {"com.adobe.pdf"} with multiple selections allowed
-set outputText to ""
-repeat with chosenFile in chosenFiles
-    set outputText to outputText & POSIX path of chosenFile & linefeed
-end repeat
-return outputText
-"""
-    result = await asyncio.to_thread(
-        subprocess.run,
-        ["osascript", "-e", script],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode != 0:
-        return {"cancelled": True, "paths": []}
-    paths = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    from sonalore_app.desktop import DialogBusyError, choose_pdf_files
+    try:
+        paths = await asyncio.to_thread(choose_pdf_files, "选择需要生成 AI 友好版本的 PDF")
+    except DialogBusyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"cancelled": not paths, "paths": paths}
 
 
@@ -3910,9 +3881,20 @@ async def download_recording(session_id: str, kind: str) -> FileResponse:
         filename = f"{safe_component(str(record.metadata.get('title') or session_id), session_id)}-AI修正后文本.txt"
         media_type = "text/plain; charset=utf-8"
     elif kind == "json":
+        record.save_transcripts()
         path = record.transcript_json_path
+        if not path.exists():
+            raise HTTPException(status_code=404, detail="文件尚未生成")
         filename = f"{session_id}-转写.json"
-        media_type = "application/json"
+        fd, tmp_json = tempfile.mkstemp(prefix=f"sonalore-json-{safe_component(session_id, 'recording')}-", suffix=".export")
+        os.close(fd)
+        Path(tmp_json).write_bytes(path.read_bytes())
+        return EphemeralFileResponse(
+            tmp_json,
+            filename=filename,
+            media_type="application/json",
+            headers={"Cache-Control": "no-store"},
+        )
     else:
         raise HTTPException(status_code=404, detail="不支持的下载类型")
     if not path.exists():

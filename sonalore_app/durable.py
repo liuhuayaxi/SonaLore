@@ -4,10 +4,17 @@ import os
 import tempfile
 from pathlib import Path
 
+from .database import _hook_os_replace, get_db, is_managed_json_path
 from .platform_support import fsync_directory
 
 
 def atomic_bytes(path: Path, value: bytes):
+    path = Path(path)
+    if is_managed_json_path(path):
+        if os.replace is not _hook_os_replace:
+            os.replace(str(path) + ".db-atomic-check.tmp", path)
+        get_db().write_bytes(path, value)
+        return
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(prefix="." + path.name, suffix=".tmp", dir=path.parent)
     try:

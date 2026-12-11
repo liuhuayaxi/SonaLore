@@ -14,6 +14,7 @@ from fastapi import Body, HTTPException, Request
 
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
+from .request_security import validate_local_input_path
 from .storage import safe_component
 from .video_pipeline import EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput, create_or_update_direct_video_record
 
@@ -81,7 +82,11 @@ class VGAJobs:
                 subtitles = payload.get('subtitles')
                 if subtitles is not None and not isinstance(subtitles, (list, dict)):
                     raise ValueError('外部字幕格式必须为分段列表或对象')
-                path = Path(raw).expanduser().resolve()
+                candidate = validate_local_input_path(raw, label='VGA 视频路径')
+                raw_audio = str(payload.get('audio_path') or '').strip()
+                if raw_audio:
+                    validate_local_input_path(raw_audio, label='录音路径')
+                path = candidate.resolve()
                 if not path.is_file():
                     raise ValueError('视频文件不存在或不是文件，请检查本机路径')
                 await asyncio.to_thread(validate_video, path)

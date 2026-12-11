@@ -12,6 +12,7 @@ import plistlib
 import re
 import shutil
 from pathlib import Path
+from .database import migrate_all_json_to_sqlite
 from .durable import atomic_bytes, atomic_json
 from .platform_support import exclusive_lock
 

@@ -41,6 +41,9 @@ def find_mineru_binary() -> Path | None:
     return None
 
 
+from .request_security import validate_local_input_path
+
+
 def validate_pdf_sources(raw_paths: Iterable[object]) -> list[Path]:
     paths: list[Path] = []
     seen: set[Path] = set()
@@ -48,7 +51,7 @@ def validate_pdf_sources(raw_paths: Iterable[object]) -> list[Path]:
         value = str(raw or "").strip()
         if not value:
             continue
-        candidate = Path(value).expanduser()
+        candidate = validate_local_input_path(value, label="PDF 路径")
         if not candidate.is_absolute():
             raise ValueError("PDF 路径必须是绝对路径")
         source = candidate.resolve()
