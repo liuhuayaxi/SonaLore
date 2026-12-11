@@ -8,6 +8,7 @@ tables plus a transparent virtual document layer for ``pathlib.Path`` / ``os`` /
 """
 from __future__ import annotations
 
+import atexit
 import errno
 import fnmatch
 import io
@@ -34,6 +35,9 @@ _RAW_OS_WALK = os.walk
 _RAW_OS_SCANDIR = os.scandir
 _RAW_OS_RMDIR = os.rmdir
 _RAW_OS_OPEN = os.open
+_RAW_OS_REALPATH = os.path.realpath
+
+_IN_RAW_CALL = threading.local()
 
 _RAW_PATH_EXISTS = Path.exists
 _RAW_PATH_IS_FILE = Path.is_file
@@ -108,30 +112,15 @@ def _raw_unlink_safe(p: str | os.PathLike) -> None:
 
 
 def _raw_realpath(path_str: str) -> str:
-    """Resolve symlinks on disk using unpatched lstat without recursion."""
-    p = os.path.abspath(os.path.expanduser(path_str))
+    """Resolve symlinks and Windows 8.3 short paths using native realpath without hook recursion."""
+    prev = getattr(_IN_RAW_CALL, "active", False)
+    _IN_RAW_CALL.active = True
     try:
-        # Resolve existing ancestor symlinks (e.g. /var -> /private/var on macOS)
-        parts = Path(p).parts
-        cur = Path(parts[0])
-        for idx in range(1, len(parts)):
-            nxt = cur / parts[idx]
-            try:
-                st = _RAW_OS_LSTAT(str(nxt))
-                if stat_module.S_ISLNK(st.st_mode):
-                    target = os.readlink(str(nxt))
-                    if os.path.isabs(target):
-                        cur = Path(_raw_realpath(target))
-                    else:
-                        cur = Path(_raw_realpath(str(cur / target)))
-                else:
-                    cur = nxt
-            except OSError:
-                cur = nxt.joinpath(*parts[idx + 1:])
-                break
-        res = str(cur)
-    except Exception:
-        res = p
+        res = _RAW_OS_REALPATH(os.path.abspath(os.path.expanduser(path_str)))
+    except OSError:
+        res = os.path.abspath(os.path.expanduser(path_str))
+    finally:
+        _IN_RAW_CALL.active = prev
     if os.name == "nt":
         res = os.path.normpath(res)
     return res
@@ -1245,6 +1234,8 @@ def _hook_path_rmdir(self: Path) -> None:
 
 
 def _hook_os_stat(path, *args, **kwargs):
+    if getattr(_IN_RAW_CALL, "active", False):
+        return _RAW_OS_STAT(path, *args, **kwargs)
     if not isinstance(path, int) and not args:
         raw = os.fspath(path)
         if isinstance(raw, str) and (raw.endswith(".json") or raw.endswith(".json.last-good")):
@@ -1255,6 +1246,8 @@ def _hook_os_stat(path, *args, **kwargs):
 
 
 def _hook_os_lstat(path, *args, **kwargs):
+    if getattr(_IN_RAW_CALL, "active", False):
+        return _RAW_OS_LSTAT(path, *args, **kwargs)
     if not isinstance(path, int) and not args and not kwargs:
         raw = os.fspath(path)
         if isinstance(raw, str) and (raw.endswith(".json") or raw.endswith(".json.last-good")):
@@ -1394,9 +1387,34 @@ def _hook_shutil_move(src, dst, copy_function=shutil.copy2):
     return _RAW_SHUTIL_MOVE(src, dst, copy_function=copy_function)
 
 
+def _close_dbs_under(directory: Path) -> None:
+    norm_d = _norm_dir_str(directory)
+    sep = "\\" if os.name == "nt" else "/"
+    prefix = norm_d + sep
+    with _DB_GUARD:
+        for key, inst in list(_DB_INSTANCES.items()):
+            if key == norm_d or key.startswith(prefix):
+                inst.close()
+                _DB_INSTANCES.pop(key, None)
+
+
+def _close_all_dbs() -> None:
+    with _DB_GUARD:
+        for inst in list(_DB_INSTANCES.values()):
+            inst.close()
+        _DB_INSTANCES.clear()
+
+
+atexit.register(_close_all_dbs)
+
+
 def _hook_shutil_rmtree(path, ignore_errors: bool = False, onerror=None, **kwargs):
     p = Path(path)
-    get_db().delete_prefix(p)
+    try:
+        get_db().delete_prefix(p)
+    except Exception:
+        pass
+    _close_dbs_under(p)
     if _raw_exists(p, follow_symlinks=False):
         return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
     if not ignore_errors and onerror is None:

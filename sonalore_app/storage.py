@@ -1046,6 +1046,7 @@ class RecordingRecord:
                       downloads={name.replace('-', '_'): f'/api/recordings/{self.id}/download/{name}'
                                  for name in ('bundle', 'audio', 'transcript', 'raw-transcript', 'corrected-transcript', 'ai-summary', 'json')})
         for name, fields in {
+            'inference': ('provider', 'fallback', 'dtype', 'device'),
             'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'image_count','figures_pending','figures_pending_reason'),
             'summary_job': ('status', 'error', 'resume_stage', 'updated_at', 'figures_pending', 'figures_pending_reason'),
             'finalization': ('status', 'error', 'updated_at'),

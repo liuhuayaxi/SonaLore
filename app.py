@@ -2127,9 +2127,11 @@ async def choose_library_root(request: Request) -> dict[str, Any]:
     """Open the native system folder picker for the local web app."""
     if not request.headers.get("origin") and not service_header(request.headers, "client"):
         raise HTTPException(status_code=403, detail="请从本机工作台操作")
+    from sonalore_app.desktop import DialogBusyError, _DIALOG_LOCK, choose_folder
+    if _DIALOG_LOCK.locked():
+        raise HTTPException(status_code=409, detail="已有系统文件选择窗口正在打开，请先完成或取消当前选择")
     if sys.platform not in {"win32", "darwin"}:
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生文件夹选择器，请直接填写绝对路径")
-    from sonalore_app.desktop import DialogBusyError, choose_folder
     try:
         selected = await asyncio.to_thread(choose_folder, "选择 SonaLore 资料库位置", app_settings.storage_root)
     except DialogBusyError as exc:
@@ -2148,9 +2150,11 @@ async def choose_pdf_ai_files(request: Request) -> dict[str, Any]:
     """Open the native PDF picker (Finder on macOS, Explorer on Windows)."""
     if not request.headers.get("origin") and not service_header(request.headers, "client"):
         raise HTTPException(status_code=403, detail="请从本机工作台操作")
+    from sonalore_app.desktop import DialogBusyError, _DIALOG_LOCK, choose_pdf_files
+    if _DIALOG_LOCK.locked():
+        raise HTTPException(status_code=409, detail="已有系统文件选择窗口正在打开，请先完成或取消当前选择")
     if sys.platform not in {"win32", "darwin"}:
         raise HTTPException(status_code=400, detail="当前系统没有可用的原生 PDF 选择器")
-    from sonalore_app.desktop import DialogBusyError, choose_pdf_files
     try:
         paths = await asyncio.to_thread(choose_pdf_files, "选择需要生成 AI 友好版本的 PDF")
     except DialogBusyError as exc:

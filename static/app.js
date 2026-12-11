@@ -133,6 +133,7 @@ const state = {
 };
 let healthPoll, aiTasksPoll, summaryStatusPoll;
 let healthStatus = "loading", healthSignature = "";
+let lastHealth = { status: "idle", asr_provider: "local" };
 let capturePollingActive = false, lastAiTasksAt = 0, aiTasksFailed = false;
 const summaryStatusRequests = new Map(), summaryStatuses = new Map();
 const settingsNavigation = createSettingsNavigation();
@@ -157,6 +158,10 @@ const {
   onRetrySegment: retrySegmentAi,
   onSessionShown: (session) => { summaryView?.renderSession(session); classroomChat?.showSession(session);
     continuation.remember(session);
+    if (healthStatus !== "error") {
+      $("#recognitionStatus").textContent = recognitionText(lastHealth, session?.inference);
+      healthSignature = "";
+    }
     // Show this session's inference receipt now instead of at the next idle health poll.
     void healthPoll?.refresh().catch(() => {});
     const button = $("#openCompletedNote");
@@ -2209,6 +2214,7 @@ async function pollHealth() {
     if (!response.ok) throw new Error("服务健康检查失败");
     const health = await response.json();
     healthStatus = health.status;
+    lastHealth = health;
     const signature = JSON.stringify([health.status, health.detail, health.model, health.device, health.asr_provider, state.shownSession?.inference]);
     if (healthSignature === signature) return;
     healthSignature = signature;
