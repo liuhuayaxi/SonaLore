@@ -13,7 +13,26 @@ from contextlib import contextmanager
 import httpx
 
 from .platform_support import pread, pwrite
-from .smartclass import PORTAL, SmartClassError
+
+
+class MediaStreamError(RuntimeError):
+    """Generic error raised when HTTP media range streaming fails or is paused."""
+
+
+def _stream_error(message: str) -> MediaStreamError:
+    try:
+        from .smartclass import SmartClassError
+        if isinstance(SmartClassError, type) and issubclass(SmartClassError, Exception):
+            if issubclass(SmartClassError, MediaStreamError):
+                return SmartClassError(message)
+
+            class _CompatMediaStreamError(MediaStreamError, SmartClassError):
+                pass
+
+            return _CompatMediaStreamError(message)
+    except Exception:
+        pass
+    return MediaStreamError(message)
 
 BLOCK_BYTES = 8 * 1024 * 1024
 PROBE_BYTES = 1024 * 1024
@@ -27,16 +46,16 @@ def range_info(response):
 
 def read_block(response, start, end, total, stop, abort=None):
     if response.status_code != 206 or range_info(response) != (start, end, total):
-        raise SmartClassError("视频服务器分段响应发生变化，已保存音频可继续")
+        raise _stream_error("视频服务器分段响应发生变化，已保存音频可继续")
     if response.headers.get("content-encoding", "identity") != "identity":
-        raise SmartClassError("视频服务器返回了无法校验的压缩分段")
+        raise _stream_error("视频服务器返回了无法校验的压缩分段")
     data = bytearray()
     for part in response.iter_bytes(64 * 1024):
         if stop.is_set() or (abort and abort.is_set()):
-            raise SmartClassError("已暂停下载，已接收音频与转写保留")
+            raise _stream_error("已暂停下载，已接收音频与转写保留")
         data.extend(part)
         if len(data) > end - start + 1:
-            raise SmartClassError("视频服务器分段长度校验失败")
+            raise _stream_error("视频服务器分段长度校验失败")
     if len(data) != end - start + 1:
         raise httpx.ReadError("incomplete media range")
     return data
@@ -89,7 +108,7 @@ class ParallelMediaReader(io.RawIOBase):
                         break
                     except httpx.HTTPError:
                         if attempt == 2:
-                            raise SmartClassError("视频分段连续连接失败，已下载音频与转写保留") from None
+                            raise _stream_error("视频分段连续连接失败，已下载音频与转写保留") from None
                         if self.abort.wait(attempt + 1) or self.stop.is_set():
                             return
         except Exception as exc:
@@ -129,10 +148,10 @@ class ParallelMediaReader(io.RawIOBase):
                 if self.error:
                     raise self.error
                 if self.stop.is_set() or self.abort.is_set():
-                    raise SmartClassError("已暂停下载，已接收音频与转写保留")
+                    raise _stream_error("已暂停下载，已接收音频与转写保留")
                 self.condition.wait(.2)
             if self.stop.is_set():
-                raise SmartClassError("已暂停下载，已接收音频与转写保留")
+                raise _stream_error("已暂停下载，已接收音频与转写保留")
         available = min(self.total - self.position, BLOCK_BYTES - self.position % BLOCK_BYTES)
         if index not in self.ready and self.position < self.prefix_bytes:
             available = min(available, self.prefix_bytes - self.position)
@@ -155,15 +174,24 @@ class ParallelMediaReader(io.RawIOBase):
 
 
 @contextmanager
-def parallel_media(url, stop):
+def parallel_media(url, stop, headers: dict[str, str] | None = None):
     """Yield a streaming range reader, or the URL if Range is unsupported."""
-    if not url.startswith("https://"):
+    url_str = str(url)
+    if not url_str.startswith("https://"):
         yield url
         return
+    req_headers: dict[str, str] = {"User-Agent": "Mozilla/5.0"}
+    if "smartclass.cn" in url_str:
+        req_headers["Referer"] = "https://njupt.smartclass.cn/"
+    if headers:
+        for key, value in headers.items():
+            if value is not None:
+                req_headers[str(key)] = str(value)
+    req_headers["Accept-Encoding"] = "identity"
     with httpx.Client(timeout=httpx.Timeout(20, connect=15), trust_env=False,
-                      headers={"User-Agent": "Mozilla/5.0", "Referer": f"{PORTAL}/", "Accept-Encoding": "identity"},
+                      headers=req_headers,
                       limits=httpx.Limits(max_connections=DOWNLOAD_WORKERS + 1)) as client:
-        with client.stream("GET", url, headers={"Range": f"bytes=0-{PROBE_BYTES - 1}"}) as response:
+        with client.stream("GET", url_str, headers={"Range": f"bytes=0-{PROBE_BYTES - 1}"}) as response:
             info = range_info(response)
             if response.status_code != 206 or not info:
                 # Close without consuming a full video when the server ignores Range.
@@ -171,14 +199,14 @@ def parallel_media(url, stop):
             else:
                 start, end, total = info
                 if start != 0 or end != min(total, PROBE_BYTES) - 1 or total <= 0:
-                    raise SmartClassError("视频服务器返回了无效的分段大小")
+                    raise _stream_error("视频服务器返回了无效的分段大小")
                 if shutil.disk_usage(tempfile.gettempdir()).free < total + 256 * 1024**2:
-                    raise SmartClassError("磁盘空间不足，无法缓存并行下载的视频")
+                    raise _stream_error("磁盘空间不足，无法缓存并行下载的视频")
                 first = read_block(response, start, end, total, stop)
                 validator = response.headers.get("etag") or response.headers.get("last-modified")
                 if validator and validator.startswith("W/"):
                     validator = response.headers.get("last-modified")
-                reader = ParallelMediaReader(client, url, total, first, stop, validator)
+                reader = ParallelMediaReader(client, url_str, total, first, stop, validator)
         try:
             yield reader if reader is not None else url
         finally:

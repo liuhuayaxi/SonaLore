@@ -6,7 +6,7 @@ import threading
 
 from .lazy import lazy_module
 
-from .smartclass import PORTAL, SmartClassError, media_url
+from .smartclass import PORTAL, SmartClassError, media_url, _format_av_headers, _resolve_item_url
 from .parallel_media import parallel_media
 import httpx
 
@@ -42,9 +42,12 @@ def _stream_audio_inline(sources, on_chunk, progress=lambda *args: None, stop=No
             if stop.is_set():
                 raise SmartClassError("已停止下载，已接收音频与转写保留")
             try:
-                with parallel_media(media_url(item["url"]), stop) as media, av.open(media, options={
+                url = _resolve_item_url(item, media_url)
+                custom_headers = item.get("headers") if isinstance(item.get("headers"), dict) else None
+                media_ctx = parallel_media(url, stop, custom_headers) if custom_headers else parallel_media(url, stop)
+                with media_ctx as media, av.open(media, options={
                     "rw_timeout": "20000000", "user_agent": "Mozilla/5.0", "protocol_whitelist": "https,tls,tcp",
-                    "headers": f"Referer: {PORTAL}/\r\n",
+                    "headers": _format_av_headers(item),
                 }) as source:
                     stream = next(iter(source.streams.audio), None)
                     if stream is None:

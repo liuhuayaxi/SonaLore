@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 from .parallel_media import parallel_media
-from .smartclass import SmartClassError, media_url
+from .smartclass import SmartClassError, media_url, _resolve_item_url
 
 
 def extract_replay_slides(sources, stop, *, audio_durations=None):
@@ -18,7 +18,10 @@ def extract_replay_slides(sources, stop, *, audio_durations=None):
             raise SmartClassError('VGA 提取已暂停')
         # Decode the original container independently. Re-muxing unrelated
         # MP4 packet timelines can reject valid school recordings.
-        with parallel_media(media_url(item['url']), stop) as media:
+        url = _resolve_item_url(item, media_url)
+        custom_headers = item.get('headers') if isinstance(item.get('headers'), dict) else None
+        media_ctx = parallel_media(url, stop, custom_headers) if custom_headers else parallel_media(url, stop)
+        with media_ctx as media:
             captured = extract_slides(media, deduplicate=False, cancel=stop.is_set)
         for slide in captured:
             slides.append(replace(slide, index=len(slides) + 1, start_sec=offset + slide.start_sec,

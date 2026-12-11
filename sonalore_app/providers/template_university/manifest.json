@@ -1,0 +1,38 @@
+{
+  "id": "template_university",
+  "name": "示例高校课堂（开发模板）",
+  "short_label": "高校模板",
+  "version": "1.0.0",
+  "kind": "catalog",
+  "template": true,
+  "entrypoint": "provider:TemplateUniversityProvider",
+  "capabilities": {
+    "auth_type": "credentials",
+    "discovery_mode": "course_catalog",
+    "import_modes": [
+      "audio_asr_plus_vga",
+      "video_direct_no_asr",
+      "slides_only"
+    ],
+    "default_import_mode": "audio_asr_plus_vga",
+    "supports_pending": false,
+    "supports_replay_jump": true,
+    "supports_browser_bridge": false
+  },
+  "auth_fields": [
+    {
+      "name": "username",
+      "label": "学号 / 统一身份认证账号",
+      "type": "text",
+      "required": true,
+      "placeholder": "请输入学号"
+    },
+    {
+      "name": "password",
+      "label": "密码",
+      "type": "password",
+      "required": true,
+      "placeholder": "请输入密码"
+    }
+  ]
+}

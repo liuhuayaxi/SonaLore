@@ -1,0 +1,35 @@
+{
+  "id": "njupt_smartclass",
+  "name": "南邮智课 (SmartClass)",
+  "short_label": "南邮 SmartClass",
+  "version": "1.0.0",
+  "kind": "catalog",
+  "entrypoint": "provider:NJUPTSmartClassProvider",
+  "capabilities": {
+    "auth_type": "password_saved_accounts",
+    "discovery_mode": "semester_courses",
+    "import_modes": [
+      "audio_asr_plus_vga",
+      "video_direct_no_asr",
+      "slides_only"
+    ],
+    "default_import_mode": "audio_asr_plus_vga",
+    "supports_pending": true,
+    "supports_replay_jump": true,
+    "supports_browser_bridge": true
+  },
+  "auth_fields": [
+    {
+      "name": "username",
+      "label": "学号 / 工号",
+      "type": "text",
+      "required": true
+    },
+    {
+      "name": "password",
+      "label": "统一认证密码",
+      "type": "password",
+      "required": true
+    }
+  ]
+}
