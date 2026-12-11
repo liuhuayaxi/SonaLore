@@ -96,7 +96,7 @@ class CudaWorkerTests(unittest.TestCase):
             text, language = generate(audio, 'chinese', '课程：信号与系统', {'max_tokens': 300})
         self.assertEqual(calls['load'][1]['device_map'], 'cuda:0')
         self.assertEqual(calls['load'][1]['dtype'], 'bf16')
-        self.assertEqual(device, 'NVIDIA GeForce RTX 4070 (CUDA · BF16)')
+        self.assertEqual(device, 'NVIDIA GeForce RTX 4070 · NVIDIA GPU · CUDA (BF16)')
         sent_audio, context, sent_language, budget = calls['transcribe']
         self.assertIs(sent_audio[0], audio)
         self.assertEqual(sent_audio[1], model_runtime.SAMPLE_RATE)
@@ -114,7 +114,7 @@ class CudaWorkerTests(unittest.TestCase):
         self.assertEqual(manager.dtype, 'bfloat16')
         manager.precision = precision
         self.assertEqual(manager.dtype, 'float16')
-        self.assertTrue(device.endswith('(CUDA · FP16)'))
+        self.assertTrue(device.endswith('NVIDIA GPU · CUDA (FP16)'))
         self.assertEqual(calls['transcribe'][1:3], ('', None))
         with patch.dict(sys.modules, modules):
             generate(np.zeros(10, dtype=np.float32), '   ', None, {'max_tokens': 10})

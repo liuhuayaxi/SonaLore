@@ -83,6 +83,12 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
             'models': [{'id': model, 'name': model} for model in (provider['model'], 'other')],
         })
 
+    async def test_unconfigured_models_route_returns_empty_200_until_explicit_refresh(self):
+        route = '/api/ai/classroom-chat/models'
+        unconfigured = await self.client.get(route)
+        self.assertEqual(unconfigured.status_code, 200)
+        self.assertEqual(unconfigured.json(), {'models': [], 'source': 'unconfigured'})
+
     async def ask(self, question='为什么要这样变形？', ident='request-test-001', conversation_id=''):
         return await self.client.post(self.path, json={'question': question, 'request_id': ident,
                                                        'conversation_id': conversation_id})
