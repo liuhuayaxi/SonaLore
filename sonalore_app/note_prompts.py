@@ -49,14 +49,37 @@ def _normal(name: str) -> str:
     return re.sub(r'[\s（）()·_\-]+', '', str(name or '')).lower()
 
 
+def _course_prompt_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    try:
+        from .providers import list_providers
+
+        for provider in list_providers(include_templates=False):
+            pdir = provider.prompts_dir()
+            if pdir and pdir.is_dir() and pdir not in dirs:
+                dirs.append(pdir)
+    except Exception:
+        pass
+    legacy = PROMPTS_DIR / 'courses'
+    if legacy.is_dir() and legacy not in dirs:
+        dirs.append(legacy)
+    return dirs
+
+
 def course_modules() -> dict[str, dict]:
-    """prompts/courses/<slug>.md: front matter ``categories: a, b`` + body."""
+    """<provider>/prompts/<slug>.md or prompts/courses/<slug>.md: front matter ``categories: a, b`` + body."""
     out = {}
-    for path in sorted((PROMPTS_DIR / 'courses').glob('*.md')):
-        text = path.read_text(encoding='utf-8')
-        m = re.match(r'---\s*\ncategories:\s*(.+?)\n---\s*\n(.*)', text, re.S)
-        if m:
-            out[path.stem] = {'categories': [c.strip() for c in m[1].split(',') if c.strip()], 'text': m[2].strip()}
+    for directory in _course_prompt_dirs():
+        for path in sorted(directory.glob('*.md')):
+            if path.stem in out:
+                continue
+            text = path.read_text(encoding='utf-8')
+            m = re.match(r'---\s*\ncategories:\s*(.+?)\n---\s*\n(.*)', text, re.S)
+            if m:
+                out[path.stem] = {
+                    'categories': [c.strip() for c in m[1].split(',') if c.strip()],
+                    'text': m[2].strip(),
+                }
     return out
 
 

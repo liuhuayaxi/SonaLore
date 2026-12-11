@@ -44,8 +44,10 @@ def lesson_import_statuses(groups, records, imports, queue_items):
     def record_keys(record):
         keys = set(record.get('course_stream', {}).get('keys', []))
         filename = record.get('source_filename') or ''
-        if filename.startswith('smartclass_') and filename.endswith('.flac'):
-            keys.add(filename[len('smartclass_'):-len('.flac')])
+        if filename.endswith('.flac'):
+            for prefix in ('smartclass_', 'njupt_smartclass_', 'bilibili_'):
+                if filename.startswith(prefix):
+                    keys.add(filename[len(prefix):-len('.flac')])
         return keys
 
     indexed_records = []

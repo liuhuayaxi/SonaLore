@@ -205,7 +205,9 @@ class CourseFileAPI:
         self.auto = CoursewareAuto(self)
         self.router = APIRouter(prefix="/api/course-files")
         from .vga_jobs import VGAJobs
-        self.vga_jobs = VGAJobs(self.store, self.lock, self.tasks)
+        self.vga_jobs = VGAJobs(self.store, self.lock, self.tasks,
+                                recordings=self.recordings, auto=self.auto,
+                                start_conversion=self.start_conversion)
         self.vga_jobs.routes(self.router, self.guard)
         self.routes()
 

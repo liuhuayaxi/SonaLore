@@ -33,7 +33,13 @@
       </div>
     </header>
   <main class="replay-main">
-    <header class="page-heading"><div><h1>回放导入</h1></div></header>
+    <header class="page-heading">
+      <div><h1>回放导入</h1></div>
+      <nav id="providerSwitcher" class="provider-switcher" aria-label="课程来源切换">
+        <button type="button" class="provider-tab active" id="provider-tab-njupt_smartclass" data-provider-id="njupt_smartclass" aria-pressed="true">南邮智课 (SmartClass)</button>
+        <button type="button" class="provider-tab" id="provider-tab-bilibili" data-provider-id="bilibili" aria-pressed="false">Bilibili 课程视频</button>
+      </nav>
+    </header>
     <p id="notice" role="alert"></p>
     <section class="card pending-panel" id="pendingPanel" aria-labelledby="pendingTitle" hidden>
       <header class="pending-heading">
@@ -83,18 +89,50 @@
             </div>
           </form>
           <p id="accountFeedback" role="status" class="muted" hidden></p>
+          <div id="providerCookieSection" hidden>
+            <p class="muted" id="providerCookieHint">公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。</p>
+            <label for="provider-sessdata-input">SESSDATA Cookie（可选，用于高清画质与 AI 字幕）<input id="provider-sessdata-input" name="sessdata" type="password" autocomplete="off" placeholder="粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）" class="ui-field"></label>
+            <div class="account-actions">
+              <button id="saveProviderAuth" type="button" class="ui-button primary">保存 SESSDATA</button>
+              <button id="clearProviderAuth" type="button" class="ui-button secondary">清除凭证</button>
+            </div>
+          </div>
         </section>
 
 <section class="card">
-        <h2>选择课程与课次</h2>
+        <h2 id="discoveryHeading">选择课程与课次</h2>
 
-        <label>本学期课程<select id="courses" class="ui-field"><option value="">登录后选择课程…</option></select></label>
-        <button id="refresh" class="ui-button secondary" type="button">刷新课程</button>
-        <button id="loadLessons" class="ui-button secondary" type="button">刷新回放列表</button>
+        <div id="catalogCourseControls">
+          <label>本学期课程<select id="courses" class="ui-field"><option value="">登录后选择课程…</option></select></label>
+          <button id="refresh" class="ui-button secondary" type="button">刷新课程</button>
+          <button id="loadLessons" class="ui-button secondary" type="button">刷新回放列表</button>
+        </div>
+
+        <div id="urlInputControls" class="provider-url-panel" hidden>
+          <div class="fields">
+            <label for="provider-url-input">视频链接或 BV 号<input id="provider-url-input" class="ui-field" placeholder="输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）"></label>
+            <label for="provider-category-input">归属课程分类<input id="provider-category-input" class="ui-field" list="provider-category-list" placeholder="如：通信原理、信号与系统（默认按视频标题或未分类）"><datalist id="provider-category-list"></datalist></label>
+          </div>
+          <div class="provider-url-actions">
+            <button id="resolveProviderUrl" class="ui-button primary" type="button">解析视频与分 P</button>
+          </div>
+        </div>
+
+        <div class="import-mode-bar">
+          <label for="import-mode-select">导入处理模式
+            <select id="import-mode-select" class="ui-field">
+              <option value="audio_asr_plus_vga">语音转写 + 课件补充（默认课堂回放）</option>
+              <option value="video_direct_no_asr">直接从视频获取内容（不转写语音 · 类 VGA 课件与笔记提取）</option>
+              <option value="slides_only">仅从视频提取 PDF 课件（入库到课程资料库）</option>
+            </select>
+          </label>
+          <small id="import-mode-hint" class="muted">先下载课堂音频并语音转写，课件覆盖不足时自动提取 VGA 画面补充。</small>
+        </div>
+
         <p id="lessonsStatus" class="muted" role="status" hidden></p>
         <div id="lessons" aria-live="polite"></div>
         <p id="selectionStatus" class="muted" role="status">勾选课次后加入队列；右侧按钮可直接打开回放。</p>
-        <label class="save"><input type="checkbox" id="allowSingle">允许单独获取尚未配对的一节课</label>
+        <label class="save" id="allowSingleRow"><input type="checkbox" id="allowSingle">允许单独获取尚未配对的一节课</label>
         <details>
         <summary>笔记设置</summary>
         <label class="save"><input id="generateSummary" type="checkbox" checked>转写后生成 AI 课堂笔记</label>
