@@ -24,6 +24,9 @@ test('Mac fallback cannot inherit Windows measurements',async()=>{
   assert.equal(view(fallback,live(),now).text,'Mac 转写（已回退） · CPU 暂不可用 · GPU 暂不可用');
   const data={provider:'local',fallback:true,updated_at:95,usage:{...live().usage,device:'Mac'}};
   assert.equal(view(fallback,data,now).text,'Mac 转写（已回退） · CPU 25% · GPU 74%');
+  const winLocal={state:'running',execution:{provider:'local',device:'本机',updated_at:95}};
+  const winData={provider:'local',device:'本机',updated_at:95,usage:{...live().usage,device:'本机'}};
+  assert.equal(view(winLocal,winData,now).text,'本机 转写 · CPU 25% · GPU 74%');
 });
 test('a new audio segment on the same machine retains fresh host measurements',async()=>{
   const {asrResourceView:view}=await modulePromise;

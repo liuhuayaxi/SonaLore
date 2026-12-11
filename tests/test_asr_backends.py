@@ -78,7 +78,12 @@ class CudaWorkerTests(unittest.TestCase):
         qwen.Qwen3ASRModel = Model
         utils = types.ModuleType('qwen_asr.inference.utils')
         utils.SUPPORTED_LANGUAGES = ['Chinese', 'English']
-        utils.normalize_language_name = lambda value: value[:1].upper() + value[1:].lower()
+        def normalize(value):
+            s = str(value).strip()
+            if not s:
+                raise ValueError('language is empty')
+            return s[:1].upper() + s[1:].lower()
+        utils.normalize_language_name = normalize
         modules = {'torch': torch, 'qwen_asr': qwen, 'qwen_asr.inference': types.ModuleType('qwen_asr.inference'),
                    'qwen_asr.inference.utils': utils}
         return modules, calls
@@ -111,6 +116,26 @@ class CudaWorkerTests(unittest.TestCase):
         self.assertEqual(manager.dtype, 'float16')
         self.assertTrue(device.endswith('(CUDA · FP16)'))
         self.assertEqual(calls['transcribe'][1:3], ('', None))
+        with patch.dict(sys.modules, modules):
+            generate(np.zeros(10, dtype=np.float32), '   ', None, {'max_tokens': 10})
+        self.assertEqual(calls['transcribe'][1:3], ('', None))
+
+    def test_cuda_transcribe_metrics_report_actual_gpu_and_windows_prepare_hint(self):
+        import asyncio
+        with patch.dict(os.environ, {'SONALORE_ASR_BACKEND': 'cuda'}):
+            manager = model_runtime.ModelManager(model_setup.Path('/nonexistent/asr'))
+        with patch.object(model_runtime.sys, 'platform', 'win32'):
+            asyncio.run(manager.load())
+        self.assertRegex(manager.detail, r'\.venv\\Scripts\\python\.exe -m sonalore_app\.model_setup prepare')
+        manager.device = 'Tesla T4 (CUDA · FP16)'
+        manager.precision = 'FP16'
+        metrics = {}
+        async def fake_local(*_args, **_kwargs):
+            return '你好', 'Chinese', 0.5
+        with patch.object(manager, '_transcribe_local', side_effect=fake_local):
+            asyncio.run(manager.transcribe(np.zeros(10, dtype=np.float32), None, '', metrics=metrics))
+        self.assertEqual(metrics['device'], 'Tesla T4 (CUDA · FP16)')
+        self.assertEqual(metrics['dtype'], 'float16')
 
     def test_missing_gpu_is_a_clear_load_error(self):
         modules, _ = self.fake_runtime(cuda=False)

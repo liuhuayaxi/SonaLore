@@ -44,7 +44,7 @@ export function recordStages(record, tasks = []) {
   const stages = [raw, note ? '课后复习笔记已保存' : '课后复习笔记尚未生成', record.ideashell_sync?.note_id ? '已关联 IdeaShell' : 'IdeaShell 尚未同步'];
   for (const task of tasks.filter(task => isCurrentTask(task) && task.status !== 'completed' && task.status !== 'cancelled')) {
     const progress = typeof task.progress === 'number' ? ` ${Math.max(0, Math.min(100, task.progress))}%` : '';
-    const actual = {remote:'Windows',local:'Mac'}[task.inference?.provider] || '来源待确认';
+    const actual = {remote:'Windows',local:LOCAL}[task.inference?.provider] || '来源待确认';
     stages.push(`${task.label || '任务'}：${task.stage || labels[task.status] || task.status}${progress} · ${actual}${task.error ? ` · ${task.error}` : ''}`);
   }
   return stages;
