@@ -4161,6 +4161,10 @@ async def batch_transcription_stream(
                             event_task.cancel()
                             await asyncio.gather(event_task, return_exceptions=True)
                 raw, language, seconds = inference_task.result()
+                record.metadata['inference']['metrics'].update(
+                    dtype=getattr(model_manager, 'dtype', 'bfloat16'),
+                    device=getattr(model_manager, 'device', 'Apple Silicon MLX'),
+                )
                 if has_repetitive_tail(raw):
                     if block_duration > 35:
                         raise RuntimeError("检测到异常重复输出")

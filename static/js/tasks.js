@@ -110,13 +110,14 @@ function friendlyError(task) {
   return raw.length <= 180 && !/Traceback|File "|\\Users\\/.test(raw) ? raw : '本步骤尚未完成，请展开处理详情查看原因并继续。';
 }
 function operationLabel(inference = {}, receipt = {}, mode, task) {
-  if (task?.type === 'knowledge_index') return task.execution_location === 'local' ? '处理位置：Mac 本机' : '';
+  const local = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent || '') ? '本机' : 'Mac';
+  if (task?.type === 'knowledge_index') return task.execution_location === 'local' ? `处理位置：${local === 'Mac' ? 'Mac 本机' : '本机'}` : '';
   // Only inference tasks have ASR/MinerU receipts. A cloud note or local index
   // cannot establish its execution location from an ASR configuration value.
   if (task && !['asr', 'mineru'].includes(task.family)) return '';
   if (task?.type === 'course_queue' && !inference.provider && !receipt.job_id) return '';
   return [({local:'配置：本机', remote_preferred:'配置：优先 Windows', remote_only:'配置：仅 Windows'}[mode] || ''),
-    inference.provider ? `实际：${inference.provider === 'remote' ? 'Windows' : 'Mac'}` : '实际来源待确认',
+    inference.provider ? `实际：${inference.provider === 'remote' ? 'Windows' : local}` : '实际来源待确认',
     inference.fallback ? `已回退：${inference.fallback_reason || '远端确认未接受'}` : '',
     (inference.job_id || receipt.job_id) ? `Job ID：${inference.job_id || receipt.job_id}` : '',
     receipt.state ? `操作阶段：${receipt.state}` : ''].filter(Boolean).join(' · ');
@@ -166,8 +167,9 @@ function card(task, historical = false) {
   const inference = task.inference || {}; // Mixed batches report each file separately.
   const inferMetrics = inference.metrics || {};
   const mode = task.configured_provider;
-  const providerName = inference.provider ? (inference.provider === 'remote' ? 'Windows 远程' : 'Mac 本机')
-    : ({local: '配置为 Mac 本机', remote_preferred: '配置为优先 Windows', remote_only: '配置为仅 Windows'}[mode] || '');
+  const localHost = typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent || '') ? '本机' : 'Mac 本机';
+  const providerName = inference.provider ? (inference.provider === 'remote' ? 'Windows 远程' : localHost)
+    : ({local: `配置为 ${localHost}`, remote_preferred: '配置为优先 Windows', remote_only: '配置为仅 Windows'}[mode] || '');
   const tier = inferMetrics.tier || task.mineru_settings?.tier;
   const recognition = task.family === 'mineru' ? [providerName,
     inferMetrics.mineru_version ? `MinerU ${inferMetrics.mineru_version}` : '',

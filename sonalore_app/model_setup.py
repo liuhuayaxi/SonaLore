@@ -4,7 +4,6 @@ import json
 import os
 import sys
 from pathlib import Path
-import sys
 
 from .paths import ROOT
 
@@ -40,7 +39,7 @@ def weights_ready(path):
     if (path / 'model.safetensors').is_file():
         return True
     try:
-        index = json.loads((path / 'model.safetensors.index.json').read_text())
+        index = json.loads((path / 'model.safetensors.index.json').read_text(encoding='utf-8'))
         shards = set(index['weight_map'].values())
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return False

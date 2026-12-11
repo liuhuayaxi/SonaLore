@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import multiprocessing as mp
 import queue
+import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -49,7 +50,7 @@ def _load_cuda(model_path: str):
     def generate(audio, language, context, asr_params):
         # The Transformers backend decodes greedily; only the token budget applies.
         model.max_new_tokens = asr_params["max_tokens"]
-        language = normalize_language_name(language) if language else None
+        language = normalize_language_name(language) if language and str(language).strip() else None
         result = model.transcribe(audio=(audio, SAMPLE_RATE), context=context or "",
                                   language=language if language in SUPPORTED_LANGUAGES else None)[0]
         return result.text, result.language
@@ -146,7 +147,8 @@ class ModelManager:
                 self._retained_unready_worker = False
             try:
                 if not self.model_path.exists():
-                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 .venv/bin/python -m sonalore_app.model_setup prepare")
+                    python = r".venv\Scripts\python.exe" if sys.platform == "win32" else ".venv/bin/python"
+                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 {python} -m sonalore_app.model_setup prepare")
                 await self._worker_thread(start_worker)
                 self.load_seconds = round(time.monotonic() - started, 1)
                 self.status = "ready"
@@ -395,7 +397,8 @@ class ModelManager:
             from .model_setup import BACKENDS
             info = BACKENDS[self.backend]
             metrics.update(provider='local', fallback=False, config_snapshot=local_settings(),
-                model=info['model'], dtype=self.dtype, device=info['device'],
+                model=info['model'], dtype=self.dtype,
+                device=self.device if self.backend == 'cuda' else info['device'],
                 gpu_verification='unknown')
         return result
 
