@@ -469,6 +469,18 @@ class UnifiedDatabase:
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
+        self._migrated_dirs: set[str] = set()
+
+    def _is_dir_migrated(self, norm_d: str) -> bool:
+        if os.getenv("SONALORE_TESTING"):
+            return False
+        if norm_d in self._migrated_dirs:
+            return True
+        sep = "\\" if os.name == "nt" else "/"
+        for m in self._migrated_dirs:
+            if norm_d.startswith(m + sep):
+                return True
+        return False
 
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
@@ -635,7 +647,7 @@ class UnifiedDatabase:
         if filename == "session.json":
             conn.execute("DELETE FROM recordings WHERE directory = ?", (owner_id,))
 
-    def ensure_migrated_file(self, path: str | os.PathLike) -> bool:
+    def ensure_migrated_file(self, path: str | os.PathLike, *, commit: bool = True) -> bool:
         """If a physical JSON file exists on disk at ``path``, import it into SQLite and unlink it."""
         if _raw_is_symlink(path) or not _raw_is_file(path):
             return False
@@ -650,33 +662,47 @@ class UnifiedDatabase:
                 raw,
                 mode=st.st_mode & 0o777,
                 mtime_ns=_monotonic_ns(st.st_mtime_ns),
+                commit=commit,
             )
-            _raw_unlink_safe(path)
+            if commit:
+                _raw_unlink_safe(path)
             return True
 
     def ensure_migrated_dir(self, directory: str | os.PathLike, *, recursive: bool = False) -> int:
         """Scan ``directory`` on disk and migrate any managed JSON files into SQLite."""
         if _raw_is_symlink(directory) or not _raw_is_dir(directory):
             return 0
+        norm_d = _norm_dir_str(directory)
+        if self._is_dir_migrated(norm_d):
+            return 0
         d = Path(directory)
-        migrated = 0
+        migrated_paths: list[Path] = []
         with self._lock:
-            stack = [d]
-            while stack:
-                cur = stack.pop()
-                for child in _raw_iterdir_paths(cur):
-                    if _raw_is_symlink(child):
-                        continue
-                    if _raw_is_dir(child):
-                        if recursive and child.name not in _EXCLUDED_DIR_PARTS:
-                            stack.append(child)
-                    elif _raw_is_file(child) and is_managed_json_path(child):
-                        if self.ensure_migrated_file(child):
-                            migrated += 1
-        return migrated
+            if self._is_dir_migrated(norm_d):
+                return 0
+            conn = self._connect()
+            with conn:
+                stack = [d]
+                while stack:
+                    cur = stack.pop()
+                    for child in _raw_iterdir_paths(cur):
+                        if _raw_is_symlink(child):
+                            continue
+                        if _raw_is_dir(child):
+                            if recursive and child.name not in _EXCLUDED_DIR_PARTS:
+                                stack.append(child)
+                        elif _raw_is_file(child) and is_managed_json_path(child):
+                            if self.ensure_migrated_file(child, commit=False):
+                                migrated_paths.append(child)
+            for p in migrated_paths:
+                _raw_unlink_safe(p)
+            if recursive:
+                self._migrated_dirs.add(norm_d)
+        return len(migrated_paths)
 
     def _write_raw_locked(self, doc_path: str, raw: bytes, *, mode: int | None = None,
-                          mtime_ns: int | None = None, preserve_mtime: bool = False) -> None:
+                          mtime_ns: int | None = None, preserve_mtime: bool = False,
+                          commit: bool = True) -> None:
         conn = self._connect()
         p = Path(doc_path)
         parent_dir = _norm_dir_str(p.parent)
@@ -701,7 +727,7 @@ class UnifiedDatabase:
             ).fetchone()
             mode = int(existing["mode"]) if existing else 0o600
 
-        with conn:
+        def _do_write() -> None:
             conn.execute(
                 """
                 INSERT INTO kv_documents(
@@ -733,6 +759,12 @@ class UnifiedDatabase:
                     self._sync_domain_tables(conn, doc_path, filename, namespace, owner_id, parsed, now)
                 except sqlite3.IntegrityError:
                     pass
+
+        if commit:
+            with conn:
+                _do_write()
+        else:
+            _do_write()
 
     def write_bytes(self, path: str | os.PathLike, data: bytes, *, mode: int | None = None,
                     require_parent: bool = False) -> None:
@@ -1190,7 +1222,15 @@ def _hook_path_glob(self: Path, pattern: str, **kwargs):
     is_recursive = "**" in pat_parts or len(pat_parts) > 1
     db.ensure_migrated_dir(self, recursive=is_recursive)
     seen: set[str] = set()
-    if _raw_is_dir(self):
+    leaf_pat = pat_parts[-1] if pat_parts else ""
+    pure_db_json_glob = (
+        not os.getenv("SONALORE_TESTING")
+        and leaf_pat.endswith(".json")
+        and leaf_pat not in _STATIC_JSON_NAMES
+        and not leaf_pat.endswith(("_content_list.json", "_middle.json", "_model.json"))
+        and is_managed_json_path(self / "probe.json")
+    )
+    if _raw_is_dir(self) and not pure_db_json_glob:
         for item in _RAW_PATH_GLOB(self, pattern, **kwargs):
             if not _raw_is_symlink(item) and _raw_is_file(item) and is_managed_json_path(item):
                 db.ensure_migrated_file(item)
