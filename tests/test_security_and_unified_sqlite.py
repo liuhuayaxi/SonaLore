@@ -1,6 +1,8 @@
 from tests import isolation  # noqa: F401
 
 import json
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +13,7 @@ from unittest.mock import patch
 import httpx
 
 import app
+from sonalore_app import database
 from sonalore_app.ai_preferences import AIPreferences
 from sonalore_app.ai_secrets import AISecretStore
 from sonalore_app.database import _raw_exists, get_db, migrate_all_json_to_sqlite
@@ -125,6 +128,35 @@ class SecurityHardeningTests(unittest.IsolatedAsyncioTestCase):
 
 
 class UnifiedSqliteStorageTests(unittest.TestCase):
+    def test_os_path_predicates_keep_empty_paths_distinct_from_current_directory(self):
+        for path in ("", b""):
+            with self.subTest(path=path):
+                self.assertFalse(os.path.exists(path))
+                self.assertFalse(os.path.lexists(path))
+                self.assertFalse(os.path.isfile(path))
+                self.assertFalse(os.path.isdir(path))
+        self.assertTrue(os.path.isdir("."))
+
+    def test_rmtree_removes_a_tree_containing_its_open_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory) / "data"
+            tree.mkdir()
+            db_path = tree / "private" / "sonalore.db"
+            settings = tree / "app-settings.json"
+            with patch.object(database, "_active_db_path", return_value=db_path):
+                settings.write_text('{"example": true}', encoding="utf-8")
+                self.assertTrue(_raw_exists(db_path))
+                self.assertTrue(settings.is_file())
+                with open(tree / "legacy.json", "w", encoding="utf-8") as legacy:
+                    legacy.write("{}")
+                shutil.rmtree(tree)
+                self.assertFalse(_raw_exists(tree))
+                other = Path(directory) / "other"
+                other.mkdir()
+                shutil.rmtree(other)
+                self.assertFalse(_raw_exists(other))
+                self.assertFalse(_raw_exists(tree))
+
     def test_settings_secrets_queues_and_recordings_persist_in_sqlite_without_disk_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
