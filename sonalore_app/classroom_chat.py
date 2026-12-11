@@ -354,7 +354,8 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
             credential = secrets.get('chat', base)
             if not credential and secrets is ai_secret_store:
                 _, credential = provider_credentials({'ai': {'chat_provider': provider}}, 'chat')
-            if not credential and not refresh and not preferences.path.exists():
+            has_saved_chat = bool(preferences.read().get('function_providers', {}).get('chat')) if preferences.path.exists() else False
+            if not credential and not refresh and not has_saved_chat:
                 return {'models': [], 'source': 'unconfigured'}
             identity = (base, hashlib.sha256(credential.encode()).hexdigest())
             async with model_lock:

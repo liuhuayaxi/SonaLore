@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../static/js/smartclass.js'), 'utf8')
+  .replace(/\r\n/g, '\n')
   .replace(/\ncheckSession\(\);\nscheduledRefresh\(\);\s*$/, '\nglobalThis.testLogin = {continuePendingReplay, pendingReplayURL, checkSession};');
 
 function environment(returnTo) {

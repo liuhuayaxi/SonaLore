@@ -1005,15 +1005,22 @@ class RecordingRecord:
                     self.directory / "课程来源.json",
                 ):
                     if path.exists():
-                        archive.write(
-                            path,
-                            arcname=path.name,
-                            compress_type=(
-                                zipfile.ZIP_STORED
-                                if path == self.audio_path
-                                else zipfile.ZIP_DEFLATED
-                            ),
-                        )
+                        if path.suffix.lower() == ".json":
+                            archive.writestr(
+                                path.name,
+                                path.read_bytes(),
+                                compress_type=zipfile.ZIP_DEFLATED,
+                            )
+                        else:
+                            archive.write(
+                                path,
+                                arcname=path.name,
+                                compress_type=(
+                                    zipfile.ZIP_STORED
+                                    if path == self.audio_path
+                                    else zipfile.ZIP_DEFLATED
+                                ),
+                            )
             return bundle
         except BaseException:
             bundle.unlink(missing_ok=True)
@@ -1039,6 +1046,7 @@ class RecordingRecord:
                       downloads={name.replace('-', '_'): f'/api/recordings/{self.id}/download/{name}'
                                  for name in ('bundle', 'audio', 'transcript', 'raw-transcript', 'corrected-transcript', 'ai-summary', 'json')})
         for name, fields in {
+            'inference': ('provider', 'fallback', 'dtype', 'device'),
             'ai_note_summary': ('abstract', 'abstract_error', 'title_error', 'image_count','figures_pending','figures_pending_reason'),
             'summary_job': ('status', 'error', 'resume_stage', 'updated_at', 'figures_pending', 'figures_pending_reason'),
             'finalization': ('status', 'error', 'updated_at'),
@@ -1142,6 +1150,8 @@ class RecordingStore:
                 stack.enter_context(exclusive_lock(folder / 'recording-owner.lock', blocking=False))
             except BlockingIOError:
                 raise RuntimeError('已有 SonaLore 服务持有录音任务，拒绝重复启动和更改任务状态') from None
+            from .database import migrate_all_json_to_sqlite
+            migrate_all_json_to_sqlite(PRIVATE_ROOT, SETTINGS_PATH, app_settings.storage_root, LEGACY_RECORDINGS_DIR)
             self.refresh(mark_interrupted=True)
             yield
 

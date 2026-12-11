@@ -56,14 +56,35 @@ def requirements_path():
     return ROOT / ('requirements-windows.lock' if sys.platform == 'win32' else 'requirements.lock')
 
 
-def prepare_model(download=None):
+def prepare_model(download=None, *, max_attempts=6):
     plan = launch_plan()
     if plan['ready']:
         return plan
-    if download is None:
+    default_download = download is None
+    if default_download:
         from huggingface_hub import snapshot_download
         download = snapshot_download
-    download(repo_id=backend_info()['repo_id'], local_dir=str(plan['path']), max_workers=2)
+    last_error = None
+    attempts = max(1, int(max_attempts)) if default_download else 4
+    for attempt in range(1, attempts + 1):
+        try:
+            download(repo_id=backend_info()['repo_id'], local_dir=str(plan['path']), max_workers=2)
+            plan = launch_plan()
+            if plan['ready'] or not default_download:
+                return plan
+        except Exception as exc:
+            last_error = exc
+            plan = launch_plan()
+            if plan['ready']:
+                return plan
+            if attempt >= attempts:
+                raise
+            if default_download:
+                import time
+                print(f'模型下载连接中断（{exc}），正在从断点自动续传（第 {attempt + 1}/{attempts} 次）…', flush=True)
+                time.sleep(min(8.0, 1.5 * attempt))
+    if last_error is not None:
+        raise last_error
     return launch_plan()
 
 

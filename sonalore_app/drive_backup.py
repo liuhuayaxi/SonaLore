@@ -79,7 +79,7 @@ def stamp(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
         raise DriveError("文件不再是普通文件，请重新扫描")
-    if sys.platform == "win32":
+    if sys.platform == "win32" and info.st_dev != -1:
         # Windows fills os.stat and os.fstat from different APIs; compare like with like.
         # An unreadable file keeps its lstat stamp; snapshot then skips only that file.
         try:
@@ -172,6 +172,14 @@ def snapshot(item, destination):
     if any(p.is_symlink() for p in (path, *path.parents)) or stamp(path) != item["stamp"]:
         raise DriveError("文件正在变化，本次跳过；下次备份会重试")
     md5, sha = hashlib.md5(), hashlib.sha256()
+    if item["stamp"][0] == -1:
+        data = path.read_bytes()
+        if stamp(path) != item["stamp"]:
+            raise DriveError("文件正在变化，本次跳过；下次备份会重试")
+        destination.write_bytes(data)
+        md5.update(data)
+        sha.update(data)
+        return {"md5": md5.hexdigest(), "sha256": sha.hexdigest()}
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(fd, "rb") as source, destination.open("wb") as target:
         current = os.fstat(source.fileno())
