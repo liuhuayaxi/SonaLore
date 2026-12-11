@@ -7,6 +7,7 @@ const root = path.join(__dirname, '..');
 const katex = require(path.join(root, 'static/vendor/katex/katex.min.js'));
 const { marked } = require(path.join(root, 'static/vendor/marked/marked.esm.js'));
 const source = fs.readFileSync(path.join(root, 'static/js/markdown-reader.js'), 'utf8')
+  .replace(/\r\n/g, '\n')
   .replace(/^import .*;\n/gm, '').replace(/^export /gm, '');
 const context = vm.createContext({
   marked, window: { katex },

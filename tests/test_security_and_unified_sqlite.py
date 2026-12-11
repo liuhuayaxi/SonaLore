@@ -200,5 +200,74 @@ class UnifiedSqliteStorageTests(unittest.TestCase):
             self.assertEqual(data["import_mode"], "video_direct_no_asr")
 
 
+class WindowsReportRegressionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pr35_issue9_unconfigured_chat_models_never_503_even_after_saving_sentence_model(self):
+        from fastapi import FastAPI
+        from sonalore_app.classroom_chat import classroom_chat_router
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            prefs = AIPreferences(root / "ai-settings.json")
+            secrets = AISecretStore(root / "ai-secrets.json")
+            # Simulate item #11: user saves sentence model without configuring chat key
+            prefs.save(
+                {
+                    "function_providers": {
+                        "sentence": {
+                            "base_url": "https://api.example.com/v1",
+                            "model": "sonalore-windows-qa-20261211",
+                        }
+                    }
+                },
+                secrets,
+            )
+            test_app = FastAPI()
+            test_app.include_router(classroom_chat_router(SimpleNamespace(find=lambda _: None), prefs, secrets, {}))
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=test_app), base_url="http://test") as client:
+                resp = await client.get("/api/ai/classroom-chat/models")
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual(resp.json(), {"models": [], "source": "unconfigured"})
+
+        chat_js = (Path(__file__).resolve().parent.parent / "static/js/classroom-chat.js").read_text(encoding="utf-8")
+        self.assertIn("if (!explicit && (!settings || settings.saved_key === false)) return;", chat_js)
+        self.assertIn("refreshModels: () => { if (settings?.saved_key !== false) void loadModels(true, false); }", chat_js)
+
+    def test_pr35_issue16_prepare_model_automatically_resumes_after_transient_drop(self):
+        from sonalore_app import model_setup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            calls = []
+
+            def flaky_download(repo_id, local_dir, max_workers=2):
+                calls.append(local_dir)
+                folder = Path(local_dir)
+                folder.mkdir(parents=True, exist_ok=True)
+                if len(calls) < 3:
+                    # Simulate incomplete download interrupted by ChunkedEncodingError / TLS EOF
+                    (folder / "model.safetensors.index.json").write_text(
+                        json.dumps({"weight_map": {"w1": "part1.safetensors", "w2": "part2.safetensors"}}),
+                        encoding="utf-8",
+                    )
+                    (folder / "part1.safetensors").write_bytes(b"partial")
+                    raise OSError("Connection broken: IncompleteRead")
+                (folder / "part2.safetensors").write_bytes(b"complete")
+
+            with patch.dict("os.environ", {"SONALORE_MODEL_PATH": str(root / "model")}):
+                plan = model_setup.prepare_model(flaky_download)
+                self.assertTrue(plan["ready"])
+                self.assertEqual(len(calls), 3)
+
+    def test_pr35_issue18_recognition_status_updates_synchronously_on_session_shown(self):
+        app_js = (Path(__file__).resolve().parent.parent / "static/app.js").read_text(encoding="utf-8")
+        self.assertIn('$("#recognitionStatus").textContent = recognitionText(lastHealth, session?.inference);', app_js)
+        with tempfile.TemporaryDirectory() as tmp:
+            rec = RecordingRecord.create_live("导论", "机器学习", Path(tmp))
+            rec.metadata["inference"] = {"provider": "local", "fallback": False, "dtype": "bfloat16"}
+            item = rec.list_item()
+            self.assertEqual(item["inference"]["provider"], "local")
+            self.assertEqual(item["inference"]["dtype"], "bfloat16")
+
+
 if __name__ == "__main__":
     unittest.main()
