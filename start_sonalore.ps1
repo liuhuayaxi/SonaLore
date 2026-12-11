@@ -6,6 +6,9 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'
+if (-not $env:SONALORE_START_EPOCH) {
+  $env:SONALORE_START_EPOCH = ([DateTimeOffset](Get-Process -Id $PID).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() / 1000.0
+}
 if ($null -eq $env:SONALORE_CLASSROOM_EDITION) {
   $env:SONALORE_CLASSROOM_EDITION = if ($env:QWEN_ASR_CLASSROOM_EDITION) { $env:QWEN_ASR_CLASSROOM_EDITION } else { '1' }
 }
@@ -53,12 +56,16 @@ try {
   & $Python -m sonalore_app.model_setup check
   Say '正在启动本地服务；模型将在点击转写时按需加载…'
   & $Python -m sonalore_app.service_control start
+  if ($LASTEXITCODE -eq 130) {
+    Say '启动已由停止命令取消。'
+    exit 0
+  }
   if ($LASTEXITCODE) { throw "服务启动失败（错误码 $LASTEXITCODE），请查看 server.log" }
   if ($env:WTP_NO_OPEN -ne '1' -and $env:SONALORE_RESTART -ne '1') { Start-Process $Url }
   Say '关闭本窗口不会中断录音或课程任务。停止服务请运行 stop_sonalore.bat。'
 } catch {
   Write-Host ""
   Write-Host "启动失败：$($_.Exception.Message)。请保留本窗口中的信息。"
-  if ([Environment]::UserInteractive) { Read-Host '按回车键关闭窗口…' | Out-Null }
+  if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected -and $env:WTP_NO_OPEN -ne '1') { Read-Host '按回车键关闭窗口…' | Out-Null }
   exit 1
 }

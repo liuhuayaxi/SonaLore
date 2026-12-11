@@ -292,7 +292,8 @@ export function createClassroomChat({ openSettings, toast }) {
       settings = await api("/api/ai/classroom-chat/settings");
       defaultPrompt = settings.default_prompt || defaultPrompt;
       if (!settingsDirty) fillSettings();
-      error(); controls(); void loadModels();
+      error(); controls();
+      if (settings.saved_key !== false) void loadModels();
     } catch (exc) { error(exc.message); }
   }
   async function persist(body, refill = true) {

@@ -110,6 +110,67 @@ time.sleep(60)
             control.stop_services({'workbench': {'pid': 12345, 'token': 'old'}})
             kill.assert_not_called()
 
+    def test_stop_cancels_prelaunch_and_inflight_start_without_orphan_processes(self):
+        with tempfile.TemporaryDirectory() as raw:
+            private = Path(raw) / 'private'
+            run = private / 'services'
+            run.mkdir(parents=True)
+            epoch = time.time() - 1.0
+            with patch.object(control, 'PRIVATE_ROOT', private), \
+                    patch.dict(os.environ, {'SONALORE_START_EPOCH': str(epoch)}), \
+                    patch.object(sys, 'argv', ['service_control', 'stop']):
+                control.main()
+            with patch.object(control, 'PRIVATE_ROOT', private), \
+                    patch.dict(os.environ, {'SONALORE_START_EPOCH': str(epoch)}), \
+                    patch.object(sys, 'argv', ['service_control', 'start']), \
+                    patch.object(control.subprocess, 'Popen') as popen:
+                with self.assertRaises(control.StartupCancelled):
+                    control.main()
+                popen.assert_not_called()
+
+            # In-flight start: stop arrives while health check is polling.
+            (run / 'stop.json').unlink(missing_ok=True)
+            fresh_epoch = time.time()
+            fake_proc = unittest.mock.MagicMock(pid=8888, poll=lambda: None)
+            stopped_instances = []
+            health_calls = 0
+
+            def fake_health(_name):
+                nonlocal health_calls
+                health_calls += 1
+                if health_calls >= 3:
+                    control._record_stop_request(run)
+                return None
+
+            with patch.object(control, 'PRIVATE_ROOT', private), \
+                    patch.object(control, 'ROOT', Path(raw)), \
+                    patch.object(control.sys, 'platform', 'win32'), \
+                    patch.dict(os.environ, {'SONALORE_START_EPOCH': str(fresh_epoch)}), \
+                    patch.object(sys, 'argv', ['service_control', 'start']), \
+                    patch.object(control, 'cleanup_legacy_course_listener'), \
+                    patch.object(control, 'health', side_effect=fake_health), \
+                    patch.object(control.subprocess, 'Popen', return_value=fake_proc), \
+                    patch.object(control, 'process_snapshot', return_value={8888: {'parent': 1, 'state': 'S', 'started': '1.0'}}), \
+                    patch.object(control, 'stop_services', side_effect=lambda inst, **kw: stopped_instances.append(inst)):
+                with self.assertRaises(control.StartupCancelled):
+                    control.main()
+            self.assertEqual(len(stopped_instances), 1)
+            self.assertEqual(stopped_instances[0]['workbench']['pid'], 8888)
+            self.assertFalse((run / 'instances.json').exists())
+
+    def test_windows_venv_launcher_parent_is_terminated_with_server_child(self):
+        snapshot = {
+            100: {'parent': 1, 'started': '10.0', 'state': 'S'},
+            200: {'parent': 100, 'started': '10.1', 'state': 'S'},
+        }
+        saved = {'pid': 200, 'launcher_pid': 100, 'launcher_started': '10.0', 'token': 'tok', 'started': '10.1'}
+        with patch.object(control, 'process_snapshot', return_value=snapshot), \
+                patch.object(control, 'owned_process', return_value=True), \
+                patch.object(control, 'request', side_effect=TimeoutError), \
+                patch.object(control, 'terminate_processes', return_value=False) as terminate:
+            control.stop_services({'workbench': saved, 'courses': saved})
+        self.assertEqual(terminate.call_args.args[0], {100, 200})
+
 
 class RequestStopTests(unittest.IsolatedAsyncioTestCase):
     async def test_active_work_does_not_veto_exit_and_queue_is_persisted(self):

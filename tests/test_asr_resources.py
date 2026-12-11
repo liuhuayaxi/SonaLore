@@ -27,7 +27,7 @@ class PlacementTests(unittest.TestCase):
     def test_actual_segment_wins_over_preference_and_fallback_is_explicit(self):
         record = recording(segments=[{'metrics': {'provider': 'local', 'fallback': True}}])
         value, config = resources.execution(record)
-        self.assertEqual(value['label'], 'Mac 转写（已回退）')
+        self.assertEqual(value['label'], f'{resources.LOCAL_NAME} 转写（已回退）')
         self.assertEqual(config['asr_provider'], 'remote_preferred')
         record.metadata['course_stream']['asr_execution'] = {'provider': 'remote', 'state': 'requested', 'updated_at': 123}
         value, _ = resources.execution(record)
@@ -36,7 +36,7 @@ class PlacementTests(unittest.TestCase):
 
     def test_unobserved_preferred_mode_is_not_claimed_as_windows(self):
         self.assertIsNone(resources.execution(recording())[0]['provider'])
-        self.assertEqual(resources.execution(recording('local'))[0]['label'], 'Mac 转写')
+        self.assertEqual(resources.execution(recording('local'))[0]['label'], f'{resources.LOCAL_NAME} 转写')
         self.assertEqual(resources.execution(recording('remote_only'))[0]['basis'], 'configured')
 
     def test_phase_label_uses_task_device_and_does_not_mutate_source(self):
