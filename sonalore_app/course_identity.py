@@ -29,12 +29,19 @@ def record_sources(record):
         return []
 
 
+def _matches_source_filename(filename: str, key: str) -> bool:
+    if not filename or not filename.endswith('.flac'):
+        return False
+    stem = filename[:-len('.flac')]
+    return stem == f'smartclass_{key}' or stem.endswith(f'_{key}')
+
+
 def match_record(records, key, sources):
     wanted = source_keys(sources)
     matches = []
     for record in records:
         old = source_keys(record_sources(record))
-        exact = record.metadata.get('source_filename') == 'smartclass_' + key + '.flac'
+        exact = _matches_source_filename(str(record.metadata.get('source_filename') or ''), key)
         alias = key in record.metadata.get('course_stream', {}).get('keys', [])
         if exact or alias or (wanted and set(old).intersection(wanted)):
             matches.append((record, old))
