@@ -891,32 +891,44 @@ class UnifiedDatabase:
                     result[first] = True
         return sorted(result.items())
 
-    def query_under_dir(self, directory: str | os.PathLike) -> list[Path]:
-        """Return all virtual document paths at or below ``directory``."""
+    def query_under_dir(self, directory: str | os.PathLike, *,
+                        exact_filename: str | None = None) -> list[tuple[str, tuple[str, ...], Path]]:
+        """Return [(doc_path_str, rel_parts, constructed_path), ...] at or below ``directory``."""
         self.ensure_migrated_dir(directory, recursive=True)
         norm_d = _norm_dir_str(directory)
         sep = "\\" if os.name == "nt" else "/"
         prefix = norm_d + sep
         with self._lock:
-            rows = self._connect().execute(
-                """
-                SELECT doc_path FROM kv_documents
-                WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
-                ORDER BY doc_path
-                """,
-                (norm_d, len(prefix), prefix),
-            ).fetchall()
+            if exact_filename:
+                rows = self._connect().execute(
+                    """
+                    SELECT doc_path FROM kv_documents
+                    WHERE filename = ? AND (parent_dir = ? OR substr(parent_dir, 1, ?) = ?)
+                    ORDER BY doc_path
+                    """,
+                    (exact_filename, norm_d, len(prefix), prefix),
+                ).fetchall()
+            else:
+                rows = self._connect().execute(
+                    """
+                    SELECT doc_path FROM kv_documents
+                    WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
+                    ORDER BY doc_path
+                    """,
+                    (norm_d, len(prefix), prefix),
+                ).fetchall()
         base = Path(directory)
         base_norm = Path(norm_d)
-        paths: list[Path] = []
+        results: list[tuple[str, tuple[str, ...], Path]] = []
         for row in rows:
-            dp = Path(str(row["doc_path"]))
+            dp_str = str(row["doc_path"])
+            dp = Path(dp_str)
             try:
                 rel = dp.relative_to(base_norm)
-                paths.append(base / rel)
+                results.append((dp_str, rel.parts, base / rel))
             except ValueError:
-                paths.append(dp)
-        return paths
+                results.append((dp_str, (), dp))
+        return results
 
     def relocate_prefix(self, old_path: str | os.PathLike, new_path: str | os.PathLike) -> int:
         """Move a single virtual document or an entire directory prefix inside SQLite."""
@@ -1238,25 +1250,26 @@ def _hook_path_glob(self: Path, pattern: str, **kwargs):
             if norm_k not in seen:
                 seen.add(norm_k)
                 yield item
-    norm_self = Path(_norm_dir_str(self))
-    for vpath in db.query_under_dir(self):
-        norm_v = _norm_path_str(vpath)
-        if norm_v in seen:
-            continue
-        try:
-            rel_parts = Path(norm_v).relative_to(norm_self).parts
-        except ValueError:
+    exact_leaf = (
+        leaf_pat
+        if (leaf_pat.endswith((".json", ".json.last-good")) and not any(ch in leaf_pat for ch in "*?["))
+        else None
+    )
+    check_intermediate_dirs = not leaf_pat.endswith((".json", ".json.last-good"))
+    for norm_v, rel_parts, vpath in db.query_under_dir(self, exact_filename=exact_leaf):
+        if norm_v in seen or not rel_parts:
             continue
         if _match_glob_parts(rel_parts, pat_parts):
             seen.add(norm_v)
             yield vpath
-        for depth in range(1, len(rel_parts)):
-            sub_rel = rel_parts[:depth]
-            sub_path = self.joinpath(*sub_rel)
-            norm_sub = _norm_dir_str(sub_path)
-            if norm_sub not in seen and _match_glob_parts(sub_rel, pat_parts):
-                seen.add(norm_sub)
-                yield sub_path
+        if check_intermediate_dirs:
+            for depth in range(1, len(rel_parts)):
+                sub_rel = rel_parts[:depth]
+                sub_path = self.joinpath(*sub_rel)
+                norm_sub = _norm_dir_str(sub_path)
+                if norm_sub not in seen and _match_glob_parts(sub_rel, pat_parts):
+                    seen.add(norm_sub)
+                    yield sub_path
 
 
 def _hook_path_rglob(self: Path, pattern: str, **kwargs):
