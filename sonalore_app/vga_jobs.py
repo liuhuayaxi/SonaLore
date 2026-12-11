@@ -15,6 +15,7 @@ from fastapi import Body, HTTPException, Request
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 from .storage import safe_component
+from .video_pipeline import EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput, create_or_update_direct_video_record
 
 
 ACTIVE = {'queued', 'running', 'stopping'}
@@ -32,8 +33,13 @@ def validate_video(path):
 
 
 class VGAJobs:
-    def __init__(self, store, lock, tasks, root=None):
+    def __init__(self, store, lock, tasks, root=None, *, recordings=None, auto=None,
+                 start_conversion=None, note_callback=None):
         self.store, self.lock, self.tasks = store, lock, tasks
+        self.recordings = recordings
+        self.auto = auto
+        self.start_conversion = start_conversion
+        self.note_callback = note_callback
         self.root = Path(root) if root is not None else PRIVATE_ROOT / 'vga-slides'
         self.path = self.root / 'jobs.json'
         self.jobs, self.controls = {}, {}
@@ -69,6 +75,12 @@ class VGAJobs:
                         raise ValueError('过滤、作业讲解和重点标记选项必须为布尔值')
                 if 'audio_path' in payload and not isinstance(payload['audio_path'], str):
                     raise ValueError('录音路径必须为文本')
+                extraction_mode = str(payload.get('extraction_mode') or 'slides_pdf_only').strip()
+                if extraction_mode not in EXTRACTION_MODES:
+                    raise ValueError('提取模式无效，请选择仅课件、课件+MinerU识别或直接生成图文笔记')
+                subtitles = payload.get('subtitles')
+                if subtitles is not None and not isinstance(subtitles, (list, dict)):
+                    raise ValueError('外部字幕格式必须为分段列表或对象')
                 path = Path(raw).expanduser().resolve()
                 if not path.is_file():
                     raise ValueError('视频文件不存在或不是文件，请检查本机路径')
@@ -78,12 +90,16 @@ class VGAJobs:
                         raise HTTPException(409, '已有 VGA 提取任务，请等待完成或取消后再开始')
                     name = safe_component(str(payload.get('display_name') or path.stem), '录屏')
                     job = {'id': uuid.uuid4().hex, 'category': category, 'video_path': str(path),
-                           'name': name + '(VGA课件).pdf', 'status': 'queued', 'progress': 0,
+                           'title': name, 'name': name + '(VGA课件).pdf',
+                           'status': 'queued', 'progress': 0,
                            'stage': '等待提取 VGA 课件', 'created_at': time.time(),
+                           'extraction_mode': extraction_mode,
                            'filter_enabled': payload.get('filter_enabled', True),
                            'keep_homework': payload.get('keep_homework', True),
                            'emphasis_enabled': payload.get('emphasis_enabled', True),
                            'audio_path': payload.get('audio_path', '').strip()}
+                    if subtitles is not None:
+                        job['subtitles'] = subtitles
                     self.jobs[job['id']] = job
                     stop = Event()
                     self.controls[job['id']] = stop
@@ -164,6 +180,7 @@ class VGAJobs:
                     job.update(stage='正在根据录音标记重点：' + stage)
                 job.update(progress=95, stage='正在匹配录音重点')
                 await apply_emphasis(result, job['video_path'], audio=job.get('audio_path'),
+                                     transcript=job.get('subtitles'),
                                      enabled=job.get('emphasis_enabled', True), category=job['category'],
                                      cancel=stop.is_set, progress=audio_progress)
                 job.update(warnings=result.warnings, recording_id=result.recording_id)
@@ -180,12 +197,51 @@ class VGAJobs:
                     else:
                         job.update(progress=97, stage='正在保存课件到课程资料库')
                         item, duplicate = self.store.import_file(job['category'], output, job['name'], '课件')
+                        extraction_mode = job.get('extraction_mode', 'slides_pdf_only')
+                        if extraction_mode == 'direct_note':
+                            spec = VideoContentJobSpec(
+                                provider_id='local',
+                                category=job['category'],
+                                title=job.get('title') or Path(job['name']).stem.replace('(VGA课件)', ''),
+                                video_segments=[VideoSegmentInput(source=job['video_path'])],
+                                extraction_mode='direct_note',
+                                filter_enabled=job.get('filter_enabled', True),
+                                keep_homework=job.get('keep_homework', True),
+                                emphasis_enabled=job.get('emphasis_enabled', True),
+                                transcript_mode='subtitles' if job.get('subtitles') is not None else 'none',
+                                external_transcript=job.get('subtitles'),
+                                recording_id=job.get('recording_id'),
+                            )
+                            max_end = max(
+                                (float(p.get('end_sec') or 0.0) for p in manifest.get('pages', [])),
+                                default=0.0,
+                            )
+                            record = create_or_update_direct_video_record(
+                                spec,
+                                item['id'],
+                                settings=self.store.settings,
+                                recording_store=self.recordings,
+                                duration_sec=max_end,
+                            )
+                            manifest['recording_id'] = record.id
+                            job.update(recording_id=record.id, record_directory=str(record.directory))
+                            if self.note_callback is not None:
+                                res = self.note_callback(record, item['id'], spec)
+                                if asyncio.iscoroutine(res):
+                                    await res
                         job.update(status='completed', progress=100, stage='课件已保存，可用于笔记与复习',
                                    asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         try:
                             atomic_json(self.root / (item['id'] + '.json'), manifest)
                         except OSError:
                             logging.exception('Cannot save VGA timestamp manifest')
+                if job.get('status') == 'completed' and job.get('extraction_mode') in ('slides_ocr_pdf', 'direct_note'):
+                    if self.auto is not None:
+                        self.auto.request(job['category'], job['asset_id'])
+                        job['conversion_triggered'] = True
+                    elif self.start_conversion is not None:
+                        await self.start_conversion(job['category'], job['asset_id'])
+                        job['conversion_triggered'] = True
         except asyncio.CancelledError:
             stop.set()
             if worker is not None:

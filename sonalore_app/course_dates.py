@@ -27,8 +27,9 @@ def apply_course_dates(metadata, directory):
         manifest = {}
     if not isinstance(manifest, dict):
         manifest = {}
-    if not (metadata.get('course_stream') or metadata.get('course_time') or manifest
-            or str(metadata.get('source_filename', '')).startswith('smartclass_')):
+    src_name = str(metadata.get('source_filename', ''))
+    is_provider_file = src_name.startswith(('smartclass_', 'njupt_smartclass_', 'bilibili_'))
+    if not (metadata.get('course_stream') or metadata.get('course_time') or manifest or is_provider_file):
         return False
     times = metadata.get('course_time') or {}
     sources = [*((metadata.get('course_stream') or {}).get('sources') or []), *(manifest.get('sources') or [])]

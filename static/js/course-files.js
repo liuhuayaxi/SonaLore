@@ -284,6 +284,7 @@ const vgaActive = () => ['queued', 'running', 'stopping'].includes(vgaJob?.statu
 function renderVga() {
   $('startVga').disabled = vgaStarting || vgaActive();
   $('vgaPath').disabled = $('vgaName').disabled = vgaStarting || vgaActive();
+  if ($('vga-extraction-mode')) $('vga-extraction-mode').disabled = vgaStarting || vgaActive();
   $('vgaFilter').disabled = vgaStarting || vgaActive();
   $('vgaHomework').disabled = vgaStarting || vgaActive() || !$('vgaFilter').checked;
   $('vgaEmphasis').disabled = vgaStarting || vgaActive();
@@ -322,7 +323,9 @@ $('vgaEmphasis').addEventListener('change', renderVga);
 $('vgaForm').addEventListener('submit', async event => {
   event.preventDefault();
   if (vgaStarting || vgaActive()) return;
+  const extractionMode = $('vga-extraction-mode')?.value || 'slides_pdf_only';
   const payload = {category: state.category, video_path: $('vgaPath').value.trim(), display_name: $('vgaName').value.trim(),
+    extraction_mode: extractionMode,
     filter_enabled: $('vgaFilter').checked, keep_homework: $('vgaHomework').checked,
     emphasis_enabled: $('vgaEmphasis').checked, audio_path: $('vgaAudio').value.trim()};
   if (!payload.video_path) {

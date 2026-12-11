@@ -32,6 +32,7 @@ from .ai_preferences import ai_preferences, PROVIDER_FIELDS
 from .api_protocol import api_mode, saved_provider
 from .smartclass_vga import extract_courseware
 from . import smartclass_pending as pending_rules
+from .providers import IMPORT_MODES, ProviderError, get_provider, list_providers, provider_registry
 
 ROOT = Path(__file__).resolve().parent.parent
 status = {"state": "idle", "message": "请配置统一身份认证账号", "identity": None, "authenticated": False}
@@ -175,17 +176,26 @@ VGA_MIN_LOCAL_COVERAGE = 0.60
 
 
 def begin_import_progress(entry, run_options):
-    phases = {
-        "download": {"label": "获取回放音频", "percent": 0, "detail": "等待开始", "state": "pending"},
-        "asr": {"label": "转写设备待确认", "percent": 0, "detail": "等待音频", "state": "pending"},
-    }
-    if run_options.get("ai_correction", True):
-        phases["correction"] = {"label": "首轮文字修正", "percent": 0, "detail": "等待转写", "state": "pending"}
-        phases["verification"] = {"label": "独立文字复核", "percent": 0, "detail": "等待首轮修正", "state": "pending"}
-    if run_options.get("vga_extract", True):
-        phases["vga"] = {"label": "课件覆盖与 VGA 补充", "percent": 0, "detail": "等待转写归档", "state": "pending"}
-    if run_options.get("generate_summary", True):
-        phases["summary"] = {"label": "课堂笔记", "percent": 0, "detail": "等待转写完成", "state": "pending"}
+    mode = (run_options or {}).get("import_mode") or "audio_asr_plus_vga"
+    if mode in ("video_direct_no_asr", "slides_only"):
+        phases = {
+            "download": {"label": "获取视频与字幕", "percent": 0, "detail": "等待开始", "state": "pending"},
+            "vga": {"label": "提取视频课件与 OCR", "percent": 0, "detail": "等待视频流", "state": "pending"},
+        }
+        if mode == "video_direct_no_asr" and run_options.get("generate_summary", True):
+            phases["summary"] = {"label": "直接生成图文笔记", "percent": 0, "detail": "等待课件提取", "state": "pending"}
+    else:
+        phases = {
+            "download": {"label": "获取回放音频", "percent": 0, "detail": "等待开始", "state": "pending"},
+            "asr": {"label": "转写设备待确认", "percent": 0, "detail": "等待音频", "state": "pending"},
+        }
+        if run_options.get("ai_correction", True):
+            phases["correction"] = {"label": "首轮文字修正", "percent": 0, "detail": "等待转写", "state": "pending"}
+            phases["verification"] = {"label": "独立文字复核", "percent": 0, "detail": "等待首轮修正", "state": "pending"}
+        if run_options.get("vga_extract", True):
+            phases["vga"] = {"label": "课件覆盖与 VGA 补充", "percent": 0, "detail": "等待转写归档", "state": "pending"}
+        if run_options.get("generate_summary", True):
+            phases["summary"] = {"label": "课堂笔记", "percent": 0, "detail": "等待转写完成", "state": "pending"}
     for key,old in entry.get('phases',{}).items():
         if key in phases and old.get('state')=='completed':phases[key]={**old,'label':phases[key]['label']}
     entry["phases"] = phases
@@ -337,14 +347,23 @@ async def local_requests(request: Request, call_next):
 
 
 class Credentials(BaseModel):
-    username: str = Field(min_length=1, max_length=200)
-    password: SecretStr
+    username: str = Field(default="", max_length=200)
+    password: SecretStr | None = None
     save: bool = False
     replay_only: bool = False
+    provider_id: str = "njupt_smartclass"
+    sessdata: str = ""
+
+
+class ResolveUrlRequest(BaseModel):
+    provider_id: str = "bilibili"
+    query: str = Field(min_length=1, max_length=2000)
+    category: str | None = ""
 
 
 class SavedAccountSelection(BaseModel):
-    username: str = Field(min_length=1, max_length=200)
+    username: str = Field(default="", max_length=200)
+    provider_id: str = ""
 
 
 class ReconnectOptions(BaseModel):
@@ -378,6 +397,45 @@ async def service_stop_guard(action: str, request: Request):
     return {"ready": True}
 
 
+@app.get("/api/providers")
+async def get_providers():
+    return {
+        "providers": provider_registry.list_public_info(),
+        "active_provider": options.get("provider_id", "njupt_smartclass"),
+        "import_modes": list(IMPORT_MODES),
+    }
+
+
+@app.post("/api/resolve-url")
+async def resolve_provider_url(data: ResolveUrlRequest):
+    provider = get_provider(data.provider_id)
+    if provider is None:
+        raise HTTPException(404, f"未找到课程来源插件：{data.provider_id}")
+    category = str(data.category or "")
+    try:
+        resolved = await asyncio.to_thread(provider.resolve_query, data.query, category=category)
+    except ProviderError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"连接 {provider.short_label} 失败，请检查网络后重试") from exc
+    groups = [g.to_dict() if hasattr(g, "to_dict") else dict(g) for g in resolved]
+    if groups:
+        ckey = str(groups[0].get("course_key") or f"{data.provider_id}:resolved")
+        cname = str(category or groups[0].get("course_name") or provider.short_label)
+        course_rows[ckey] = {"key": ckey, "CourseName": cname, "TeacherName": groups[0].get("teacher", ""), "VideoTotal": len(groups), "provider_id": data.provider_id}
+        for g in groups:
+            if category:
+                g["course_name"] = category
+            g.setdefault("provider_id", data.provider_id)
+            group_rows[g["id"]] = g
+    states = await import_statuses(groups)
+    return {
+        "provider_id": data.provider_id,
+        "course_key": groups[0].get("course_key") if groups else "",
+        "groups": [{**g, "import_status": states.get(g["id"], {"state": "new", "label": ""})} for g in groups],
+    }
+
+
 @app.get("/api/status")
 async def get_status(course: str = ''):
     groups = [group for group in group_rows.values() if group.get('course_key') == course] if course else []
@@ -392,6 +450,8 @@ async def get_status(course: str = ''):
             "term": current_term(), "courses": list(course_rows.values()),
             "imports": shown,
             "options": options, "queue": queue_view(),
+            "providers": provider_registry.list_public_info(),
+            "active_provider": options.get("provider_id", "njupt_smartclass"),
             "lesson_course": course, "lesson_statuses": await import_statuses(groups)}
 
 
@@ -475,9 +535,20 @@ async def connect(username, password, save, replay_only=False):
 @app.post("/api/connect")
 async def connect_account(data: Credentials):
     global job
+    if data.provider_id and data.provider_id != "njupt_smartclass":
+        provider = get_provider(data.provider_id)
+        if provider is None:
+            raise HTTPException(404, f"未找到课程来源插件：{data.provider_id}")
+        raw_pw = data.password.get_secret_value() if data.password is not None else ""
+        creds = {"username": data.username.strip(), "password": raw_pw, "sessdata": data.sessdata or raw_pw}
+        try:
+            ident = await asyncio.to_thread(provider.authenticate, creds, save=data.save)
+        except ProviderError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        return {"started": True, "provider_id": data.provider_id, "identity": ident.to_dict() if hasattr(ident, "to_dict") else dict(ident)}
     if (job and not job.done()) or (catalog_job and not catalog_job.done()):
         raise HTTPException(409, "已有任务正在进行")
-    password = data.password.get_secret_value()
+    password = data.password.get_secret_value() if data.password is not None else ""
     if not data.username.strip():
         raise HTTPException(400, "请输入学号或工号")
     if not password or len(password) > 2000:
@@ -502,6 +573,12 @@ async def reconnect(data: ReconnectOptions = ReconnectOptions()):
 
 @app.post("/api/accounts/forget")
 async def forget_account(data: SavedAccountSelection):
+    if data.provider_id and data.provider_id != "njupt_smartclass":
+        provider = get_provider(data.provider_id)
+        if provider is None:
+            raise HTTPException(404, f"未找到课程来源插件：{data.provider_id}")
+        forgotten = await asyncio.to_thread(provider.forget_account, data.username)
+        return {"forgotten": bool(forgotten), "provider_id": data.provider_id}
     if (job and not job.done()) or (catalog_job and not catalog_job.done()):
         raise HTTPException(409, "请等待当前任务结束")
     accounts = SavedAccounts(STATE_DIR)
@@ -730,6 +807,8 @@ async def set_options(request: Request):
     updates = {}
     if 'vga_extract' in data and not isinstance(data['vga_extract'], bool):
         raise HTTPException(400, 'VGA 提取选项必须为布尔值')
+    if 'import_mode' in data and data['import_mode'] not in IMPORT_MODES:
+        raise HTTPException(400, f"无效的导入模式：{data['import_mode']}")
     for name in ("summary_provider", "correction_provider"):
         provider = data.get(name)
         if provider:
@@ -742,7 +821,7 @@ async def set_options(request: Request):
             updates[name] = {k: v for k, v in provider.items() if k in PROVIDER_FIELDS}
             updates[name].update(api_mode=mode, transport='api')
     options.update(updates)
-    for key in ("summary_system_prompt", "abstract_system_prompt", "generate_summary", "ai_correction", "vga_extract"):
+    for key in ("summary_system_prompt", "abstract_system_prompt", "generate_summary", "ai_correction", "vga_extract", "import_mode", "provider_id"):
         if key in data:
             options[key] = data[key]
     private_json(STATE_DIR / "options.json", options)
@@ -1093,14 +1172,153 @@ async def import_vga(group, complete, category, entry):
     save_imports()
 
 
+async def import_group_direct_video(group: dict, options: dict, entry: dict, *, import_mode: str):
+    """Extract courseware PDF, MinerU OCR, and Illustrated Note directly from video without ASR."""
+    from .video_pipeline import VideoContentJobSpec, VideoContentPipeline, VideoSegmentInput
+
+    ident = group["id"]
+    provider_id = str(options.get("provider_id") or group.get("provider_id") or "njupt_smartclass")
+    category_hint = str(options.get("category") or group.get("course_name") or "未分类")
+    update_import_phase(entry, "download", 10, "正在解析视频轨道与字幕信息")
+    entry["message"] = "正在解析视频轨道与字幕信息"
+    save_imports(force=False)
+
+    subtitles = None
+    source_meta: dict = {"provider_id": provider_id}
+    if provider_id != "njupt_smartclass":
+        provider = get_provider(provider_id)
+        if provider is None:
+            raise SmartClassError(f"未找到课程来源插件：{provider_id}")
+        manifest = await asyncio.to_thread(provider.resolve_media, group, mode=import_mode)
+        raw_segments = manifest.video_segments
+        subtitles = manifest.subtitles
+        if manifest.source_meta:
+            source_meta.update(manifest.source_meta)
+    else:
+        async with platform_lock:
+            if stop_event.is_set():
+                raise SmartClassError("视频提取已暂停，可继续队列重试")
+            raw_segments = await asyncio.to_thread(client.vga_sources, group)
+            if not raw_segments:
+                raw_segments = await asyncio.to_thread(client.audio_sources, group)
+
+    if not raw_segments:
+        raise SmartClassError("当前课次没有可用于提取内容的视频轨道")
+
+    video_segments = [
+        VideoSegmentInput.from_any(seg.to_dict() if hasattr(seg, "to_dict") else seg)
+        for seg in raw_segments
+    ]
+    source_meta["sources"] = [
+        seg.to_dict() if hasattr(seg, "to_dict") else dict(seg) for seg in raw_segments
+    ]
+    complete_import_phase(entry, "download", "视频流与字幕信息已就绪")
+    update_import_phase(entry, "vga", 5, "正在直接从视频提取课件与文字")
+    entry["message"] = "正在直接从视频提取课件与文字"
+    save_imports()
+
+    want_summary = import_mode == "video_direct_no_asr" and bool(options.get("generate_summary", True))
+    extraction_mode = (
+        "slides_pdf_only"
+        if import_mode == "slides_only"
+        else ("direct_note" if want_summary else "slides_ocr_pdf")
+    )
+    transcript_mode = "subtitles" if subtitles else "none"
+    store = getattr(app.state, "recording_store", None)
+
+    spec = VideoContentJobSpec(
+        provider_id=provider_id,
+        category=category_hint,
+        title=str(group.get("title") or "视频课堂"),
+        video_segments=video_segments,
+        extraction_mode=extraction_mode,
+        filter_enabled=True,
+        keep_homework=True,
+        emphasis_enabled=bool(subtitles),
+        transcript_mode=transcript_mode,
+        external_transcript=subtitles,
+        recording_id=entry.get("record_id"),
+        course_time={
+            "start": str(group.get("start") or ""),
+            "end": str(group.get("stop") or ""),
+        },
+        source_metadata=source_meta,
+        note_config={
+            "title": group.get("title", ""),
+            "category": category_hint,
+            "ai": {
+                "summary_provider": options.get("summary_provider", {}),
+                "correction_provider": options.get("correction_provider") or options.get("summary_provider", {}),
+            },
+        },
+    )
+
+    pipeline = VideoContentPipeline(recording_store=store)
+    result = await pipeline.run(
+        spec,
+        stop=stop_event,
+        progress=lambda pct, stg: update_import_phase(entry, "vga", pct, stg),
+        run_note_inline=False,
+    )
+
+    entry["category"] = category_hint
+    entry["vga"] = {"status": "completed", "asset_id": result.asset_id, "pages": result.pages}
+    complete_import_phase(entry, "vga", f"已提取 {result.pages} 页视频课件 PDF")
+    if result.recording_id:
+        entry["record_id"] = result.recording_id
+    if result.record_directory:
+        entry["directory"] = result.record_directory
+
+    if want_summary and result.recording_id and options.get("summary_provider", {}).get("model"):
+        update_import_phase(entry, "summary", 10, "正在提交图文笔记生成任务")
+        entry["message"] = "正在根据视频课件直接生成图文笔记"
+        save_imports()
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=15), trust_env=False) as local:
+                summary_body = {
+                    "config": spec.note_config,
+                    "regenerate": False,
+                    "preserve_review_materials": True,
+                    "material_coverage": "selected_files",
+                    "summary_system_prompt": options.get("summary_system_prompt", ""),
+                    "abstract_system_prompt": options.get("abstract_system_prompt", ""),
+                }
+                resp = await local.post(
+                    WORKBENCH + f"/api/recordings/{result.recording_id}/summary-jobs",
+                    json=summary_body,
+                )
+                resp.raise_for_status()
+            update_import_phase(entry, "summary", 20, "视频图文笔记已提交到后台", "running")
+        except httpx.HTTPError:
+            pass
+    elif "summary" in entry.get("phases", {}):
+        complete_import_phase(entry, "summary", "视频课程记录与课件已就绪")
+
+    entry.update(
+        state="completed",
+        summary_generated=False,
+        progress=100,
+        message=(
+            "已直接从视频提取课件与课堂记录（未转写语音）"
+            if import_mode == "video_direct_no_asr"
+            else "已直接从视频提取 PDF 课件"
+        ),
+    )
+    save_imports()
+
+
 async def import_group(group: dict, run_options: dict | None = None):
     options = run_options if run_options is not None else globals()["options"]
+    import_mode = str(options.get("import_mode") or group.get("import_mode") or "audio_asr_plus_vga")
     vga_enabled = options.get('vga_extract', True)
     ident = group["id"]
     entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
     entry.update(state="running", message="准备回放", progress=0, video_ids=video_ids(group))
     begin_import_progress(entry, options)
     save_imports()
+    if import_mode in ("video_direct_no_asr", "slides_only"):
+        await import_group_direct_video(group, options, entry, import_mode=import_mode)
+        return
     directory = STATE_DIR / "audio" / ident
     audio_path = directory / "joined.flac"
     manifest_path = directory / "source.json"
@@ -1248,9 +1466,14 @@ async def import_group(group: dict, run_options: dict | None = None):
 
 
 class Selection(BaseModel):
-    ids: list[str] = Field(min_length=1, max_length=30)
-    course: str = ""
-    account: str = ""
+    ids: list[str] = Field(default_factory=list, max_length=30)
+    group_ids: list[str] = Field(default_factory=list, max_length=30)
+    course: str | None = ""
+    account: str | None = ""
+    provider_id: str | None = ""
+    import_mode: str | None = ""
+    category: str | None = ""
+    lessons: list[dict] = Field(default_factory=list)
 
 
 @app.post('/api/queue/remove')
@@ -1367,6 +1590,21 @@ async def run_queue(*, retry_interrupted=True):
 @app.post("/api/import")
 async def start_import(data: Selection):
     global job
+    if data.lessons:
+        for lesson in data.lessons:
+            if isinstance(lesson, dict) and lesson.get("id"):
+                if data.category:
+                    lesson["course_name"] = data.category
+                if data.provider_id:
+                    lesson["provider_id"] = data.provider_id
+                group_rows[str(lesson["id"])] = lesson
+        if not data.ids:
+            data.ids = [str(l["id"]) for l in data.lessons if isinstance(l, dict) and l.get("id")]
+    if not data.ids and data.group_ids:
+        data.ids = list(data.group_ids)
+    if not data.ids:
+        raise HTTPException(400, "请先选择要导入的课次")
+
     def queue_owner():
         return queue_state.get("owner") or client.username
 
@@ -1394,8 +1632,12 @@ async def start_import(data: Selection):
         raise HTTPException(409, "账号已切换，请刷新后重新选择")
     if any(not selected(ident) for ident in data.ids):
         raise HTTPException(400, "课次列表已更新，请重新选择")
+    is_external_provider = bool(data.provider_id and data.provider_id != "njupt_smartclass") or any(
+        (selected(ident) or {}).get("provider_id", "njupt_smartclass") != "njupt_smartclass"
+        for ident in data.ids
+    )
     running = bool(job and not job.done())
-    deferred = (not status.get("identity")
+    deferred = ((not status.get("identity") and not is_external_provider)
                 or running and (status.get("state") != "running" or stop_event.is_set()))
     state = ("paused" if queue_state.get("paused") else "interrupted") if deferred else "queued"
     message = "已保存课次，等待连接或恢复队列，可在任务中心重试" if deferred else "已加入入库队列"
@@ -1411,9 +1653,16 @@ async def start_import(data: Selection):
         if item is None:
             item = {"group": json.loads(json.dumps(group))}
             queue_state["items"].append(item)
-        if not item["group"].get("videos"):
+        if not item["group"].get("videos") and (item["group"].get("provider_id") or data.provider_id or "njupt_smartclass") == "njupt_smartclass":
             item["resolve_lesson"] = True
-        item.update(state=state, options=item.get("options") or json.loads(json.dumps(options)))
+        item_opts = item.get("options") or json.loads(json.dumps(options))
+        if data.import_mode:
+            item_opts = {**item_opts, "import_mode": data.import_mode}
+        if data.provider_id:
+            item_opts = {**item_opts, "provider_id": data.provider_id}
+        if data.category:
+            item_opts = {**item_opts, "category": data.category}
+        item.update(state=state, options=item_opts)
         entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
         entry.update(state=state, message=message)
         if group.get("videos"):

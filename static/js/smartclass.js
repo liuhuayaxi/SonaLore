@@ -1,12 +1,169 @@
 const $ = id => document.getElementById(id);
 let currentGroups = [], courseVersion = '', catalogRevision = null, optionsLoaded = false;
-let vgaEdited = false;
+let vgaEdited = false, importModeEdited = false;
 const selectedLessonIds = new Set();
 let busy = false, submitting = false, loadingCourse = '', loadSerial = 0;
 let replayLoginSubmitted = false;
 let sessionCheckInFlight = false, lastSessionCheck = 0;
 let autoSessionPaused = false, cancellingConnection = false;
 let refreshInFlight = null, refreshQueued = false, statusSignature = '', importsSignature = '', refreshFailed = false;
+const DEFAULT_PROVIDERS = [
+  {
+    id: 'njupt_smartclass',
+    name: '南邮智课 (SmartClass)',
+    short_label: '南邮 SmartClass',
+    kind: 'catalog',
+    capabilities: {
+      auth_type: 'password_saved_accounts',
+      discovery_mode: 'semester_courses',
+      import_modes: ['audio_asr_plus_vga', 'video_direct_no_asr', 'slides_only'],
+      default_import_mode: 'audio_asr_plus_vga',
+      supports_pending: true,
+      supports_replay_jump: true,
+    },
+  },
+  {
+    id: 'bilibili',
+    name: 'Bilibili 课程视频',
+    short_label: 'Bilibili',
+    kind: 'url_input',
+    capabilities: {
+      auth_type: 'optional_cookie',
+      discovery_mode: 'url_or_id',
+      import_modes: ['video_direct_no_asr', 'slides_only', 'audio_asr_plus_vga'],
+      default_import_mode: 'video_direct_no_asr',
+      supports_pending: false,
+      supports_replay_jump: true,
+    },
+    url_input: {
+      placeholder: '输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）',
+      button_label: '解析视频与分 P',
+    },
+  },
+];
+const IMPORT_MODE_HINTS = {
+  audio_asr_plus_vga: '先下载课堂音频并语音转写，课件覆盖不足时自动提取 VGA 画面补充。',
+  video_direct_no_asr: '直接从视频采样稳定课件画面（类 VGA 模式）、运行 MinerU 识别并生成图文笔记，无需下载音频与语音转写。',
+  slides_only: '仅从视频提取并过滤稳定课件画面，保存为 PDF 课件到课程资料库。',
+};
+let availableProviders = DEFAULT_PROVIDERS.map(p => ({...p}));
+let activeProviderId = 'njupt_smartclass';
+let providersLoaded = false, providersLoading = false;
+try {
+  const initialProvider = new URLSearchParams(location.search || '').get('provider');
+  if (initialProvider) activeProviderId = initialProvider;
+} catch (_) {}
+function getActiveProvider() {
+  return availableProviders.find(p => p.id === activeProviderId) || availableProviders[0] || DEFAULT_PROVIDERS[0];
+}
+function isUrlInputProvider(provider = getActiveProvider()) {
+  return provider?.kind === 'url_input';
+}
+function isNjuptGroup(g) {
+  const pid = g?.provider_id || activeProviderId;
+  return pid === 'njupt_smartclass' && Boolean(g?.start && g.start.length >= 16);
+}
+function updateImportModeHint() {
+  const mode = $('import-mode-select').value || 'audio_asr_plus_vga';
+  $('import-mode-hint').textContent = IMPORT_MODE_HINTS[mode] || IMPORT_MODE_HINTS.audio_asr_plus_vga;
+}
+function renderProviderSwitcher() {
+  const container = $('providerSwitcher');
+  if (!container || typeof container.replaceChildren !== 'function') return;
+  const buttons = availableProviders.map(p => {
+    const btn = document.createElement('button');
+    const active = p.id === activeProviderId;
+    btn.type = 'button';
+    btn.id = 'provider-tab-' + p.id;
+    btn.className = 'provider-tab' + (active ? ' active' : '');
+    btn.dataset.providerId = p.id;
+    btn.setAttribute?.('aria-pressed', String(active));
+    btn.textContent = p.name || p.short_label || p.id;
+    btn.onclick = () => selectProvider(p.id);
+    return btn;
+  });
+  container.replaceChildren(...buttons);
+}
+function applyProviderUI(provider = getActiveProvider()) {
+  const urlMode = isUrlInputProvider(provider);
+  $('catalogCourseControls').hidden = urlMode;
+  $('urlInputControls').hidden = !urlMode;
+  $('allowSingleRow').hidden = urlMode;
+  $('discoveryHeading').textContent = urlMode ? '解析课程视频与分 P' : '选择课程与课次';
+  if (urlMode) {
+    $('pendingPanel').hidden = true;
+    if (provider.url_input?.placeholder) $('provider-url-input').placeholder = provider.url_input.placeholder;
+    if (provider.url_input?.button_label) $('resolveProviderUrl').textContent = provider.url_input.button_label;
+  }
+  renderProviderSwitcher();
+  if (window.courseStatus || urlMode) renderAccounts(window.courseStatus || {});
+  updateSelection();
+}
+function selectProvider(providerId, opts = {}) {
+  const target = availableProviders.find(p => p.id === providerId) || DEFAULT_PROVIDERS.find(p => p.id === providerId) || availableProviders[0];
+  if (!target) return getActiveProvider();
+  const changed = target.id !== activeProviderId;
+  activeProviderId = target.id;
+  const defaultMode = target.capabilities?.default_import_mode || (target.id === 'bilibili' ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
+  if (target.id === 'bilibili' || target.kind === 'url_input') {
+    $('import-mode-select').value = defaultMode;
+  } else if (changed && !importModeEdited) {
+    $('import-mode-select').value = defaultMode;
+  } else if (!$('import-mode-select').value) {
+    $('import-mode-select').value = defaultMode;
+  }
+  updateImportModeHint();
+  if (changed && !opts.preserveLessons) {
+    clearLessons();
+    notice();
+  }
+  applyProviderUI(target);
+  try {
+    if (globalThis.history?.replaceState && location?.href) {
+      const u = new URL(location.href, location.origin);
+      if (activeProviderId === 'njupt_smartclass') u.searchParams.delete('provider');
+      else u.searchParams.set('provider', activeProviderId);
+      globalThis.history.replaceState(null, '', u);
+    }
+  } catch (_) {}
+  if (changed && !isUrlInputProvider(target) && $('courses').value && !loadingCourse) {
+    void loadLessons();
+  }
+  return target;
+}
+const switchProvider = selectProvider;
+function mergeProviders(remoteList) {
+  if (!Array.isArray(remoteList) || !remoteList.length) return availableProviders;
+  const byId = new Map();
+  for (const def of DEFAULT_PROVIDERS) byId.set(def.id, {...def});
+  for (const item of remoteList) {
+    if (item && typeof item.id === 'string' && item.id) {
+      const existing = byId.get(item.id) || {};
+      byId.set(item.id, {...existing, ...item, capabilities: {...(existing.capabilities || {}), ...(item.capabilities || {})}});
+    }
+  }
+  availableProviders = [...byId.values()];
+  return availableProviders;
+}
+async function loadProviders() {
+  if (providersLoading) return availableProviders;
+  providersLoading = true;
+  try {
+    const r = await fetch('/api/providers', {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(10000)});
+    if (r?.ok) {
+      const data = await r.json().catch(() => null);
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.providers) ? data.providers : []);
+      if (list.length) mergeProviders(list);
+      providersLoaded = true;
+    }
+  } catch (_) {
+    // Graceful fallback to DEFAULT_PROVIDERS when endpoint is not ready.
+  } finally {
+    providersLoading = false;
+    selectProvider(activeProviderId, {preserveLessons: true});
+  }
+  return availableProviders;
+}
 function notice(message = '', kind = 'error') { $('notice').textContent = message; $('notice').dataset.kind = kind; }
 function courseTimingText(metrics) {
   const seconds = key => {
@@ -49,10 +206,14 @@ async function post(path, body) {
 }
 function updateSelection() {
   const count = selectedLessonIds.size;
+  const urlMode = isUrlInputProvider();
   $('import').disabled = busy || submitting || !!loadingCourse || !count;
-  $('import').textContent = count ? `将 ${count} 个选中课次加入队列` : '将选中课次加入队列';
+  $('import').textContent = urlMode
+    ? (count ? `导入 ${count} 个选中课次` : '导入选中课次')
+    : (count ? `将 ${count} 个选中课次加入队列` : '将选中课次加入队列');
   $('loadLessons').disabled = busy || !!loadingCourse || !$('courses').value;
-  const message = count ? `已选择 ${count} 个课次` : '勾选课次后加入队列；右侧按钮可直接打开回放。';
+  $('resolveProviderUrl').disabled = busy || submitting || !!loadingCourse;
+  const message = count ? `已选择 ${count} 个课次` : (urlMode ? '勾选分 P 后即可导入；右侧按钮可打开原视频。' : '勾选课次后加入队列；右侧按钮可直接打开回放。');
   if ($('selectionStatus').textContent !== message) $('selectionStatus').textContent = message;
 }
 function clearLessons() {
@@ -83,16 +244,19 @@ function updateLessonStatuses(statuses) {
   }
 }
 function renderLessons() {
-  const available = new Set(currentGroups.filter(g => g.videos.length !== 1 || $('allowSingle').checked).map(g => g.id));
+  const available = new Set(currentGroups.filter(g => !isNjuptGroup(g) || g.videos.length !== 1 || $('allowSingle').checked).map(g => g.id));
   for (const id of selectedLessonIds) if (!available.has(id)) selectedLessonIds.delete(id);
   $('lessons').replaceChildren();
   for (const g of currentGroups) {
+    const njupt = isNjuptGroup(g);
+    const videos = Array.isArray(g.videos) ? g.videos : [];
+    const periods = (g.periods || []).filter(Boolean);
     const row = document.createElement('div'), choice = document.createElement('label');
     row.className = 'lesson'; row.dataset.group = g.id;
     choice.className = 'lesson-choice';
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox'; checkbox.value = g.id;
-    checkbox.disabled = g.videos.length === 1 && !$('allowSingle').checked;
+    checkbox.disabled = njupt && videos.length === 1 && !$('allowSingle').checked;
     checkbox.checked = selectedLessonIds.has(g.id);
     checkbox.onchange = () => {
       if (checkbox.checked) selectedLessonIds.add(g.id);
@@ -100,30 +264,88 @@ function renderLessons() {
       updateSelection();
     };
     const text = document.createElement('div'), title = document.createElement('strong'), detail = document.createElement('small');
-    title.textContent = g.course_name + ' · ' + g.date + ' ' + g.start.slice(11,16) + '–' + g.stop.slice(11,16);
-    const periods = g.periods.filter(Boolean);
-    detail.textContent = g.videos.length === 2
-      ? `${periods.length === 2 ? '第 ' + periods.join('、') + ' 节' : '两节回放'} · 合计约 ${Math.round(g.duration / 60)} 分钟 → 一份笔记`
-      : `${periods[0] ? '第 ' + periods[0] + ' 节' : '单节回放'} · 暂无相邻回放配对`;
+    if (njupt) {
+      title.textContent = g.course_name + ' · ' + g.date + ' ' + g.start.slice(11,16) + '–' + g.stop.slice(11,16);
+      detail.textContent = videos.length === 2
+        ? `${periods.length === 2 ? '第 ' + periods.join('、') + ' 节' : '两节回放'} · 合计约 ${Math.round(g.duration / 60)} 分钟 → 一份笔记`
+        : `${periods[0] ? '第 ' + periods[0] + ' 节' : '单节回放'} · 暂无相邻回放配对`;
+    } else {
+      title.textContent = g.title || (g.course_name + (g.part ? ' · ' + g.part : '')) || g.id;
+      const mins = g.duration ? `约 ${Math.max(1, Math.round(g.duration / 60))} 分钟` : '';
+      const ep = g.page ? `P${g.page}${g.part ? ' ' + g.part : ''}` : periods.join('、');
+      detail.textContent = [ep, mins, g.teacher ? `UP主：${g.teacher}` : '', g.date || '', g.bvid || ''].filter(Boolean).join(' · ') || '课程视频';
+    }
     const heading = document.createElement('div'), badge = document.createElement('span');
     heading.className = 'lesson-heading'; badge.className = 'lesson-badge';
     const importDetail = document.createElement('small'); importDetail.className = 'lesson-import-detail';
     heading.append(title, badge); text.append(heading, detail, importDetail);
     choice.append(checkbox, text); row.append(choice);
     const replays = document.createElement('div'); replays.className = 'lesson-replays';
-    for (const [index, video] of g.videos.entries()) {
+    if (njupt) {
+      for (const [index, video] of videos.entries()) {
+        const link = document.createElement('a');
+        link.className = 'ui-button lesson-replay';
+        link.textContent = videos.length === 2 ? (index === 0 ? '上半节回放' : '下半节回放') : '课程回放';
+        link.href = '/course/replay?' + new URLSearchParams({video:video.NewID});
+        link.target = '_blank'; link.rel = 'noopener noreferrer';
+        link.title = periods[index] ? `打开第 ${periods[index]} 节学校回放` : '打开学校回放';
+        replays.append(link);
+      }
+    } else if (g.replay_url || g.bvid || videos.length) {
       const link = document.createElement('a');
       link.className = 'ui-button lesson-replay';
-      link.textContent = g.videos.length === 2 ? (index === 0 ? '上半节回放' : '下半节回放') : '课程回放';
-      link.href = '/course/replay?' + new URLSearchParams({video:video.NewID});
+      link.textContent = '原视频';
+      link.href = g.replay_url || (g.bvid ? `https://www.bilibili.com/video/${g.bvid}${g.page ? '?p=' + g.page : ''}` : ('/course/replay?' + new URLSearchParams({video: videos[0]?.NewID || g.id})));
       link.target = '_blank'; link.rel = 'noopener noreferrer';
-      link.title = g.periods[index] ? `打开第 ${g.periods[index]} 节学校回放` : '打开学校回放';
+      link.title = '打开原视频页面';
       replays.append(link);
     }
     row.append(replays); renderLessonStatus(row, g.import_status); $('lessons').append(row);
   }
-  if (!currentGroups.length) $('lessons').textContent = '此课程暂无可用回放。';
+  if (!currentGroups.length) $('lessons').textContent = isUrlInputProvider() ? '输入视频链接或 BV 号并点击“解析视频与分 P”。' : '此课程暂无可用回放。';
   updateSelection();
+}
+async function resolveProviderUrl() {
+  const query = ($('provider-url-input').value || '').trim();
+  const category = ($('provider-category-input').value || '').trim();
+  if (!query) {
+    notice('请输入 BV 号或视频链接');
+    $('provider-url-input').focus?.();
+    return [];
+  }
+  const serial = ++loadSerial;
+  loadingCourse = query;
+  $('lessonsStatus').textContent = '正在解析视频与分 P 列表…';
+  $('lessonsStatus').hidden = false;
+  updateSelection(); notice();
+  try {
+    const result = await post('/api/resolve-url', {
+      provider_id: activeProviderId,
+      query,
+      category: category || undefined,
+    });
+    if (serial !== loadSerial) return currentGroups;
+    const groups = Array.isArray(result) ? result : (result.groups || result.lessons || []);
+    currentGroups = groups;
+    selectedLessonIds.clear();
+    for (const g of currentGroups) {
+      if (g.selected || currentGroups.length === 1) selectedLessonIds.add(g.id);
+    }
+    if (!$('provider-category-input').value && currentGroups[0]?.course_name) {
+      $('provider-category-input').value = currentGroups[0].course_name;
+    }
+    renderLessons();
+    $('lessonsStatus').hidden = true;
+    return currentGroups;
+  } catch (e) {
+    if (serial === loadSerial) {
+      $('lessonsStatus').textContent = e.message;
+      notice(e.message);
+    }
+    return [];
+  } finally {
+    if (serial === loadSerial) { loadingCourse = ''; updateSelection(); }
+  }
 }
 async function loadLessons() {
   const key = $('courses').value;
@@ -155,6 +377,11 @@ function lastCourseKey() {
   return 'smartclass.lastCourse.' + (window.courseStatus?.active_account || '');
 }
 function renderCourseState(s) {
+  if (Array.isArray(s.providers) && s.providers.length) {
+    mergeProviders(s.providers);
+    renderProviderSwitcher();
+  }
+  if (isUrlInputProvider()) $('pendingPanel').hidden = true;
   busy = ['connecting','syncing'].includes(s.state);
   $('refresh').disabled = busy || !s.identity;
   $('courses').disabled = busy && !s.courses.length;
@@ -162,13 +389,13 @@ function renderCourseState(s) {
   $('cancelConnection').disabled = cancellingConnection;
   $('stop').hidden = s.state !== 'running';
   $('resumeQueue').hidden = busy || s.state === 'running' || !(s.queue?.remaining);
-  $('resumeQueue').disabled = !s.identity;
+  $('resumeQueue').disabled = !s.identity && !isUrlInputProvider();
   const version = JSON.stringify(s.courses.map(c => [c.key, c.CourseName, c.TeacherName, c.ClassID, c.VideoTotal]));
   if (version !== courseVersion) {
     courseVersion = version;
     const selected = $('courses').value;
     const retained = s.courses.some(c => c.key === selected);
-    if (!retained) clearLessons();
+    if (!retained && !isUrlInputProvider()) clearLessons();
     $('courses').replaceChildren(new Option('选择课程…', ''));
     for (const c of s.courses) {
       const duplicate = s.courses.filter(v => v.CourseName === c.CourseName && v.TeacherName === c.TeacherName).length > 1;
@@ -178,7 +405,7 @@ function renderCourseState(s) {
     }
     if (retained) {
       $('courses').value = selected;
-    } else {
+    } else if (!isUrlInputProvider()) {
       let last = '';
       try {
         last = localStorage.getItem(lastCourseKey()) || '';
@@ -194,9 +421,13 @@ function renderCourseState(s) {
   }
   if (s.course_revision !== catalogRevision && !busy) {
     catalogRevision = s.course_revision;
-    if ($('courses').value && !loadingCourse) loadLessons();
+    if (!isUrlInputProvider() && $('courses').value && !loadingCourse) loadLessons();
   }
   if (!optionsLoaded && !vgaEdited && s.options) $('vgaExtract').checked = s.options.vga_extract === true;
+  if (!optionsLoaded && !importModeEdited && s.options?.import_mode && !isUrlInputProvider()) {
+    $('import-mode-select').value = s.options.import_mode;
+    updateImportModeHint();
+  }
   if (!optionsLoaded && s.options.summary_provider) {
     const p = s.options.summary_provider;
     $('summaryBase').value = p.base_url || '';
@@ -235,7 +466,8 @@ function renderCourseState(s) {
       }
       if (j.state === 'running' && j.phases && Object.keys(j.phases).length) {
         const phases = document.createElement('div'); phases.className = 'phase-list';
-        for (const key of ['download','asr','correction','summary']) {
+        const phaseKeys = j.phases.asr ? ['download','asr','correction','summary'] : Object.keys(j.phases);
+        for (const key of phaseKeys) {
           const phase = j.phases[key]; if (!phase) continue;
           const row = document.createElement('div'); row.className = 'phase-row'; row.dataset.state = phase.state || 'pending';
           const phaseHead = document.createElement('div'); phaseHead.className = 'phase-head';
@@ -262,11 +494,26 @@ function renderCourseState(s) {
       }
     }
   }
-  if (s.lesson_course === $('courses').value) updateLessonStatuses(s.lesson_statuses || {});
+  if (!isUrlInputProvider() && s.lesson_course === $('courses').value) updateLessonStatuses(s.lesson_statuses || {});
   updateSelection();
 }
 let editingAccount = false, loginTarget = '', accountVersion = '';
-function renderAccounts(s) {
+function renderAccounts(s = {}) {
+  if (isUrlInputProvider()) {
+    const provider = getActiveProvider();
+    $('accountLabel').textContent = (provider.short_label || provider.name || '视频来源') + ' 账号凭证（可选）';
+    $('savedAccountControls').hidden = true;
+    $('login').hidden = true;
+    $('accountFeedback').hidden = true;
+    $('providerCookieSection').hidden = false;
+    const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
+    const hasCookie = Boolean(pAuth.authenticated || pAuth.credentials_saved);
+    $('connectedAccount').hidden = false;
+    $('connectedAccount').textContent = hasCookie ? '已配置 SESSDATA Cookie' : '免登录直连模式';
+    return;
+  }
+  $('accountLabel').textContent = '统一身份认证';
+  $('providerCookieSection').hidden = true;
   const accounts = s.saved_accounts || [];
   const list = $('savedAccount');
   const version = JSON.stringify([accounts, s.active_account, s.preferred_account]);
@@ -328,6 +575,43 @@ $('forgetAccount').onclick = async () => {
     await refresh();
   } catch (error) { notice(error.message); }
 };
+$('saveProviderAuth').onclick = async () => {
+  const sessdata = ($('provider-sessdata-input').value || '').trim();
+  if (!sessdata) { notice('请输入要保存的 SESSDATA 值'); return; }
+  notice();
+  try {
+    await post('/api/connect', {
+      provider_id: activeProviderId,
+      sessdata,
+      username: activeProviderId + '_cookie',
+      password: sessdata,
+      save: true,
+    });
+    const provider = getActiveProvider();
+    provider.auth = {...(provider.auth || {}), authenticated: true, credentials_saved: true};
+    $('provider-sessdata-input').value = '';
+    notice('已保存 SESSDATA 凭证', 'success');
+    renderAccounts(window.courseStatus || {});
+  } catch (e) { notice(e.message); }
+};
+$('clearProviderAuth').onclick = async () => {
+  notice();
+  try {
+    await post('/api/accounts/forget', {provider_id: activeProviderId, username: activeProviderId + '_cookie'});
+    const provider = getActiveProvider();
+    provider.auth = {...(provider.auth || {}), authenticated: false, credentials_saved: false};
+    $('provider-sessdata-input').value = '';
+    notice('已清除凭证，恢复免登录模式', 'success');
+    renderAccounts(window.courseStatus || {});
+  } catch (e) { notice(e.message); }
+};
+$('resolveProviderUrl').onclick = () => { void resolveProviderUrl(); };
+$('provider-url-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter') { e.preventDefault(); void resolveProviderUrl(); }
+});
+for (const provider of DEFAULT_PROVIDERS) {
+  $('provider-tab-' + provider.id).onclick = () => selectProvider(provider.id);
+}
 async function refresh() {
   if (refreshInFlight) { refreshQueued = true; return refreshInFlight; }
   window.clearTimeout(refreshTimer);
@@ -339,6 +623,7 @@ async function refresh() {
       if (!r.ok) throw Error('无法读取课程状态');
       if (course !== $('courses').value) { refreshQueued = true; return; }
       refreshFailed = false;
+      if (s.service === 'courses' && !providersLoaded && !providersLoading) void loadProviders();
       if (continuePendingReplay(s)) return;
       const signature = JSON.stringify([course, s]);
       if (signature === statusSignature) return;
@@ -346,7 +631,7 @@ async function refresh() {
       $('state').textContent = s.message;
       $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
       renderAccounts(s);
-      if (window.courseStatus && window.courseStatus.active_account !== s.active_account) {
+      if (!isUrlInputProvider() && window.courseStatus && window.courseStatus.active_account !== s.active_account) {
         clearLessons();
         $('courses').value = '';
         courseVersion = '';
@@ -371,6 +656,7 @@ async function refresh() {
   return refreshInFlight;
 }
 async function checkSession() {
+  if (isUrlInputProvider() && !pendingReplayURL()) return;
   if (autoSessionPaused || sessionCheckInFlight || Date.now() - lastSessionCheck < 60000) return;
   sessionCheckInFlight = true;
   lastSessionCheck = Date.now();
@@ -412,8 +698,9 @@ function selectedOptions() {
   const existing = window.courseStatus?.options || {};
   const summary = {...(existing.summary_provider || {}), base_url:$('summaryBase').value.trim(), model:$('summaryModel').value.trim()};
   const correction = {...(existing.correction_provider || summary), base_url:$('correctionBase').value.trim() || summary.base_url, model:$('correctionModel').value.trim() || summary.model};
+  const importMode = $('import-mode-select').value || existing.import_mode || (isUrlInputProvider() ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
   return {generate_summary:$('generateSummary').checked, ai_correction:$('aiCorrection').checked, vga_extract:$('vgaExtract').checked,
-    summary_provider:summary, correction_provider:correction};
+    import_mode:importMode, summary_provider:summary, correction_provider:correction};
 }
 async function saveOptions() {
   clearTimeout(optionsSaveTimer);
@@ -437,6 +724,14 @@ for (const id of ['summaryBase','summaryModel','correctionBase','correctionModel
     optionsSaveTimer = window.setTimeout(() => saveOptions().catch(() => {}), 400);
   });
 }
+$('import-mode-select').addEventListener('change', () => {
+  importModeEdited = true;
+  updateImportModeHint();
+  optionsDirty = true;
+  clearTimeout(optionsSaveTimer);
+  $('optionsStatus').textContent = '配置已修改，等待保存…';
+  optionsSaveTimer = window.setTimeout(() => saveOptions().catch(() => {}), 400);
+});
 $('saveOptions').onclick = () => saveOptions().catch(error => notice(error.message));
 window.addEventListener('pagehide', () => {
   if (!optionsDirty || !optionsLoaded) return;
@@ -446,13 +741,34 @@ window.addEventListener('pagehide', () => {
 $('import').onclick = async () => {
   if (busy || submitting || loadingCourse) return;
   const ids = [...selectedLessonIds];
-  const course = $('courses').value;
+  const urlMode = isUrlInputProvider();
+  const category = ($('provider-category-input').value || '').trim() || currentGroups[0]?.course_name || '未分类';
+  const course = urlMode ? (currentGroups[0]?.course_key || category) : $('courses').value;
+  const importMode = $('import-mode-select').value || (urlMode ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
   if (!ids.length) return;
   submitting = true; updateSelection(); notice();
   try {
     await saveOptions();
-    const result = await post('/api/import', {ids, course, account: window.courseStatus?.active_account});
-    if ($('courses').value === course) {
+    const payload = urlMode
+      ? {
+          ids,
+          group_ids: ids,
+          course,
+          category,
+          provider_id: activeProviderId,
+          import_mode: importMode,
+          lessons: currentGroups.filter(g => selectedLessonIds.has(g.id)),
+          account: window.courseStatus?.active_account,
+        }
+      : {
+          ids,
+          course,
+          account: window.courseStatus?.active_account,
+          provider_id: activeProviderId,
+          import_mode: importMode,
+        };
+    const result = await post('/api/import', payload);
+    if (urlMode || $('courses').value === course) {
       for (const id of ids) selectedLessonIds.delete(id);
       for (const input of $('lessons').querySelectorAll('input')) input.checked = selectedLessonIds.has(input.value);
     }
@@ -496,5 +812,6 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', scheduledRefresh);
 window.addEventListener('pageshow', () => checkSession());
+if (activeProviderId !== 'njupt_smartclass') selectProvider(activeProviderId, {preserveLessons: true});
 checkSession();
 scheduledRefresh();

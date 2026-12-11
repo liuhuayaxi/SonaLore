@@ -37,6 +37,33 @@ def _decoded_durations(chunks):
     return durations
 
 
+def _detect_provider_id(stream: dict, manifest: dict, item: dict | None = None) -> str:
+    pid = (
+        (item or {}).get('provider_id')
+        or stream.get('provider_id')
+        or manifest.get('provider_id')
+        or ''
+    )
+    if pid:
+        return str(pid)
+    vid = str((item or {}).get('video_id') or (item or {}).get('bvid') or '')
+    if re.fullmatch(r'BV[0-9A-Za-z]{10}', vid):
+        return 'bilibili'
+    return 'njupt_smartclass'
+
+
+def _valid_ids(provider_id: str, video_id: str, segment_id: str) -> bool:
+    if provider_id == 'njupt_smartclass':
+        return bool(
+            re.fullmatch(r'[0-9a-fA-F]{32}', video_id)
+            and re.fullmatch(r'[1-9][0-9]*', segment_id)
+        )
+    return bool(
+        re.fullmatch(r'[A-Za-z0-9_-]{1,64}', video_id)
+        and re.fullmatch(r'[A-Za-z0-9_-]{1,64}', segment_id)
+    )
+
+
 def replay_sources(record):
     stream = record.metadata.get('course_stream') or {}
     try:
@@ -48,17 +75,19 @@ def replay_sources(record):
     sources = stream.get('sources') or manifest.get('sources') or []
     if not isinstance(sources, list):
         return []
-    completed = {(str(item.get('video_id')), str(item.get('segment_id'))): item
+    completed = {(str(item.get('video_id') or item.get('bvid') or ''), str(item.get('segment_id') or item.get('cid') or '')): item
                  for item in manifest.get('completed_sources', []) if isinstance(item, dict)}
-    legacy = {(str(item.get('video_id')), str(item.get('segment_id'))): item
+    legacy = {(str(item.get('video_id') or item.get('bvid') or ''), str(item.get('segment_id') or item.get('cid') or '')): item
               for item in manifest.get('sources', []) if isinstance(item, dict)}
     downloaded = _decoded_durations(stream.get('chunks') or [])
     result, offset = [], 0.0
     for index, item in enumerate(sources):
         if not isinstance(item, dict):
             return []
-        video_id, segment_id = str(item.get('video_id') or ''), str(item.get('segment_id') or '')
-        if not re.fullmatch(r'[0-9a-fA-F]{32}', video_id) or not re.fullmatch(r'[1-9][0-9]*', segment_id):
+        provider_id = _detect_provider_id(stream, manifest, item)
+        video_id = str(item.get('video_id') or item.get('bvid') or '')
+        segment_id = str(item.get('segment_id') or item.get('cid') or item.get('page') or '')
+        if not _valid_ids(provider_id, video_id, segment_id):
             return []
         done = completed.get((video_id, segment_id), {})
         old = legacy.get((video_id, segment_id), {})
@@ -67,11 +96,17 @@ def replay_sources(record):
                     or _seconds(item.get('duration')))
         if not duration:
             return []
-        result.append({'video_id': video_id, 'segment_id': segment_id,
-                       'offset_seconds': round(offset, 6), 'duration_seconds': duration,
-                       'source_offset_seconds': _seconds(item.get('source_offset_seconds', old.get('source_offset_seconds'))),
-                       'title': str(item.get('title') or item.get('source_title') or ''),
-                       'start': str(item.get('start') or item.get('source_start') or '')})
+        entry = {'video_id': video_id, 'segment_id': segment_id,
+                 'offset_seconds': round(offset, 6), 'duration_seconds': duration,
+                 'source_offset_seconds': _seconds(item.get('source_offset_seconds', old.get('source_offset_seconds'))),
+                 'title': str(item.get('title') or item.get('source_title') or ''),
+                 'start': str(item.get('start') or item.get('source_start') or '')}
+        if provider_id != 'njupt_smartclass':
+            entry['provider_id'] = provider_id
+            for extra_key in ('bvid', 'cid', 'page', 'replay_url'):
+                if item.get(extra_key) is not None:
+                    entry[extra_key] = item[extra_key]
+        result.append(entry)
         offset += duration
     return result
 
@@ -89,6 +124,27 @@ def replay_target(record, seconds):
                      if seconds < item['offset_seconds'] + item['duration_seconds']), sources[-1])
     relative = max(0, min(seconds - selected['offset_seconds'], selected['duration_seconds'] - .05))
     relative += selected['source_offset_seconds']
+    provider_id = selected.get('provider_id') or 'njupt_smartclass'
+    if provider_id != 'njupt_smartclass':
+        try:
+            from .providers import get_provider
+            provider = get_provider(provider_id)
+            if provider is not None:
+                built = provider.build_replay_target(sources, selected, relative)
+                if isinstance(built, dict) and built.get('url'):
+                    return {
+                        'recording_id': record.id,
+                        'recording_title': record.metadata.get('title', ''),
+                        'provider_id': provider_id,
+                        'video_id': selected['video_id'],
+                        'segment_id': selected['segment_id'],
+                        'seconds': round(relative, 3),
+                        'recording_seconds': seconds,
+                        'source_title': selected['title'],
+                        **built,
+                    }
+        except Exception:
+            pass
     params = urlencode({'NewID': selected['video_id'], 'SegementID': selected['segment_id']})
     return {'recording_id': record.id, 'recording_title': record.metadata.get('title', ''),
             'video_id': selected['video_id'], 'segment_id': selected['segment_id'],

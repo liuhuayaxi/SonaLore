@@ -24,15 +24,24 @@ def normalize_segments(segments):
     if not isinstance(segments, list):
         raise ValueError('转写文件必须包含分段列表')
     for segment in segments:
-        start, end = float(segment['start']), float(segment['end'])
+        if not isinstance(segment, dict):
+            raise ValueError('转写分段必须为对象')
+        raw_start = segment['start'] if 'start' in segment else segment['from']
+        raw_end = segment['end'] if 'end' in segment else segment['to']
+        start, end = float(raw_start), float(raw_end)
         if not math.isfinite(start) or not math.isfinite(end) or start < 0 or end < start:
             raise ValueError('转写分段时间无效')
         result.append({'start': start, 'end': end,
-                       'raw': str(segment.get('raw') or segment.get('text') or '')})
+                       'raw': str(segment.get('raw') or segment.get('text') or segment.get('content') or '')})
     return sorted(result, key=lambda segment: (segment['start'], segment['end']))
 
 
 def load_transcript(path):
+    if isinstance(path, list):
+        return normalize_segments(path)
+    if isinstance(path, dict):
+        items = path.get('segments') if 'segments' in path else path.get('body')
+        return normalize_segments(items)
     path = Path(path).expanduser()
     text = path.read_text(encoding='utf-8-sig')
     if path.suffix.lower() == '.json':
@@ -99,6 +108,8 @@ def find_audio(video, audio=None):
         if not path.is_file():
             raise ValueError('录音文件不存在，请检查本机录音路径')
         return path
+    if not video:
+        raise ValueError('未提供视频或录音文件，无法进行语音重点识别')
     video = Path(video).expanduser().resolve()
     for extension in ('.aac', '.m4a', '.mp3', '.wav'):
         sibling = video.with_suffix(extension)
@@ -153,16 +164,17 @@ async def _transcribe_audio(path, category, progress, folder):
     return normalize_segments(completed['segments']), completed['id']
 
 
-async def apply_emphasis(result, video, *, audio=None, transcript=None, enabled=True,
+async def apply_emphasis(result, video=None, *, audio=None, audio_path=None, transcript=None, enabled=True,
                          category='未分类', cancel=None, progress=None, close_runtime=False):
     if not enabled:
         return result
+    resolved_audio = audio if audio is not None else audio_path
 
     async def work():
-        if transcript:
+        if transcript is not None and transcript != '':
             segments = await asyncio.to_thread(load_transcript, transcript)
         else:
-            path = await asyncio.to_thread(find_audio, video, audio)
+            path = await asyncio.to_thread(find_audio, video, resolved_audio)
             try:
                 segments, recording_id = await transcribe_audio(path, category, progress)
             finally:
