@@ -27,7 +27,7 @@ export function createTaskPdfDialog({api, toast, onCreated}) {
     const ticket = {session, edits}; picking = ticket; controls(); notice('');
     try {
       // The native dialog stays open while the user browses.
-      const result = await api('/api/pdf-ai/choose-files', undefined, 30 * 60 * 1000);
+      const result = await api('/api/pdf-ai/choose-files', {}, 30 * 60 * 1000);
       if (!dialog.open || ticket.session !== session || result.cancelled) return;
       if (!ownsDraft(ticket)) { notice('文件选择已完成，但输入已修改，未覆盖当前路径。请重新选择或手动补充。'); return; }
       if (!Array.isArray(result.paths)) throw new Error('文件选择结果不完整，请重试');

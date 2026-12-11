@@ -2160,7 +2160,11 @@ async function chooseStorageRoot() {
   if (!els.chooseStorageRoot) return;
   els.chooseStorageRoot.disabled = true;
   try {
-    const response = await fetch("/api/library/choose-root", { cache: "no-store" });
+    const response = await fetch("/api/library/choose-root", {
+      method: "POST",
+      headers: { "X-SonaLore-Client": "workbench" },
+      cache: "no-store",
+    });
     const payload = await response.json();
     if (!response.ok) throw new Error(payload.detail || "无法打开文件夹选择器");
     if (payload.cancelled) return;
