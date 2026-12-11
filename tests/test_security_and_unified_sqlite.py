@@ -199,6 +199,16 @@ class UnifiedSqliteStorageTests(unittest.TestCase):
             data = json.loads(legacy_file.read_text(encoding="utf-8"))
             self.assertEqual(data["import_mode"], "video_direct_no_asr")
 
+            # Verify Yuketang activities/<id>.json and questions/<id>.json with identical stem do not collide
+            act_file = root / "yuketang" / "classrooms" / "26260946" / "activities" / "999.json"
+            q_file = root / "yuketang" / "classrooms" / "26260946" / "questions" / "999.json"
+            act_file.parent.mkdir(parents=True, exist_ok=True)
+            q_file.parent.mkdir(parents=True, exist_ok=True)
+            act_file.write_text('{"status": "done"}', encoding="utf-8")
+            q_file.write_text('[{"id": "q1"}]', encoding="utf-8")
+            self.assertEqual(json.loads(act_file.read_text(encoding="utf-8"))["status"], "done")
+            self.assertEqual(json.loads(q_file.read_text(encoding="utf-8"))[0]["id"], "q1")
+
 
 class WindowsReportRegressionTests(unittest.IsolatedAsyncioTestCase):
     async def test_pr35_issue9_unconfigured_chat_models_never_503_even_after_saving_sentence_model(self):
