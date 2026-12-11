@@ -992,6 +992,9 @@ class UnifiedDatabase:
         sep = "\\" if os.name == "nt" else "/"
         prefix = old_dir + sep
         with self._lock:
+            # Cleanup can run after the data directory is already gone.
+            if self._conn is None and not _raw_is_file(self.db_path):
+                return 0
             conn = self._connect()
             with conn:
                 rows = conn.execute(
@@ -1348,7 +1351,7 @@ def _hook_os_lstat(path, *args, **kwargs):
 
 
 def _hook_os_chmod(path, mode, *args, **kwargs):
-    if not isinstance(path, int) and not args and not kwargs:
+    if not getattr(_IN_RAW_CALL, "active", False) and not isinstance(path, int) and not args and not kwargs:
         raw = os.fspath(path)
         if isinstance(raw, str) and (raw.endswith(".json") or raw.endswith(".json.last-good")):
             if not _raw_is_symlink(raw) and is_managed_json_path(raw):
@@ -1358,7 +1361,7 @@ def _hook_os_chmod(path, mode, *args, **kwargs):
 
 
 def _hook_os_unlink(path, *args, **kwargs):
-    if not isinstance(path, int) and not args and not kwargs:
+    if not getattr(_IN_RAW_CALL, "active", False) and not isinstance(path, int) and not args and not kwargs:
         raw = os.fspath(path)
         if isinstance(raw, str) and (raw.endswith(".json") or raw.endswith(".json.last-good")):
             if not _raw_is_symlink(raw) and is_managed_json_path(raw):
@@ -1368,33 +1371,43 @@ def _hook_os_unlink(path, *args, **kwargs):
 
 
 def _hook_os_path_exists(path) -> bool:
-    if isinstance(path, int):
+    if getattr(_IN_RAW_CALL, "active", False) or isinstance(path, int):
         return _raw_exists(path)
-    return _hook_path_exists(Path(os.fsdecode(path)))
+    raw = os.fsdecode(path)
+    # Path("") means "."; os.path.exists("") must remain false.
+    return bool(raw) and _hook_path_exists(Path(raw))
 
 
 def _hook_os_path_lexists(path) -> bool:
-    if isinstance(path, int):
+    if getattr(_IN_RAW_CALL, "active", False) or isinstance(path, int):
         return _raw_exists(path, follow_symlinks=False)
-    p = Path(os.fsdecode(path))
+    raw = os.fsdecode(path)
+    if not raw:
+        return False
+    p = Path(raw)
     if _raw_is_symlink(p):
         return True
     return _hook_path_exists(p)
 
 
 def _hook_os_path_isfile(path) -> bool:
-    if isinstance(path, int):
+    if getattr(_IN_RAW_CALL, "active", False) or isinstance(path, int):
         return _raw_is_file(path)
-    return _hook_path_is_file(Path(os.fsdecode(path)))
+    raw = os.fsdecode(path)
+    return bool(raw) and _hook_path_is_file(Path(raw))
 
 
 def _hook_os_path_isdir(path) -> bool:
-    if isinstance(path, int):
+    if getattr(_IN_RAW_CALL, "active", False) or isinstance(path, int):
         return _raw_is_dir(path)
-    return _hook_path_is_dir(Path(os.fsdecode(path)))
+    raw = os.fsdecode(path)
+    return bool(raw) and _hook_path_is_dir(Path(raw))
 
 
 def _hook_os_walk(top, topdown: bool = True, onerror=None, followlinks: bool = False):
+    if getattr(_IN_RAW_CALL, "active", False):
+        yield from _RAW_OS_WALK(top, topdown=topdown, onerror=onerror, followlinks=followlinks)
+        return
     top_path = Path(top)
     is_str = isinstance(top, str)
     db = get_db()
@@ -1500,6 +1513,8 @@ atexit.register(_close_all_dbs)
 
 
 def _hook_shutil_rmtree(path, ignore_errors: bool = False, onerror=None, **kwargs):
+    if getattr(_IN_RAW_CALL, "active", False):
+        return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
     p = Path(path)
     try:
         get_db().delete_prefix(p)
@@ -1507,7 +1522,13 @@ def _hook_shutil_rmtree(path, ignore_errors: bool = False, onerror=None, **kwarg
         pass
     _close_dbs_under(p)
     if _raw_exists(p, follow_symlinks=False):
-        return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
+        # Windows' rmtree calls os.walk and os.unlink. Keep these operations
+        # on disk so walking the tree cannot reopen a database we just closed.
+        _IN_RAW_CALL.active = True
+        try:
+            return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
+        finally:
+            _IN_RAW_CALL.active = False
     if not ignore_errors and onerror is None:
         return
 
