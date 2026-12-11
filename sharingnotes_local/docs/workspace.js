@@ -14,6 +14,7 @@ export function initWorkspace({
   getNotes,
   getProgress,
   getUserId,
+  getSyncError = () => "",
   openNote,
 }) {
   const root = document.getElementById("workspace");
@@ -80,8 +81,9 @@ export function initWorkspace({
     document.getElementById("workspace-image-count").textContent = notes.reduce((total, note) => total + (note.imageCount || 0), 0);
     // 只在选了章节时显示一行章节名；数量与排序已由统计行和侧栏表达。
     const description = document.getElementById("workspace-description");
-    description.textContent = chapterText;
-    description.hidden = !chapterText;
+    const descriptionText = chapterText || getSyncError() || "";
+    description.textContent = descriptionText;
+    description.hidden = !descriptionText;
     const days = new Map();
     for (const note of notes) {
       if (!days.has(note.date)) days.set(note.date, []);
@@ -105,7 +107,7 @@ export function initWorkspace({
               .join("")}</div></section>`,
         )
         .join("") ||
-      '<p class="workspace-empty">这里暂时没有笔记。可以切换课程或章节。</p>';
+      `<p class="workspace-empty">${esc(getSyncError() || "这里暂时没有笔记。可以切换课程或章节。")}</p>`;
     updateReading();
   }
   root.addEventListener("click", (event) => {

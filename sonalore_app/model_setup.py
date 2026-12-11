@@ -15,7 +15,7 @@ BACKENDS = {
             'label': 'Apple Silicon GPU (MLX · BF16)'},
     'cuda': {'repo_id': 'Qwen/Qwen3-ASR-1.7B', 'directory': 'models/Qwen3-ASR-1.7B',
              'model': 'Qwen3-ASR-1.7B', 'device': 'NVIDIA CUDA',
-             'label': 'NVIDIA GPU (CUDA · BF16)'},
+             'label': 'NVIDIA GPU · CUDA (BF16)'},
 }
 
 

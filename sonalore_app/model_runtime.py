@@ -45,7 +45,7 @@ def _load_cuda(model_path: str):
     model = Qwen3ASRModel.from_pretrained(model_path, dtype=dtype, device_map="cuda:0",
                                           max_inference_batch_size=1)
     precision = "BF16" if dtype == torch.bfloat16 else "FP16"
-    device = f"{torch.cuda.get_device_name(0)} (CUDA · {precision})"
+    device = f"{torch.cuda.get_device_name(0)} · NVIDIA GPU · CUDA ({precision})"
 
     def generate(audio, language, context, asr_params):
         # The Transformers backend decodes greedily; only the token budget applies.

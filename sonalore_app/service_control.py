@@ -98,14 +98,11 @@ def request(name, path, method='GET', token=None, timeout=3):
 def _windows_process_snapshot():
     import psutil
     rows = {}
-    for process in psutil.process_iter(['pid', 'ppid', 'status', 'create_time', 'cmdline', 'exe']):
+    for process in psutil.process_iter(['pid', 'ppid', 'status', 'create_time']):
         info = process.info
-        argv = info.get('cmdline') or []
         rows[info['pid']] = {'parent': info.get('ppid') or 0,
                              'state': 'Z' if info.get('status') == psutil.STATUS_ZOMBIE else 'S',
-                             'started': f"{info.get('create_time') or 0:.3f}",
-                             'command': subprocess.list2cmdline(argv), 'argv': argv,
-                             'exe': info.get('exe') or ''}
+                             'started': f"{info.get('create_time') or 0:.3f}"}
     return rows
 
 
@@ -158,6 +155,16 @@ def owned_process(saved, snapshot):
         separator = '-m' in argv
         executable = row.get('exe') or (argv[0] if argv else '')
         arguments = argv[argv.index('-m') + 1:] if separator else []
+    elif WINDOWS and 'command' not in row:
+        import psutil
+        try:
+            proc = psutil.Process(pid)
+            argv = proc.cmdline() or []
+            executable = proc.exe() or (argv[0] if argv else '')
+        except (psutil.Error, OSError):
+            return False
+        separator = '-m' in argv
+        arguments = argv[argv.index('-m') + 1:] if separator else []
     else:
         # ps prints argv as a string without quoting spaces in the executable path.
         executable, separator, rest = row['command'].rpartition(' -m ')
@@ -180,7 +187,10 @@ def owned_process(saved, snapshot):
     # Check the launch token without printing environment variables or secrets.
     if WINDOWS:
         import psutil
-        variables = psutil.Process(pid).environ()
+        try:
+            variables = psutil.Process(pid).environ()
+        except (psutil.Error, OSError):
+            return False
         environment = [f'{name}={variables.get(name)}' for name in ('SONALORE_INSTANCE', 'QWEN_ASR_INSTANCE')]
     else:
         environment = subprocess.check_output(
@@ -252,15 +262,67 @@ def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
     return forced
 
 
-def stop_services(instances):
+class StartupCancelled(RuntimeError):
+    """Raised when a concurrent stop request cancels an in-progress start."""
+
+
+def _launch_epoch():
+    epochs = [time.time()]
+    raw = os.getenv('SONALORE_START_EPOCH')
+    if raw:
+        with contextlib.suppress(ValueError):
+            epochs.append(float(raw))
+    if WINDOWS:
+        with contextlib.suppress(Exception):
+            import psutil
+            proc = psutil.Process(os.getpid())
+            epochs.append(proc.create_time())
+            for parent in proc.parents():
+                cmdline = ' '.join(parent.cmdline()).lower()
+                if 'start_sonalore' in cmdline or 'service_control' in cmdline:
+                    epochs.append(parent.create_time())
+                else:
+                    break
+    return min(epochs)
+
+
+def _record_stop_request(run):
+    atomic_json(run / 'stop.json', {'stopped_at': time.time()})
+
+
+def _stop_requested_since(run, since_epoch):
+    try:
+        data = json.loads((run / 'stop.json').read_text())
+        return float(data.get('stopped_at', 0)) >= since_epoch
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _read_instances(path):
+    try:
+        data = json.loads(path.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def stop_services(instances, *, quiet=False):
     snapshot = process_snapshot()
     owned = {}
+    extra_roots = set()
     for name, saved in instances.items():
         if name in ENDPOINTS and owned_process(saved, snapshot):
             owned.setdefault(saved['pid'], (name, saved))
+            launcher_pid = saved.get('launcher_pid')
+            if (isinstance(launcher_pid, int) and launcher_pid in snapshot
+                    and not snapshot[launcher_pid]['state'].startswith('Z')
+                    and (not saved.get('launcher_started')
+                         or snapshot[launcher_pid]['started'] == saved.get('launcher_started'))):
+                extra_roots.add(launcher_pid)
     if not owned:
-        print('SonaLore 已停止。')
-        return
+        if not quiet:
+            print('SonaLore 已停止。')
+        return False
     # Best-effort persistence is bounded and cannot prevent process termination.
     responsive = False
     for name, saved in owned.values():
@@ -271,7 +333,7 @@ def stop_services(instances):
             pass
     # Only a server that answered can use uvicorn's graceful window; a stuck
     # one gets the short window before SIGKILL.
-    forced = terminate_processes(owned, snapshot, GRACE_SECONDS if responsive else 2)
+    forced = terminate_processes(set(owned) | extra_roots, snapshot, GRACE_SECONDS if responsive else 2)
     # The event loop may have been too stuck to persist /request-stop. Only
     # touch this journal after all owned writers are gone, retaining all items.
     queue_path = PRIVATE_ROOT / 'smartclass' / 'queue.json'
@@ -289,7 +351,9 @@ def stop_services(instances):
             atomic_json(queue_path, queue)
         except (OSError, ValueError, KeyError, TypeError):
             print('服务已退出，但未能更新课程暂停标记；下次启动请检查队列。', file=sys.stderr)
-    print('SonaLore 已停止（超时任务已强制结束）。' if forced else 'SonaLore 已停止。')
+    if not quiet:
+        print('SonaLore 已停止（超时任务已强制结束）。' if forced else 'SonaLore 已停止。')
+    return forced
 
 
 def launched_by(pid, root):
@@ -315,26 +379,36 @@ def main():
     args = parser.parse_args()
     run = PRIVATE_ROOT / 'services'
     run.mkdir(parents=True, exist_ok=True)
-    with contextlib.ExitStack() as stack:
-        # A stuck start/controller must not hold the stop action hostage.
-        if args.action != 'stop':
-            stack.enter_context(exclusive_lock(run / 'controller.lock'))
-        path = run / 'instances.json'
-        try:
-            instances = json.loads(path.read_text())
-        except (OSError, ValueError):
-            instances = {}
-        if args.action == 'status':
-            for name in ENDPOINTS:
-                value = health(name)
-                print(name + ': ' + ('运行中' if value else '已停止'))
-            return
+    path = run / 'instances.json'
+    if args.action == 'status':
+        for name in ENDPOINTS:
+            value = health(name)
+            print(name + ': ' + ('运行中' if value else '已停止'))
+        return
+    if args.action == 'stop':
+        _record_stop_request(run)
+        forced = False
+        initial = _read_instances(path)
+        if initial:
+            forced = bool(stop_services(initial, quiet=True))
+        with exclusive_lock(run / 'controller.lock'):
+            forced = bool(stop_services(_read_instances(path), quiet=True)) or forced
+            path.unlink(missing_ok=True)
+        print('SonaLore 已停止（超时任务已强制结束）。' if forced else 'SonaLore 已停止。')
+        return
+    launch_epoch = _launch_epoch()
+    with exclusive_lock(run / 'controller.lock'):
+        instances = _read_instances(path)
         if args.action == 'restart':
             # Programmatic restart: the launcher must not open another browser tab.
             stop_services(instances)
+            path.unlink(missing_ok=True)
             instances, args.action = {}, 'start'
             os.environ['WTP_NO_OPEN'] = '1'
+            launch_epoch = time.time()
         if args.action == 'start':
+            if _stop_requested_since(run, launch_epoch):
+                raise StartupCancelled('SonaLore 启动已由停止命令取消。')
             cleanup_legacy_course_listener()
             current = {name: health(name) for name in ENDPOINTS}
             running = [name for name, value in current.items() if value]
@@ -345,10 +419,16 @@ def main():
                 if not all(current[name].get('pid') == current['workbench'].get('pid') for name in running):
                     raise RuntimeError('旧版双服务仍在运行，请先停止 SonaLore 后再启动新版')
                 if len(running) == len(ENDPOINTS):
+                    if _stop_requested_since(run, launch_epoch):
+                        stop_services(_read_instances(path), quiet=True)
+                        path.unlink(missing_ok=True)
+                        raise StartupCancelled('SonaLore 启动已由停止命令取消。')
                     print('SonaLore 已在运行。')
                     return
                 raise RuntimeError('SonaLore 主服务已运行但课程页面未挂载，请先停止后再启动新版')
 
+            if _stop_requested_since(run, launch_epoch):
+                raise StartupCancelled('SonaLore 启动已由停止命令取消。')
             rotate_log()
             token = uuid.uuid4().hex
             command = [sys.executable, '-m', 'sonalore_app.server', 'app:app', '--host', '127.0.0.1', '--port', str(PORT), '--timeout-graceful-shutdown', str(GRACEFUL_SHUTDOWN_SECONDS)]
@@ -362,32 +442,67 @@ def main():
                     process = subprocess.Popen(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                                stdout=output, stderr=subprocess.STDOUT,
                                                **background_service_options())
-            started = process_snapshot().get(process.pid, {}).get('started')
-            instances = {name: {'pid': process.pid, 'token': token, 'started': started} for name in ENDPOINTS}
+            launcher_started = process_snapshot().get(process.pid, {}).get('started')
+            instances = {
+                name: {
+                    'pid': process.pid,
+                    'launcher_pid': process.pid,
+                    'launcher_started': launcher_started,
+                    'token': token,
+                    'started': launcher_started,
+                }
+                for name in ENDPOINTS
+            }
             atomic_json(path, instances)
-            for _ in range(90):
+
+            def abort_started():
+                stop_services(_read_instances(path) or instances, quiet=True)
+                path.unlink(missing_ok=True)
+
+            for _ in range(450):
+                if _stop_requested_since(run, launch_epoch):
+                    abort_started()
+                    raise StartupCancelled('SonaLore 启动已由停止命令取消。')
                 if process.poll() is not None:
+                    abort_started()
+                    if _stop_requested_since(run, launch_epoch):
+                        raise StartupCancelled('SonaLore 启动已由停止命令取消。')
                     raise RuntimeError('SonaLore 启动失败，请查看 server.log')
                 current = {name: health(name) for name in ENDPOINTS}
                 if all(value and value.get('instance') == token and launched_by(value.get('pid'), process.pid)
                        for value in current.values()):
                     break
-                time.sleep(.25)
+                time.sleep(.05)
             else:
+                abort_started()
                 raise RuntimeError('SonaLore 启动超时，请查看 server.log')
             server_pid = current['workbench']['pid']
             if server_pid != process.pid:
                 started = process_snapshot().get(server_pid, {}).get('started')
-                instances = {name: {'pid': server_pid, 'token': token, 'started': started} for name in ENDPOINTS}
+                instances = {
+                    name: {
+                        'pid': server_pid,
+                        'launcher_pid': process.pid,
+                        'launcher_started': launcher_started,
+                        'token': token,
+                        'started': started,
+                    }
+                    for name in ENDPOINTS
+                }
                 atomic_json(path, instances)
+            if _stop_requested_since(run, launch_epoch):
+                abort_started()
+                raise StartupCancelled('SonaLore 启动已由停止命令取消。')
             print('SonaLore 已就绪（工作台和课程回放共用一个端口）。')
             return
-        stop_services(instances)
 
 
 if __name__ == '__main__':
     try:
         main()
+    except StartupCancelled as exc:
+        print(str(exc), file=sys.stderr)
+        sys.exit(130)
     except (OSError, RuntimeError) as exc:
         print(str(exc), file=sys.stderr)
         sys.exit(1)

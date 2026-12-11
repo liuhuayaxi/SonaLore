@@ -26,11 +26,12 @@ export function createAccountSync({
     guest = false,
     timer,
     state = "同步中",
+    error = "",
     stopped = false,
     lastSyncedAt = null,
     lastContact = -Infinity;
   const prefix = () => ROOT + user.id + ".";
-  const emit = () => notify({ user, items, study, credentials, state });
+  const emit = () => notify({ user, items, study, credentials, state, error });
   function pending() {
     const result = [];
     if (!user) return result;
@@ -91,10 +92,25 @@ export function createAccountSync({
           notify({ loginRequired: true, expired });
           return;
         }
-        if (!response.ok) throw Error("sync");
+        if (!response.ok) {
+          let detail = "";
+          try {
+            const payload = await response.json();
+            if (typeof payload?.detail === "string") detail = payload.detail.trim();
+          } catch {}
+          if (detail) {
+            error = detail;
+            state = detail;
+            if (response.status === 503) stopped = true;
+            emit();
+            return;
+          }
+          throw Error("sync");
+        }
         const data = await response.json();
         if (!data.user?.id) throw Error("identity");
         guest = false;
+        error = "";
         if (user && user.id !== data.user.id) {
           disconnect();
           notify({ accountChanged: true });
@@ -320,6 +336,9 @@ export function createAccountSync({
     },
     get state() {
       return state;
+    },
+    get error() {
+      return error;
     },
     get study() {
       const totals = { ...study };

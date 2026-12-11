@@ -31,9 +31,9 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 录音不应只停留在逐字稿。SonaLore 将实时转写、AI 整理、文档理解和课程知识检索整合在同一个工作台中，让每一堂课都成为可以回听、阅读、检索和复习的知识。
 
-- **本地优先** — 录音、笔记与课程资料默认存储在本机，语音模型可在 Apple Silicon GPU 上运行。
+- **本地优先** — 录音、笔记与课程资料默认存储在本机，语音模型可在 Apple Silicon GPU（MLX）或 Windows NVIDIA GPU（CUDA）上运行。
 - **保留知识来源** — 录音时间戳、原始转写、精修结果与课件页共同构建可追溯的学习资料。
-- **灵活的模型选择** — 语音识别、PDF 识别和向量检索在 Mac 上计算。AI 精修、总结、翻译和问答可分别选择模型。
+- **灵活的模型选择** — 语音识别、PDF 识别和向量检索在本机计算。AI 精修、总结、翻译和问答可分别选择模型。
 - **持续积累** — 以课程为单位管理资料、课堂记录与习题，增量更新知识索引。
 
 ## 产品预览
@@ -150,7 +150,7 @@ cd SonaLore
 .\start_sonalore.bat
 ```
 
-也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.12 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
+也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.12 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat` 或 `powershell -ExecutionPolicy Bypass -File .\stop_sonalore.ps1`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。如果需要将配置、录音和私有状态指向独立目录（如隔离验收或多环境并行），可在启动和停止前设置 `$env:SONALORE_DATA_DIR = "D:\path\to\data"`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
 
 Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接口不可用，MinerU 4 文档识别还没有经过验证，也没有 macOS 的待机省电模式。
 
@@ -159,9 +159,9 @@ Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接
 <details>
 <summary><b>停止服务与升级配置</b></summary>
 
-- 停止服务：`./stop_sonalore.command`。
+- 停止服务：macOS 运行 `./stop_sonalore.command`；Windows 运行 `.\stop_sonalore.bat` 或 `powershell -ExecutionPolicy Bypass -File .\stop_sonalore.ps1`。
 - 工作台、课程回放与任务 API 共用 8765 端口。
-- 本地 ASR 使用 MLX 和 Apple Silicon GPU，目前不支持 Apple Neural Engine 推理或自动说话人分离。旧版远程任务使用已保存的音频或原文件在本机继续处理，已完成的正文和笔记仍可查看。
+- 本地 ASR 在 macOS 上使用 MLX 和 Apple Silicon GPU（不支持 Apple Neural Engine 推理），在 Windows 上使用 PyTorch 和 NVIDIA GPU（CUDA），目前均不支持自动说话人分离。旧版远程任务使用已保存的音频或原文件在本机继续处理，已完成的正文和笔记仍可查看。
 - AI 支持 OpenAI Responses 和 Chat Completions 兼容接口。详情见[智能课堂使用与恢复](docs/智能课堂-使用与恢复.md)。
 
 从旧版升级时，先用旧版停止脚本关闭服务，保留原检出中的 `local-data/`、`app-settings.json`、`models/` 和录音目录，再用新脚本启动。如果移动了检出目录，请同步更新配置中指向该目录的绝对路径和启动快捷方式。新配置使用 `SONALORE_*` 和 `X-SonaLore-Client`；旧环境变量、请求头和课程资料元数据仍可读取。浏览器在同一个服务地址上会保留原来的草稿和偏好。
