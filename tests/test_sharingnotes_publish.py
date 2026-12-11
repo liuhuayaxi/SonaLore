@@ -559,10 +559,11 @@ class TransportAndConcurrencyTests(Harness):
             return httpx.Response(200, json={'contractVersion': 1, 'status': 'accepted'})
 
         transport = HttpTransport('https://notes.example', 'tok', allow_redirects=False)
-        try:
-            self.assertFalse(transport._client.follow_redirects)
-            self.assertGreaterEqual(transport._client._transport._pool._max_connections, 16)
-            transport._client._transport = httpx.MockTransport(handler)
+        self.addCleanup(transport.close)
+        self.assertFalse(transport._client.follow_redirects)
+        self.assertGreaterEqual(transport._client._transport._pool._max_connections, 16)
+        # HTTPX can select a separate transport for a system proxy.
+        with patch.object(httpx.HTTPTransport, 'handle_request', side_effect=handler):
             client_id = id(transport._client)
             for _ in range(3):
                 status, data = transport.request('POST', '/ok', b'{}')
@@ -577,8 +578,6 @@ class TransportAndConcurrencyTests(Harness):
                 transport.request('POST', '/html-502', b'{}')
             with self.assertRaisesRegex(PublishError, '发布接口不可达'):
                 transport.request('POST', '/connect-fail', b'{}')
-        finally:
-            transport.close()
 
 
 if __name__ == '__main__':
