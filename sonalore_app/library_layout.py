@@ -4,6 +4,8 @@ from pathlib import Path
 import json
 import re
 
+from . import database as _database  # noqa: F401
+
 RECORDINGS = "上课录音"
 AI_FILES = "AI友好型"
 AI_NOTES = "AI生成笔记"
