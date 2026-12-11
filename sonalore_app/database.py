@@ -19,50 +19,94 @@ import re
 import shutil
 import sqlite3
 import stat as stat_module
+import sys
 import threading
 import time
 from typing import Any
 
-# Save unpatched OS / Path primitives before installing virtual hooks.
-_RAW_OS_STAT = os.stat
-_RAW_OS_LSTAT = os.lstat
-_RAW_OS_CHMOD = os.chmod
-_RAW_OS_REPLACE = os.replace
-_RAW_OS_RENAME = os.rename
-_RAW_OS_UNLINK = os.unlink
-_RAW_OS_REMOVE = os.remove
-_RAW_OS_WALK = os.walk
-_RAW_OS_SCANDIR = os.scandir
-_RAW_OS_RMDIR = os.rmdir
-_RAW_OS_OPEN = os.open
-_RAW_OS_REALPATH = os.path.realpath
+if __name__ == "__main__" and "sonalore_app.database" not in sys.modules:
+    sys.modules["sonalore_app.database"] = sys.modules["__main__"]
+
+# Save unpatched OS / Path primitives once per interpreter process.
+if not hasattr(sys, "_sonalore_raw_primitives"):
+    sys._sonalore_raw_primitives = {  # type: ignore[attr-defined]
+        "os_stat": os.stat,
+        "os_lstat": os.lstat,
+        "os_chmod": os.chmod,
+        "os_replace": os.replace,
+        "os_rename": os.rename,
+        "os_unlink": os.unlink,
+        "os_remove": os.remove,
+        "os_walk": os.walk,
+        "os_scandir": os.scandir,
+        "os_rmdir": os.rmdir,
+        "os_open": os.open,
+        "os_realpath": os.path.realpath,
+        "path_exists": Path.exists,
+        "path_is_file": Path.is_file,
+        "path_is_dir": Path.is_dir,
+        "path_is_symlink": Path.is_symlink,
+        "path_read_bytes": Path.read_bytes,
+        "path_read_text": Path.read_text,
+        "path_write_bytes": Path.write_bytes,
+        "path_write_text": Path.write_text,
+        "path_unlink": Path.unlink,
+        "path_stat": Path.stat,
+        "path_lstat": Path.lstat,
+        "path_chmod": Path.chmod,
+        "path_open": Path.open,
+        "path_iterdir": Path.iterdir,
+        "path_glob": Path.glob,
+        "path_rglob": Path.rglob,
+        "path_replace": Path.replace,
+        "path_rename": Path.rename,
+        "path_rmdir": Path.rmdir,
+        "shutil_move": shutil.move,
+        "shutil_rmtree": shutil.rmtree,
+        "shutil_copy2": shutil.copy2,
+        "shutil_copyfile": shutil.copyfile,
+    }
+
+_PRIMS = sys._sonalore_raw_primitives  # type: ignore[attr-defined]
+_RAW_OS_STAT = _PRIMS["os_stat"]
+_RAW_OS_LSTAT = _PRIMS["os_lstat"]
+_RAW_OS_CHMOD = _PRIMS["os_chmod"]
+_RAW_OS_REPLACE = _PRIMS["os_replace"]
+_RAW_OS_RENAME = _PRIMS["os_rename"]
+_RAW_OS_UNLINK = _PRIMS["os_unlink"]
+_RAW_OS_REMOVE = _PRIMS["os_remove"]
+_RAW_OS_WALK = _PRIMS["os_walk"]
+_RAW_OS_SCANDIR = _PRIMS["os_scandir"]
+_RAW_OS_RMDIR = _PRIMS["os_rmdir"]
+_RAW_OS_OPEN = _PRIMS["os_open"]
+_RAW_OS_REALPATH = _PRIMS["os_realpath"]
 
 _IN_RAW_CALL = threading.local()
 
-_RAW_PATH_EXISTS = Path.exists
-_RAW_PATH_IS_FILE = Path.is_file
-_RAW_PATH_IS_DIR = Path.is_dir
-_RAW_PATH_IS_SYMLINK = Path.is_symlink
-_RAW_PATH_READ_BYTES = Path.read_bytes
-_RAW_PATH_READ_TEXT = Path.read_text
-_RAW_PATH_WRITE_BYTES = Path.write_bytes
-_RAW_PATH_WRITE_TEXT = Path.write_text
-_RAW_PATH_UNLINK = Path.unlink
-_RAW_PATH_STAT = Path.stat
-_RAW_PATH_LSTAT = Path.lstat
-_RAW_PATH_CHMOD = Path.chmod
-_RAW_PATH_OPEN = Path.open
-_RAW_PATH_ITERDIR = Path.iterdir
-_RAW_PATH_GLOB = Path.glob
-_RAW_PATH_RGLOB = Path.rglob
-_RAW_PATH_REPLACE = Path.replace
-_RAW_PATH_RENAME = Path.rename
-_RAW_PATH_RMDIR = Path.rmdir
+_RAW_PATH_EXISTS = _PRIMS["path_exists"]
+_RAW_PATH_IS_FILE = _PRIMS["path_is_file"]
+_RAW_PATH_IS_DIR = _PRIMS["path_is_dir"]
+_RAW_PATH_IS_SYMLINK = _PRIMS["path_is_symlink"]
+_RAW_PATH_READ_BYTES = _PRIMS["path_read_bytes"]
+_RAW_PATH_READ_TEXT = _PRIMS["path_read_text"]
+_RAW_PATH_WRITE_BYTES = _PRIMS["path_write_bytes"]
+_RAW_PATH_WRITE_TEXT = _PRIMS["path_write_text"]
+_RAW_PATH_UNLINK = _PRIMS["path_unlink"]
+_RAW_PATH_STAT = _PRIMS["path_stat"]
+_RAW_PATH_LSTAT = _PRIMS["path_lstat"]
+_RAW_PATH_CHMOD = _PRIMS["path_chmod"]
+_RAW_PATH_OPEN = _PRIMS["path_open"]
+_RAW_PATH_ITERDIR = _PRIMS["path_iterdir"]
+_RAW_PATH_GLOB = _PRIMS["path_glob"]
+_RAW_PATH_RGLOB = _PRIMS["path_rglob"]
+_RAW_PATH_REPLACE = _PRIMS["path_replace"]
+_RAW_PATH_RENAME = _PRIMS["path_rename"]
+_RAW_PATH_RMDIR = _PRIMS["path_rmdir"]
 
-_RAW_SHUTIL_MOVE = shutil.move
-_RAW_SHUTIL_RMTREE = shutil.rmtree
-_RAW_SHUTIL_COPY2 = shutil.copy2
-_RAW_SHUTIL_COPYFILE = shutil.copyfile
+_RAW_SHUTIL_MOVE = _PRIMS["shutil_move"]
+_RAW_SHUTIL_RMTREE = _PRIMS["shutil_rmtree"]
+_RAW_SHUTIL_COPY2 = _PRIMS["shutil_copy2"]
+_RAW_SHUTIL_COPYFILE = _PRIMS["shutil_copyfile"]
 
 
 def _raw_is_symlink(p: str | os.PathLike) -> bool:
