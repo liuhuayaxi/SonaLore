@@ -1,7 +1,6 @@
 """Unified SQLite storage engine replacing scattered JSON state files.
 
-All runtime configuration, credentials, task queues, provider states, course
-metadata, and recording session/transcript documents are stored in a single
+Private state and explicitly written application documents live in a single
 SQLite WAL database (``<PRIVATE_ROOT>/sonalore.db``) with normalized relational
 tables plus a transparent virtual document layer for ``pathlib.Path`` / ``os`` /
 ``shutil`` callers.
@@ -9,10 +8,12 @@ tables plus a transparent virtual document layer for ``pathlib.Path`` / ``os`` /
 from __future__ import annotations
 
 import atexit
+import contextlib
 import errno
 import fnmatch
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -318,8 +319,36 @@ CREATE TABLE IF NOT EXISTS kv_documents (
 );
 CREATE INDEX IF NOT EXISTS idx_kv_parent_dir ON kv_documents(parent_dir);
 CREATE INDEX IF NOT EXISTS idx_kv_namespace ON kv_documents(namespace);
-CREATE INDEX IF NOT EXISTS idx_kv_filename ON kv_documents(filename);
+CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, parent_dir);
 """
+
+
+SCHEMA_VERSION = 1
+
+
+def _upgrade_schema(conn: sqlite3.Connection) -> None:
+    """Repair stale projections from the original (unversioned) schema once."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
+        return
+    with conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
+            return
+        # kv_documents is authoritative. A metadata-only REPLACE used to reset
+        # both of these fields, even on databases with intact transcripts.
+        conn.execute("""
+            UPDATE recordings SET
+              segments_json = coalesce((
+                SELECT payload_json FROM kv_documents
+                WHERE parent_dir = recordings.directory AND filename = 'transcript.json'
+                  AND is_valid_json = 1), segments_json),
+              source_manifest_json = coalesce((
+                SELECT payload_json FROM kv_documents
+                WHERE parent_dir = recordings.directory AND filename = '课程来源.json'
+                  AND is_valid_json = 1), source_manifest_json)
+        """)
+        conn.execute("DROP INDEX IF EXISTS idx_kv_filename")
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def _norm_path_str(path: str | os.PathLike) -> str:
@@ -345,7 +374,12 @@ def _norm_dir_str(path: str | os.PathLike) -> str:
     return res.rstrip("/\\") or res
 
 
-def is_managed_json_path(path: str | os.PathLike) -> bool:
+def _child_bounds(directory: str) -> tuple[str, str]:
+    """Binary SQLite interval for descendants, excluding similarly named siblings."""
+    return directory + os.sep, directory + chr(ord(os.sep) + 1)
+
+
+def is_managed_json_path(path: str | os.PathLike, *, internal: bool = False) -> bool:
     """Return True when ``path`` is a SonaLore JSON document stored in SQLite."""
     try:
         raw = os.fspath(path)
@@ -398,7 +432,28 @@ def is_managed_json_path(path: str | os.PathLike) -> bool:
                 or _raw_is_file(parent / "model.safetensors")
                 or _raw_is_file(parent / "model.safetensors.index.json")):
             return False
-    return True
+    # Private app state is exclusively ours. A library may be Documents,
+    # a sync folder, or even a code checkout. Never infer ownership of a
+    # physical file from its extension, basename or a directory listing.
+    private = _active_db_path().parent
+    if norm.is_relative_to(Path(_norm_dir_str(private))):
+        return True
+    settings = Path(os.environ.get("SONALORE_SETTINGS_PATH") or
+                    Path(os.environ.get("SONALORE_DATA_DIR") or _ROOT) / "app-settings.json")
+    if name in (settings.name, settings.name + ".last-good"):
+        settings_key = _norm_path_str(settings)
+        if str(norm) in (settings_key, settings_key + ".last-good"):
+            return True
+    # Explicit writes from durable.py opt application-owned documents in.
+    # Existing data from older builds remains addressable by its exact key.
+    if internal and _classify_document(str(norm), name)[0] != "general":
+        return True
+    if (name in {"课程来源.json", "transcript.json"}
+            and get_db().contains_key(str(norm.with_name("session.json")))):
+        return True
+    if _raw_exists(norm, follow_symlinks=False):
+        return False
+    return get_db().contains_key(str(norm))
 
 
 _CLOCK_LOCK = threading.Lock()
@@ -469,18 +524,6 @@ class UnifiedDatabase:
         self.db_path = Path(db_path)
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
-        self._migrated_dirs: set[str] = set()
-
-    def _is_dir_migrated(self, norm_d: str) -> bool:
-        if os.getenv("SONALORE_TESTING"):
-            return False
-        if norm_d in self._migrated_dirs:
-            return True
-        sep = "\\" if os.name == "nt" else "/"
-        for m in self._migrated_dirs:
-            if norm_d.startswith(m + sep):
-                return True
-        return False
 
     def _connect(self) -> sqlite3.Connection:
         if self._conn is not None:
@@ -492,7 +535,15 @@ class UnifiedDatabase:
             pass
         conn = sqlite3.connect(str(self.db_path), timeout=30.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        conn.executescript(SCHEMA_SQL)
+        try:
+            version = conn.execute("PRAGMA user_version").fetchone()[0]
+            if version > SCHEMA_VERSION:
+                raise RuntimeError(f"资料库版本 {version} 较新，请升级 SonaLore 后再打开")
+            conn.executescript(SCHEMA_SQL)
+            _upgrade_schema(conn)
+        except BaseException:
+            conn.close()
+            raise
         try:
             _RAW_OS_CHMOD(str(self.db_path), 0o600)
         except OSError:
@@ -569,14 +620,34 @@ class UnifiedDatabase:
                 rec_id = str(parsed["id"])
                 note_obj = parsed.get("ai_note_summary")
                 note_md = str(note_obj.get("summary") or "") if isinstance(note_obj, dict) else ""
+                # A replaced directory can belong to a different recording. Clear
+                # only that stale projection, never its original documents.
+                conn.execute("DELETE FROM recordings WHERE directory = ? AND recording_id <> ?",
+                             (directory, rec_id))
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO recordings(
+                    INSERT INTO recordings(
                         recording_id, category, title, status, kind, directory,
                         started_at, recorded_at, ended_at, updated_at, sample_count,
-                        metadata_json, note_markdown, updated_epoch
+                        metadata_json, note_markdown, updated_epoch,
+                        segments_json, source_manifest_json
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                       coalesce((SELECT payload_json FROM kv_documents
+                                 WHERE parent_dir=? AND filename='transcript.json' AND is_valid_json=1), '[]'),
+                       (SELECT payload_json FROM kv_documents
+                        WHERE parent_dir=? AND filename='课程来源.json' AND is_valid_json=1))
+                    ON CONFLICT(recording_id) DO UPDATE SET
+                        category=excluded.category, title=excluded.title, status=excluded.status,
+                        kind=excluded.kind, directory=excluded.directory, started_at=excluded.started_at,
+                        recorded_at=excluded.recorded_at, ended_at=excluded.ended_at,
+                        updated_at=excluded.updated_at, sample_count=excluded.sample_count,
+                        metadata_json=excluded.metadata_json, note_markdown=excluded.note_markdown,
+                        updated_epoch=excluded.updated_epoch,
+                        segments_json=CASE WHEN directory=excluded.directory THEN segments_json
+                                           ELSE excluded.segments_json END,
+                        source_manifest_json=CASE WHEN directory=excluded.directory THEN source_manifest_json
+                                                  ELSE excluded.source_manifest_json END
                     """,
                     (
                         rec_id,
@@ -592,7 +663,7 @@ class UnifiedDatabase:
                         int(parsed.get("sample_count") or 0),
                         payload_str,
                         note_md,
-                        now,
+                        now, directory, directory,
                     ),
                 )
             elif filename == "transcript.json":
@@ -646,6 +717,10 @@ class UnifiedDatabase:
         conn.execute("DELETE FROM yuketang_store WHERE doc_path = ?", (doc_path,))
         if filename == "session.json":
             conn.execute("DELETE FROM recordings WHERE directory = ?", (owner_id,))
+        elif filename == "transcript.json":
+            conn.execute("UPDATE recordings SET segments_json = '[]' WHERE directory = ?", (owner_id,))
+        elif filename == "课程来源.json":
+            conn.execute("UPDATE recordings SET source_manifest_json = NULL WHERE directory = ?", (owner_id,))
 
     def ensure_migrated_file(self, path: str | os.PathLike, *, commit: bool = True) -> bool:
         """If a physical JSON file exists on disk at ``path``, import it into SQLite and unlink it."""
@@ -672,14 +747,9 @@ class UnifiedDatabase:
         """Scan ``directory`` on disk and migrate any managed JSON files into SQLite."""
         if _raw_is_symlink(directory) or not _raw_is_dir(directory):
             return 0
-        norm_d = _norm_dir_str(directory)
-        if self._is_dir_migrated(norm_d):
-            return 0
         d = Path(directory)
         migrated_paths: list[Path] = []
         with self._lock:
-            if self._is_dir_migrated(norm_d):
-                return 0
             conn = self._connect()
             with conn:
                 stack = [d]
@@ -696,8 +766,6 @@ class UnifiedDatabase:
                                 migrated_paths.append(child)
             for p in migrated_paths:
                 _raw_unlink_safe(p)
-            if recursive:
-                self._migrated_dirs.add(norm_d)
         return len(migrated_paths)
 
     def _write_raw_locked(self, doc_path: str, raw: bytes, *, mode: int | None = None,
@@ -758,7 +826,11 @@ class UnifiedDatabase:
                 try:
                     self._sync_domain_tables(conn, doc_path, filename, namespace, owner_id, parsed, now)
                 except sqlite3.IntegrityError:
-                    pass
+                    logging.exception("无法更新 %s 索引，保留原始文档", namespace)
+                    if namespace == "recording":
+                        raise
+            elif namespace == "recording":
+                self._delete_from_domain_tables(conn, doc_path, filename, owner_id)
 
         if commit:
             with conn:
@@ -781,6 +853,20 @@ class UnifiedDatabase:
             if not _raw_is_symlink(p) and _raw_is_file(p):
                 _raw_unlink_safe(p)
 
+    def write_recording(self, directory: Path, metadata: dict, segments: list) -> None:
+        """Publish the recovery cursor, outstanding work and its text together."""
+        docs = [(directory / name, json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8"))
+                for name, value in (("session.json", metadata), ("transcript.json", segments))]
+        with self._lock:
+            directory.mkdir(parents=True, exist_ok=True)
+            conn = self._connect()
+            with conn:
+                for path, raw in docs:
+                    self._write_raw_locked(_norm_path_str(path), raw, commit=False)
+            for path, _ in docs:
+                if not _raw_is_symlink(path) and _raw_is_file(path):
+                    _raw_unlink_safe(path)
+
     def write_json(self, path: str | os.PathLike, value: Any, *, mode: int | None = None) -> None:
         raw = json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
         self.write_bytes(path, raw, mode=mode, require_parent=False)
@@ -802,8 +888,13 @@ class UnifiedDatabase:
 
     def has_document(self, path: str | os.PathLike) -> bool:
         self.ensure_migrated_file(path)
-        doc_path = _norm_path_str(path)
+        return self.contains_key(_norm_path_str(path))
+
+    def contains_key(self, doc_path: str) -> bool:
+        """Read-only membership check. Never adopt an unrelated disk file."""
         with self._lock:
+            if self._conn is None and not _raw_is_file(self.db_path):
+                return False
             row = self._connect().execute(
                 "SELECT 1 FROM kv_documents WHERE doc_path = ? LIMIT 1", (doc_path,)
             ).fetchone()
@@ -811,12 +902,12 @@ class UnifiedDatabase:
 
     def has_dir(self, directory: str | os.PathLike) -> bool:
         norm_d = _norm_dir_str(directory)
-        prefix_slash = norm_d + ("\\" if os.name == "nt" else "/")
+        prefix, limit = _child_bounds(norm_d)
         with self._lock:
             conn = self._connect()
             row = conn.execute(
-                "SELECT 1 FROM kv_documents WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ? LIMIT 1",
-                (norm_d, len(prefix_slash), prefix_slash),
+                "SELECT 1 FROM kv_documents WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?) LIMIT 1",
+                (norm_d, prefix, limit),
             ).fetchone()
             return row is not None
 
@@ -869,10 +960,8 @@ class UnifiedDatabase:
 
     def list_direct_children(self, directory: str | os.PathLike) -> list[tuple[str, bool]]:
         """Return [(child_name, is_dir), ...] for virtual documents under ``directory``."""
-        self.ensure_migrated_dir(directory, recursive=False)
         norm_d = _norm_dir_str(directory)
-        sep = "\\" if os.name == "nt" else "/"
-        prefix = norm_d + sep
+        prefix, limit = _child_bounds(norm_d)
         prefix_len = len(prefix)
         result: dict[str, bool] = {}
         with self._lock:
@@ -882,8 +971,8 @@ class UnifiedDatabase:
             ):
                 result[str(row["filename"])] = False
             for row in conn.execute(
-                "SELECT DISTINCT parent_dir FROM kv_documents WHERE substr(parent_dir, 1, ?) = ?",
-                (prefix_len, prefix),
+                "SELECT DISTINCT parent_dir FROM kv_documents WHERE (parent_dir >= ? AND parent_dir < ?)",
+                (prefix, limit),
             ):
                 sub = str(row["parent_dir"])[prefix_len:]
                 first = re.split(r"[\\/]", sub, maxsplit=1)[0]
@@ -894,28 +983,26 @@ class UnifiedDatabase:
     def query_under_dir(self, directory: str | os.PathLike, *,
                         exact_filename: str | None = None) -> list[tuple[str, tuple[str, ...], Path]]:
         """Return [(doc_path_str, rel_parts, constructed_path), ...] at or below ``directory``."""
-        self.ensure_migrated_dir(directory, recursive=True)
         norm_d = _norm_dir_str(directory)
-        sep = "\\" if os.name == "nt" else "/"
-        prefix = norm_d + sep
+        prefix, limit = _child_bounds(norm_d)
         with self._lock:
             if exact_filename:
                 rows = self._connect().execute(
                     """
                     SELECT doc_path FROM kv_documents
-                    WHERE filename = ? AND (parent_dir = ? OR substr(parent_dir, 1, ?) = ?)
+                    WHERE filename = ? AND (parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?))
                     ORDER BY doc_path
                     """,
-                    (exact_filename, norm_d, len(prefix), prefix),
+                    (exact_filename, norm_d, prefix, limit),
                 ).fetchall()
             else:
                 rows = self._connect().execute(
                     """
                     SELECT doc_path FROM kv_documents
-                    WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
+                    WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?)
                     ORDER BY doc_path
                     """,
-                    (norm_d, len(prefix), prefix),
+                    (norm_d, prefix, limit),
                 ).fetchall()
         base = Path(directory)
         base_norm = Path(norm_d)
@@ -932,14 +1019,11 @@ class UnifiedDatabase:
 
     def relocate_prefix(self, old_path: str | os.PathLike, new_path: str | os.PathLike) -> int:
         """Move a single virtual document or an entire directory prefix inside SQLite."""
-        self.ensure_migrated_file(old_path)
-        self.ensure_migrated_dir(old_path, recursive=True)
         old_doc = _norm_path_str(old_path)
         new_doc = _norm_path_str(new_path)
         old_dir = _norm_dir_str(old_path)
         new_dir = _norm_dir_str(new_path)
-        sep = "\\" if os.name == "nt" else "/"
-        prefix = old_dir + sep
+        prefix, limit = _child_bounds(old_dir)
         moved = 0
         with self._lock:
             conn = self._connect()
@@ -957,16 +1041,16 @@ class UnifiedDatabase:
                         bytes(row["raw_bytes"]),
                         mode=int(row["mode"]),
                         mtime_ns=int(row["mtime_ns"]),
-                        preserve_mtime=True,
+                        preserve_mtime=True, commit=False,
                     )
                     moved += 1
 
                 sub_rows = conn.execute(
                     """
                     SELECT doc_path, raw_bytes, mode, mtime_ns FROM kv_documents
-                    WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
+                    WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?)
                     """,
-                    (old_dir, len(prefix), prefix),
+                    (old_dir, prefix, limit),
                 ).fetchall()
                 for sub in sub_rows:
                     src_dp = str(sub["doc_path"])
@@ -981,16 +1065,41 @@ class UnifiedDatabase:
                         bytes(sub["raw_bytes"]),
                         mode=int(sub["mode"]),
                         mtime_ns=int(sub["mtime_ns"]),
-                        preserve_mtime=True,
+                        preserve_mtime=True, commit=False,
                     )
                     moved += 1
         return moved
 
+    def export_tree(self, directory: Path) -> None:
+        """Hand a complete, portable recording back to the OS trash."""
+        with self._lock:
+            created = []
+            try:
+                for key, _, path in self.query_under_dir(directory):
+                    if _norm_path_str(path) != key or not _raw_is_dir(path.parent):
+                        raise OSError("录音子目录已移动，请重新加载资料库")
+                    row = self._connect().execute(
+                        "SELECT raw_bytes FROM kv_documents WHERE doc_path=?", (key,)
+                    ).fetchone()
+                    # Use the real OS calls. A filesystem restore must work
+                    # outside this Python process, including after a restart.
+                    fd = _RAW_OS_OPEN(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                                      getattr(os, "O_BINARY", 0), 0o600)
+                    created.append(path)
+                    with os.fdopen(fd, "wb") as out:
+                        out.write(row["raw_bytes"])
+                        out.flush()
+                        os.fsync(out.fileno())
+                self.delete_prefix(directory)
+            except BaseException:
+                for path in created:
+                    _raw_unlink_safe(path)
+                raise
+
     def delete_prefix(self, directory: str | os.PathLike) -> int:
         """Delete all virtual documents inside ``directory``."""
         old_dir = _norm_dir_str(directory)
-        sep = "\\" if os.name == "nt" else "/"
-        prefix = old_dir + sep
+        prefix, limit = _child_bounds(old_dir)
         with self._lock:
             # Cleanup can run after the data directory is already gone.
             if self._conn is None and not _raw_is_file(self.db_path):
@@ -1000,9 +1109,9 @@ class UnifiedDatabase:
                 rows = conn.execute(
                     """
                     SELECT doc_path FROM kv_documents
-                    WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
+                    WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?)
                     """,
-                    (old_dir, len(prefix), prefix),
+                    (old_dir, prefix, limit),
                 ).fetchall()
                 for row in rows:
                     dp = str(row["doc_path"])
@@ -1012,9 +1121,9 @@ class UnifiedDatabase:
                 cur = conn.execute(
                     """
                     DELETE FROM kv_documents
-                    WHERE parent_dir = ? OR substr(parent_dir, 1, ?) = ?
+                    WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?)
                     """,
-                    (old_dir, len(prefix), prefix),
+                    (old_dir, prefix, limit),
                 )
                 return cur.rowcount
 
@@ -1208,7 +1317,6 @@ def _hook_path_open(self: Path, mode: str = "r", buffering: int = -1,
 
 def _hook_path_iterdir(self: Path):
     db = get_db()
-    db.ensure_migrated_dir(self, recursive=False)
     seen: set[str] = set()
     has_any = _raw_is_dir(self)
     if has_any:
@@ -1234,18 +1342,11 @@ def _hook_path_glob(self: Path, pattern: str, **kwargs):
         raise ValueError(f"Unacceptable pattern: {pattern!r}")
     db = get_db()
     pat_parts = tuple(p for p in re.split(r"[\\/]+", pattern) if p and p != ".")
-    is_recursive = "**" in pat_parts or len(pat_parts) > 1
-    db.ensure_migrated_dir(self, recursive=is_recursive)
     seen: set[str] = set()
     leaf_pat = pat_parts[-1] if pat_parts else ""
-    pure_db_json_glob = (
-        not os.getenv("SONALORE_TESTING")
-        and leaf_pat.endswith(".json")
-        and leaf_pat not in _STATIC_JSON_NAMES
-        and not leaf_pat.endswith(("_content_list.json", "_middle.json", "_model.json"))
-        and is_managed_json_path(self / "probe.json")
-    )
-    if _raw_is_dir(self) and not pure_db_json_glob:
+    # A sync client or file manager may restore files after the first scan.
+    # Only visit matching disk paths, then merge indexed virtual matches.
+    if _raw_is_dir(self):
         for item in _RAW_PATH_GLOB(self, pattern, **kwargs):
             if not _raw_is_symlink(item) and _raw_is_file(item) and is_managed_json_path(item):
                 db.ensure_migrated_file(item)
@@ -1302,8 +1403,10 @@ def _hook_os_replace(src, dst, *args, **kwargs) -> None:
         get_db().delete_document(src_p)
         return
     if _raw_exists(src_p, follow_symlinks=False):
+        tree = _raw_is_dir(src_p) and not _raw_is_symlink(src_p)
         _RAW_OS_REPLACE(src, dst)
-        get_db().relocate_prefix(src_p, dst_p)
+        if tree:
+            get_db().relocate_prefix(src_p, dst_p)
         return
     if get_db().has_dir(src_p):
         get_db().relocate_prefix(src_p, dst_p)
@@ -1411,7 +1514,6 @@ def _hook_os_walk(top, topdown: bool = True, onerror=None, followlinks: bool = F
     top_path = Path(top)
     is_str = isinstance(top, str)
     db = get_db()
-    db.ensure_migrated_dir(top_path, recursive=True)
 
     visited_norm_dirs: set[str] = set()
 
@@ -1473,15 +1575,68 @@ def _hook_os_walk(top, topdown: bool = True, onerror=None, followlinks: bool = F
         yield from _emit_dir(top_path)
 
 
+@contextlib.contextmanager
+def _physical_tree():
+    previous = getattr(_IN_RAW_CALL, "active", False)
+    _IN_RAW_CALL.active = True
+    try:
+        yield
+    finally:
+        _IN_RAW_CALL.active = previous
+
+
+def _move_tree(db: UnifiedDatabase, source: Path, target: Path, copy_function) -> None:
+    """Move the disk tree and virtual children without a destructive EXDEV fallback."""
+    if _raw_exists(target, follow_symlinks=False) or db.has_dir(target):
+        raise shutil.Error(f"目标目录已存在：{target}")
+    if Path(_norm_dir_str(target)).is_relative_to(Path(_norm_dir_str(source))):
+        raise shutil.Error("不能将目录移动到自身内部")
+    try:
+        _RAW_OS_RENAME(source, target)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV and getattr(exc, "winerror", None) != 17:
+            raise
+    else:
+        try:
+            db.relocate_prefix(source, target)
+        except BaseException:
+            _RAW_OS_RENAME(target, source)
+            raise
+        return
+
+    # shutil.move's cross-device fallback calls rmtree(source) before
+    # returning. Our rmtree hook would remove the only copy of the JSON.
+    # Reserve the destination first: cleanup must never remove a directory
+    # another process created between our existence check and the copy.
+    target.mkdir()
+    try:
+        with _physical_tree():
+            shutil.copytree(source, target, symlinks=True, copy_function=copy_function,
+                            dirs_exist_ok=True)
+        db.relocate_prefix(source, target)
+    except BaseException:
+        with _physical_tree():
+            _RAW_SHUTIL_RMTREE(target)
+        raise
+    with _physical_tree():
+        try:
+            _RAW_SHUTIL_RMTREE(source)
+        except OSError:
+            # The target is now authoritative. Never roll back over a
+            # partially removed source directory.
+            logging.warning("资料已迁移，原目录未完全清理：%s", source, exc_info=True)
+
+
 def _hook_shutil_move(src, dst, copy_function=shutil.copy2):
     src_p, dst_p = Path(src), Path(dst)
     dst_is_existing_dir = _raw_is_dir(dst_p) and not is_managed_json_path(dst_p)
     target_p = (dst_p / src_p.name) if dst_is_existing_dir else dst_p
     raw_exists = _raw_exists(src_p, follow_symlinks=False)
     if raw_exists:
-        res = _RAW_SHUTIL_MOVE(src, dst, copy_function=copy_function)
-        get_db().relocate_prefix(src_p, target_p)
-        return res
+        if _raw_is_dir(src_p) and not _raw_is_symlink(src_p) and get_db().has_dir(src_p):
+            _move_tree(get_db(), src_p, target_p, copy_function)
+            return str(target_p)
+        return _RAW_SHUTIL_MOVE(src, dst, copy_function=copy_function)
     if is_managed_json_path(src_p) and get_db().has_document(src_p):
         get_db().relocate_prefix(src_p, target_p)
         return str(target_p)
@@ -1516,19 +1671,19 @@ def _hook_shutil_rmtree(path, ignore_errors: bool = False, onerror=None, **kwarg
     if getattr(_IN_RAW_CALL, "active", False):
         return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
     p = Path(path)
+    if _raw_is_symlink(p) or kwargs.get("dir_fd") is not None:
+        return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
     try:
         get_db().delete_prefix(p)
     except Exception:
-        pass
+        if not ignore_errors:
+            raise
     _close_dbs_under(p)
     if _raw_exists(p, follow_symlinks=False):
         # Windows' rmtree calls os.walk and os.unlink. Keep these operations
         # on disk so walking the tree cannot reopen a database we just closed.
-        _IN_RAW_CALL.active = True
-        try:
+        with _physical_tree():
             return _RAW_SHUTIL_RMTREE(path, ignore_errors=ignore_errors, onerror=onerror, **kwargs)
-        finally:
-            _IN_RAW_CALL.active = False
     if not ignore_errors and onerror is None:
         return
 
@@ -1601,7 +1756,7 @@ def install_virtual_json_hooks() -> None:
 
 
 def migrate_all_json_to_sqlite(*roots: Path) -> int:
-    """Eagerly migrate all managed JSON files under ``roots`` into ``sonalore.db``."""
+    """Bulk-import private state only. Mixed libraries are adopted on app writes."""
     db = get_db()
     count = 0
     for root in roots:
@@ -1611,7 +1766,8 @@ def migrate_all_json_to_sqlite(*roots: Path) -> int:
         if _raw_is_file(p) and not _raw_is_symlink(p) and is_managed_json_path(p):
             if db.ensure_migrated_file(p):
                 count += 1
-        elif _raw_is_dir(p) and not _raw_is_symlink(p):
+        elif (_raw_is_dir(p) and not _raw_is_symlink(p)
+              and Path(_norm_dir_str(p)).is_relative_to(Path(_norm_dir_str(db.db_path.parent)))):
             count += db.ensure_migrated_dir(p, recursive=True)
     return count
 
