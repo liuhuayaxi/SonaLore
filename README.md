@@ -119,7 +119,11 @@ cd SonaLore
 
 打开 **[http://127.0.0.1:8765](http://127.0.0.1:8765)**，即可进入工作台。也可以直接双击启动脚本。
 
-应用默认将配置、模型和私有状态保存在检出目录中。资料库可在设置中选择。打开工作台顶栏的「复习笔记」即可进入 [本地 Sharing Notes](http://127.0.0.1:8765/sharingnotes/)。它使用 Sharing Notes 的原版界面和 Liquid Glass，从当前资料库读取笔记、课堂原文、课件和已选为发布的习题。阅读进度、个人批注和 AI 历史保存在本机。
+新安装默认把课程资料、录音和笔记保存在程序目录的 `library/`，配置和私有数据库保存在 `local-data/`。已有资料库继续使用原路径。已设置独立数据目录或程序目录不可写时，位置见[资料库与升级说明](docs/sqlite-upgrade.md)。
+
+要把已有资料库移到程序目录，先备份，再打开「设置 → 资料库与配置 → 使用程序目录」，核对路径后点击「迁移并保存」。共享布局会移动登记过的整个课程文件夹，包括手动添加的文件。更新程序时请保留数据目录，切勿把个人资料和登录凭证打进发布包。
+
+打开工作台顶栏的「复习笔记」即可进入 [本地 Sharing Notes](http://127.0.0.1:8765/sharingnotes/)。它使用 Sharing Notes 的原版界面和 Liquid Glass，从当前资料库读取笔记、课堂原文、课件和已选为发布的习题。阅读进度、个人批注和 AI 历史保存在本机。
 
 Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更新版本。打开「设置 → AI」填写个人 API 地址、模型和密钥，支持 Chat Completions 与 Responses。启动器在首次运行时安装 MCP 组件，也可以手动运行 `npm ci --prefix sharingnotes_local --ignore-scripts`。在「设置 → 本机 → AI 连接」生成本机 MCP 客户端的授权令牌。原有 Sharing Notes 对外发布配置可以继续用于已经部署的站点。
 
@@ -164,7 +168,7 @@ Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接
 - 本地 ASR 在 macOS 上使用 MLX 和 Apple Silicon GPU（不支持 Apple Neural Engine 推理），在 Windows 上使用 PyTorch 和 NVIDIA GPU（CUDA），目前均不支持自动说话人分离。旧版远程任务使用已保存的音频或原文件在本机继续处理，已完成的正文和笔记仍可查看。
 - AI 支持 OpenAI Responses 和 Chat Completions 兼容接口。详情见[智能课堂使用与恢复](docs/智能课堂-使用与恢复.md)。
 
-从旧版升级时，先用旧版停止脚本关闭服务，保留原检出中的 `local-data/`、`app-settings.json`、`models/` 和录音目录，再用新脚本启动。如果移动了检出目录，请同步更新配置中指向该目录的绝对路径和启动快捷方式。新配置使用 `SONALORE_*` 和 `X-SonaLore-Client`；旧环境变量、请求头和课程资料元数据仍可读取。浏览器在同一个服务地址上会保留原来的草稿和偏好。
+从旧版升级时，先用旧版停止脚本关闭服务，保留原检出中的 `library/`、`local-data/`、`app-settings.json`、`models/` 和录音目录，再用新脚本启动。如果移动了检出目录，请同步更新配置中指向该目录的绝对路径和启动快捷方式。新配置使用 `SONALORE_*` 和 `X-SonaLore-Client`；旧环境变量、请求头和课程资料元数据仍可读取。浏览器在同一个服务地址上会保留原来的草稿和偏好。
 
 </details>
 
