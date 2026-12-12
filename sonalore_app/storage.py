@@ -528,6 +528,8 @@ class RecordingRecord:
     @classmethod
     def read_metadata(cls, directory: Path) -> dict[str, Any]:
         payload = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        from .database import get_db
+        get_db().adopt_recording(directory, payload)
         if not payload.get('recorded_at'):
             recorded_at = manifest_time(directory)
             if recorded_at:
