@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -23,7 +24,8 @@ def build(out, rev="HEAD"):
     sha = subprocess.check_output(["git", "rev-parse", "--verify", rev + "^{commit}"], cwd=ROOT, text=True).strip()
     checksums = []
     for platform, files in PLATFORMS.items():
-        data = subprocess.check_output(["git", "archive", "--format=zip", sha, "--", *COMMON, *files], cwd=ROOT)
+        data = subprocess.check_output(["git", "archive", "--format=zip", sha, "--", *COMMON, *files],
+                                       cwd=ROOT, env=dict(os.environ, TZ="UTC"))
         dest = out / f"SonaLore-{platform}-{sha[:12]}.zip"
         with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as package:
             for item in src.infolist():
@@ -38,17 +40,17 @@ def build(out, rev="HEAD"):
                     payload = payload.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
                 item.filename = "SonaLore/" + item.filename
                 package.writestr(item, payload)
-            for operation in ("start", "stop"):
+            for operation in ("start", "stop", "prepare"):
                 if platform == "macos-arm64":
                     launcher = zipfile.ZipInfo("SonaLore/" + operation.title() + " SonaLore.command")
                     launcher.create_system = 3
                     launcher.external_attr = 0o100755 << 16
                     body = f'#!/bin/bash\nexec /bin/bash "$(dirname "$0")/packaging/sonalore" {operation}\n'
                 else:
-                    launcher = "SonaLore/" + operation.title() + " SonaLore.cmd"
+                    launcher = zipfile.ZipInfo("SonaLore/" + operation.title() + " SonaLore.cmd")
                     body = f'@echo off\r\ncall "%~dp0packaging\\sonalore.cmd" {operation}\r\n'
                 package.writestr(launcher, body)
-            package.writestr("SonaLore/REVISION", sha + "\n")
+            package.writestr(zipfile.ZipInfo("SonaLore/REVISION"), sha + "\n")
         checksums.append(hashlib.sha256(dest.read_bytes()).hexdigest() + "  " + dest.name)
     (out / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="ascii")
 

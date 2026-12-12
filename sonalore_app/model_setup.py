@@ -88,6 +88,13 @@ def prepare_model(download=None, *, max_attempts=6):
     return launch_plan()
 
 
+def prepare_command():
+    if os.getenv("SONALORE_PACKAGED") == "1":
+        return "sonalore prepare 或打开解压目录中的 Prepare SonaLore"
+    python = r'.venv\Scripts\python.exe' if sys.platform == 'win32' else '.venv/bin/python'
+    return f"{python} -m sonalore_app.model_setup prepare"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('action', choices=['check', 'prepare', 'requirements'])
@@ -112,8 +119,7 @@ def main():
     if plan['ready']:
         print(f"本地模型已准备：{plan['path']}；实际转写时加载。")
     else:
-        python = r'.venv\Scripts\python.exe' if sys.platform == 'win32' else '.venv/bin/python'
-        print(f'网页服务可以启动；本地转写前请运行 {python} -m sonalore_app.model_setup prepare。')
+        print(f'网页服务可以启动；本地转写前请运行 {prepare_command()}。')
 
 
 if __name__ == '__main__':

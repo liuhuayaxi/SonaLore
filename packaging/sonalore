@@ -6,8 +6,14 @@ export SONALORE_DATA_DIR="${SONALORE_DATA_DIR:-$HOME/Library/Application Support
 export SONALORE_MODEL_PATH="${SONALORE_MODEL_PATH:-$SONALORE_DATA_DIR/models/Qwen3-ASR-1.7B-MLX-bf16}"
 case "${1:-start}" in
   start) exec /bin/bash ./start_sonalore.command ;;
+  prepare)
+    if [ ! -x .venv/bin/python ]; then
+      echo "Run Start SonaLore or sonalore start once to install dependencies." >&2
+      exit 1
+    fi
+    exec .venv/bin/python -m sonalore_app.model_setup prepare ;;
   stop) exec /bin/bash ./stop_sonalore.command ;;
   data) printf '%s\n' "$SONALORE_DATA_DIR" ;;
   status) exec .venv/bin/python -m sonalore_app.service_control status ;;
-  *) echo 'Usage: sonalore [start|stop|status|data]' >&2; exit 2 ;;
+  *) echo 'Usage: sonalore [start|stop|status|data|prepare]' >&2; exit 2 ;;
 esac

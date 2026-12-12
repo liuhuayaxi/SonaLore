@@ -1910,7 +1910,8 @@ async def service_guard(request: Request, call_next):
     global service_mutations
     if os.getenv('SONALORE_PREVIEW') == '1' and '/ideashell/' in request.url.path and request.method not in {'GET','HEAD','OPTIONS'} and request.url.path.rsplit('/',1)[-1] in {'push','pull','reconcile'}:
         return JSONResponse({'detail':'这是隔离测试页，外部笔记同步已停用。请使用原来的 http://127.0.0.1:8765/ 正式页面。'},status_code=409)
-    if not http_request_allowed(request, os.getenv("SONALORE_ALLOWED_ORIGINS", ""), testing=bool(os.getenv("SONALORE_DATA_DIR"))):
+    if not http_request_allowed(request, os.getenv("SONALORE_ALLOWED_ORIGINS", ""), testing=(
+            bool(os.getenv("SONALORE_DATA_DIR")) and os.getenv("SONALORE_PACKAGED") != "1")):
         return JSONResponse({"detail": "请求来源不受信任，请从本机工作台操作"}, status_code=403)
     if service_draining and request.method not in {"GET", "HEAD"} and not request.url.path.startswith("/api/service/"):
         return JSONResponse({"detail": "服务正在安全退出，请重新启动后继续"}, status_code=503)

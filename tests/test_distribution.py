@@ -34,9 +34,11 @@ class DistributionTests(unittest.TestCase):
                         "local-data", "restores", "library", "models", ".venv", "node_modules", ".env", ".git"
                     } for name in names))
                     if "macos" in filename:
-                        self.assertTrue(archive.getinfo("SonaLore/Start SonaLore.command").external_attr >> 16 & 0o111)
+                        for action in ("Start", "Stop", "Prepare"):
+                            self.assertTrue(archive.getinfo(f"SonaLore/{action} SonaLore.command").external_attr >> 16 & 0o111)
                     else:
-                        self.assertIn(b"\r\n", archive.read("SonaLore/Start SonaLore.cmd"))
+                        for action in ("Start", "Stop", "Prepare"):
+                            self.assertIn(b"\r\n", archive.read(f"SonaLore/{action} SonaLore.cmd"))
 
     def test_platform_launcher_uses_per_user_data_and_honors_overrides(self):
         env = dict(os.environ)
@@ -79,3 +81,30 @@ class DistributionTests(unittest.TestCase):
                                 "$dir = $env:STAGING\n" + script],
                                env=dict(os.environ, LOCAL_SOURCE=ROOT.as_uri(), STAGING=tmp), check=True)
                 self.assertTrue((Path(tmp) / manifest["bin"]).is_file())
+
+    def test_prepare_uses_the_packaged_model_directory_without_a_download(self):
+        import venv
+        with tempfile.TemporaryDirectory(prefix="test model ") as tmp:
+            app = Path(tmp).resolve() / "app"
+            data = Path(tmp).resolve() / "user data"
+            shutil.copytree(ROOT / "packaging", app / "packaging")
+            venv.EnvBuilder(with_pip=False).create(app / ".venv")
+            target = app / "sonalore_app"
+            target.mkdir()
+            # A stand-in model module reports the arguments without importing any downloader.
+            (target / "model_setup.py").write_text(
+                'import os, sys\nassert sys.argv[1:] == ["prepare"]\nprint(os.environ["SONALORE_MODEL_PATH"])\n',
+                encoding="utf-8")
+            env = dict(os.environ, SONALORE_DATA_DIR=str(data), PYTHONUTF8="1")
+            env.pop("SONALORE_MODEL_PATH", None)
+            env.pop("PYTHONPATH", None)
+            if os.name == "nt":
+                command = ["cmd.exe", "/d", "/c", r"packaging\sonalore.cmd", "prepare"]
+                model = "Qwen3-ASR-1.7B"
+            else:
+                command = ["bash", "packaging/sonalore", "prepare"]
+                model = "Qwen3-ASR-1.7B-MLX-bf16"
+            for path in (data / "models" / model, data / "custom model"):
+                result = subprocess.check_output(command, cwd=app, env=env, text=True, encoding="utf-8")
+                self.assertEqual(Path(result.strip()), path)
+                env["SONALORE_MODEL_PATH"] = str(data / "custom model")
