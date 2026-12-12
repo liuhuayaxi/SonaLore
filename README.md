@@ -196,6 +196,7 @@ flowchart LR
 | 使用场景 | 指南 |
 | --- | --- |
 | 智能课堂与配置恢复 | [使用说明](docs/智能课堂-使用与恢复.md) |
+| SQLite 数据库与跨盘迁移 | [升级、恢复与隔离验收](docs/sqlite-upgrade.md) |
 | PDF 解析和课程资料 | [课程资料库](docs/课程资料库设计与使用.md) |
 | 雨课堂习题 | [题库同步](docs/雨课堂题库.md) |
 | SmartClass 回放 | [回放跳转](docs/SmartClass油猴回放跳转.md) |
