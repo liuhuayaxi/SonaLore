@@ -547,12 +547,13 @@ def _classify_document(doc_path: str, filename: str) -> tuple[str, str]:
         return "settings", filename
     if filename in {
         "ai-settings.json", "mineru-settings.json", "mineru-timing.json",
-        "intelligence-settings.json", "knowledge-settings.json",
+        "intelligence-settings.json", "knowledge-settings.json", "asr-settings.json",
         "ideashell-preferences.json", "courseware-auto.json", "note-library.json",
-        "options.json", "import-rules.json", ".sonalore-course.json", ".qwenasr-course.json",
+        "options.json", "import-rules.json", "registry-settings.json",
+        ".sonalore-course.json", ".qwenasr-course.json",
     }:
         return "settings", filename
-    if (filename in {"ai-provider-secrets.json", "intelligence-secrets.json", "accounts.json", "credentials.json", "identity.json", "keys.json", "secrets.json"}
+    if (filename in {"ai-provider-secrets.json", "intelligence-secrets.json", "asr-secrets.json", "accounts.json", "credentials.json", "identity.json", "keys.json", "secrets.json"}
             or filename.endswith("-oauth.json") or filename == "oauth.json"):
         return "secrets", filename
     if filename in {

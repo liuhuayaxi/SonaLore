@@ -27,6 +27,17 @@ from urllib.request import getproxies
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 
+from .backup_targets import (
+    BACKEND_TYPES,
+    DriveError,
+    LocalDirTarget,
+    S3Target,
+    WebDAVTarget,
+    public_backends_summary,
+    validate_local_dir_config,
+    validate_s3_config,
+    validate_webdav_config,
+)
 from .request_security import service_header
 from .durable import atomic_json
 from .media_retention import file_worker
@@ -65,10 +76,6 @@ def yuketang_selected(relative_parts):
         return relative_parts[2] == "classroom.json"
     return relative_parts[2] in YUKETANG_DIRS and Path(relative_parts[-1]).suffix.lower() in YUKETANG_SUFFIXES
 ACTIVE = {"scanning", "uploading", "verifying", "stopping"}
-
-
-class DriveError(Exception):
-    pass
 
 
 class Stopped(Exception):
@@ -201,7 +208,7 @@ class DriveBackup:
         self.path = self.directory / "state.json"
         self.transport = transport
         self.can_run = can_run
-        self.state = {"options": dict(DEFAULTS), "accounts": {}}
+        self.state = {"options": dict(DEFAULTS), "accounts": {}, "backend": "google_drive", "backends": {}}
         self.load_error = None
         if self.path.exists():
             try:
@@ -214,7 +221,9 @@ class DriveBackup:
                         or not 5 <= options["interval_minutes"] <= 1440
                         or (state.get("job") is not None and not isinstance(state["job"], dict))
                         or not isinstance(state.get("tokens", {}), dict)
-                        or not isinstance(state.get("account", {}), dict)):
+                        or not isinstance(state.get("account", {}), dict)
+                        or state.get("backend", "google_drive") not in BACKEND_TYPES
+                        or not isinstance(state.get("backends", {}), dict)):
                     raise ValueError()
                 for account in state["accounts"].values():
                     if (not isinstance(account, dict) or not isinstance(account.get("files"), dict)
@@ -222,7 +231,14 @@ class DriveBackup:
                             or any(not isinstance(entry, dict) or not isinstance(entry.get("id"), str)
                                    for entry in [*account["files"].values(), *account["folders"].values()])):
                         raise ValueError()
+                for bstate in state.get("backends", {}).values():
+                    if (not isinstance(bstate, dict)
+                            or not isinstance(bstate.get("files", {}), dict)
+                            or not isinstance(bstate.get("config", {}), dict)):
+                        raise ValueError()
                 self.state = {**self.state, **state, "options": options}
+                self.state.setdefault("backend", "google_drive")
+                self.state.setdefault("backends", {})
             except (OSError, ValueError, TypeError):
                 self.load_error = "云盘备份状态文件无法读取，已停止备份，请保留原文件并修复"
         self.job = self.state.get("job")
@@ -251,19 +267,24 @@ class DriveBackup:
         atomic_json(self.path, {**self.state, "job": self.job})
         self.schedule_changed.set()
 
+    @property
+    def active_backend(self):
+        return self.state.get("backend", "google_drive")
+
     def public(self):
-        account_id = self.state.get("account_id")
-        account = self.state["accounts"].get(account_id, {})
-        tokens = self.state.get("tokens", {})
-        return {"configured": bool(self.state.get("client")),
-                "connected": bool(tokens.get("refresh_token")) and not self.state.get("auth_error"),
-                "account": self.state.get("account", {}), "busy": self.busy,
+        active = self.active_backend
+        backends_summary = public_backends_summary(self.state)
+        current = backends_summary.get(active, backends_summary["google_drive"])
+        return {"backend": active,
+                "backends": backends_summary,
+                "configured": current["configured"],
+                "connected": current["connected"],
+                "account": current["account"], "busy": self.busy,
                 "authorizing": self.pending_auth is not None,
-                "error": self.load_error or self.state.get("auth_error"),
+                "error": self.load_error or current["error"],
                 "options": dict(self.state["options"]), "job": copy.deepcopy(self.job),
-                "last_success": account.get("last_success"),
-                "folder_url": ("https://drive.google.com/drive/folders/" + account["root_id"])
-                              if account.get("root_ready") else None,
+                "last_success": current["last_success"],
+                "folder_url": current["folder_url"],
                 "preview": copy.deepcopy(self.preview_result)}
 
     def require_idle(self):
@@ -274,6 +295,9 @@ class DriveBackup:
 
     def configure(self, payload):
         self.require_idle()
+        new_backend = payload.get("backend", self.active_backend)
+        if new_backend not in BACKEND_TYPES:
+            raise DriveError("不支持的备份目标类型")
         new_client = None
         if "credentials" in payload:
             raw = payload["credentials"]
@@ -283,6 +307,24 @@ class DriveBackup:
                     or not isinstance(client.get("client_secret"), str) or not client["client_secret"]):
                 raise DriveError("请导入 Google Cloud 创建的“桌面应用”OAuth 客户端 JSON 文件")
             new_client = {key: client[key] for key in ("client_id", "client_secret")}
+        existing_backends = self.state.get("backends", {})
+        new_webdav = None
+        if "webdav" in payload:
+            prev_webdav = existing_backends.get("webdav", {}).get("config", {})
+            new_webdav = validate_webdav_config(payload["webdav"], prev_webdav)
+        new_s3 = None
+        if "s3" in payload:
+            prev_s3 = existing_backends.get("s3", {}).get("config", {})
+            new_s3 = validate_s3_config(payload["s3"], prev_s3)
+        new_local = None
+        if "local_dir" in payload:
+            prev_local = existing_backends.get("local_dir", {}).get("config", {})
+            new_local = validate_local_dir_config(
+                payload["local_dir"],
+                prev_local,
+                storage_root=Path(self.settings.storage_root),
+                private_root=self.directory,
+            )
         options = payload.get("options", {})
         if not isinstance(options, dict):
             raise DriveError("备份选项格式无效")
@@ -306,6 +348,33 @@ class DriveBackup:
                 self.state.pop("account_id", None)
             self.state["client"] = new_client
             self.state.pop("auth_error", None)
+        backends = self.state.setdefault("backends", {})
+        if new_webdav is not None:
+            bstate = backends.setdefault("webdav", {"config": {}, "files": {}})
+            old_cfg = bstate.get("config", {})
+            if (old_cfg.get("url"), old_cfg.get("root_path")) != (new_webdav["url"], new_webdav["root_path"]):
+                bstate["files"] = {}
+            bstate["config"] = new_webdav
+            bstate.pop("auth_error", None)
+        if new_s3 is not None:
+            bstate = backends.setdefault("s3", {"config": {}, "files": {}})
+            old_cfg = bstate.get("config", {})
+            if (old_cfg.get("endpoint"), old_cfg.get("bucket"), old_cfg.get("prefix")) != (
+                new_s3["endpoint"],
+                new_s3["bucket"],
+                new_s3["prefix"],
+            ):
+                bstate["files"] = {}
+            bstate["config"] = new_s3
+            bstate.pop("auth_error", None)
+        if new_local is not None:
+            bstate = backends.setdefault("local_dir", {"config": {}, "files": {}})
+            old_cfg = bstate.get("config", {})
+            if old_cfg.get("target_dir") != new_local["target_dir"]:
+                bstate["files"] = {}
+            bstate["config"] = new_local
+            bstate.pop("auth_error", None)
+        self.state["backend"] = new_backend
         self.state["options"] = updated
         self.preview_result = None
         self.save()
@@ -651,6 +720,114 @@ class DriveBackup:
             raise DriveError("Google 返回的上传进度无效")
         return int(match[1]) + 1
 
+    def _make_target(self, backend: str, client: httpx.AsyncClient | None = None):
+        bstate = self.state.get("backends", {}).get(backend, {})
+        cfg = bstate.get("config", {})
+        if backend == "webdav":
+            assert client is not None
+            return WebDAVTarget(cfg, client=client, check_stop=self.check_stop)
+        if backend == "s3":
+            assert client is not None
+            return S3Target(cfg, client=client, check_stop=self.check_stop)
+        if backend == "local_dir":
+            return LocalDirTarget(
+                cfg,
+                storage_root=Path(self.settings.storage_root),
+                private_root=self.directory,
+                check_stop=self.check_stop,
+            )
+        raise DriveError("不支持的备份目标类型")
+
+    async def test_connection(self):
+        self.require_idle()
+        backend = self.active_backend
+        if not self.public()["configured"]:
+            raise DriveError("请先完成当前备份目标配置")
+        if backend == "google_drive":
+            async with self.http() as client:
+                await self.request(
+                    client,
+                    "GET",
+                    API + "/about",
+                    params={"fields": "user(displayName,emailAddress,permissionId)"},
+                    retry=False,
+                )
+            self.state.pop("auth_error", None)
+            self.save()
+            return self.public()
+        bstate = self.state.setdefault("backends", {}).setdefault(backend, {"config": {}, "files": {}})
+        try:
+            if backend == "local_dir":
+                target = self._make_target(backend)
+                await target.test_connection()
+            else:
+                async with self.http() as client:
+                    target = self._make_target(backend, client)
+                    await target.test_connection()
+            bstate.pop("auth_error", None)
+            self.save()
+            return self.public()
+        except DriveError as exc:
+            bstate["auth_error"] = str(exc)
+            self.save()
+            raise
+
+    async def _run_target_backup(self, backend: str, files: list[dict], sample: bool):
+        bstate = self.state.setdefault("backends", {}).setdefault(backend, {"config": {}, "files": {}})
+        tracked = bstate.setdefault("files", {})
+        async with self.http() as client:
+            target = self._make_target(backend, client if backend != "local_dir" else None)
+            for item in files:
+                self.check_stop()
+                self.job.update(status="uploading", current=item["relative"], file_bytes=0, file_size=item["size"])
+                try:
+                    entry = tracked.get(item["key"])
+                    if (
+                        entry
+                        and entry.get("stamp") == item["stamp"]
+                        and entry.get("sha256")
+                        and entry.get("relative") == item["relative"]
+                    ):
+                        remote = await target.stat_remote(item["relative"])
+                        etag_ok = not remote or not remote.get("etag") or "-" in remote["etag"] or remote["etag"].lower() == entry.get("md5", "").lower()
+                        if remote and remote.get("exists") and remote.get("size") in (None, item["size"]) and etag_ok:
+                            self.job["skipped"] += 1
+                            self.job["completed"] += 1
+                            continue
+                    self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    os.chmod(self.directory, 0o700)
+                    with tempfile.TemporaryDirectory(prefix="drive-file-", dir=self.directory) as tmp:
+                        snapshot_path = Path(tmp) / "document"
+                        hashes = await file_worker(snapshot, item, snapshot_path)
+                        self.job["status"] = "uploading"
+                        uploaded = await target.upload_file(item, snapshot_path, hashes)
+                        self.job["file_bytes"] = item["size"]
+                        self.job["status"] = "verifying"
+                        tracked[item["key"]] = {
+                            **hashes,
+                            "stamp": item["stamp"],
+                            "size": item["size"],
+                            "relative": item["relative"],
+                            "verified_at": local_now(),
+                        }
+                        self.job["uploaded" if uploaded else "skipped"] += 1
+                        self.job["completed"] += 1
+                        self.save()
+                except (DriveError, OSError) as exc:
+                    self.job["failed"] += 1
+                    if len(self.job["errors"]) < 30:
+                        self.job["errors"].append(
+                            {
+                                "file": item["relative"],
+                                "message": str(exc) if isinstance(exc, DriveError) else "本地文件无法读取或临时空间不足",
+                            }
+                        )
+                    self.save()
+        self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
+        if not self.job["failed"] and not sample:
+            bstate["last_success"] = self.job["finished_at"]
+            bstate.pop("auth_error", None)
+
     async def run(self, sample):
         try:
             files = await file_worker(inventory, self.settings, self.recordings, self.notes, dict(self.state["options"]))
@@ -664,6 +841,9 @@ class DriveBackup:
                         chosen.append(match)
                 files = (chosen + [x for x in candidates if x not in chosen])[:3]
             self.job.update(total=len(files), total_bytes=sum(x["size"] for x in files))
+            if self.active_backend != "google_drive":
+                await self._run_target_backup(self.active_backend, files, sample)
+                return
             account = self.state["accounts"][self.state["account_id"]]
             self.checked_folders = set()
             async with self.http() as client:
@@ -732,10 +912,16 @@ class DriveBackup:
 
     async def disconnect(self):
         self.require_idle()
-        self.state.pop("tokens", None)
-        self.state.pop("auth_error", None)
-        self.state.pop("account", None)
-        self.state.pop("account_id", None)
+        if self.active_backend == "google_drive":
+            self.state.pop("tokens", None)
+            self.state.pop("auth_error", None)
+            self.state.pop("account", None)
+            self.state.pop("account_id", None)
+        else:
+            bstate = self.state.get("backends", {}).get(self.active_backend)
+            if isinstance(bstate, dict):
+                bstate["config"] = {}
+                bstate.pop("auth_error", None)
         self.state["options"]["automatic"] = False
         self.save()
 
@@ -818,6 +1004,8 @@ def drive_backup_router(manager):
                     await manager.disconnect()
                 elif action == "preview":
                     return await manager.preview()
+                elif action == "test-connection":
+                    return await manager.test_connection()
                 elif action in {"start", "test"}:
                     return manager.start(sample=action == "test")
                 elif action == "stop":

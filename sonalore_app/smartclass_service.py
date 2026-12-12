@@ -323,7 +323,7 @@ app.include_router(replay_bridge_router(client, platform_lock))
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
 app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:8765", "http://localhost:8765"],
-                   allow_methods=["POST", "PUT"], allow_headers=["Content-Type", "X-SonaLore-Client", "X-QwenASR-Client"])
+                   allow_methods=["POST", "PUT", "DELETE"], allow_headers=["Content-Type", "X-SonaLore-Client", "X-QwenASR-Client"])
 
 
 @app.middleware("http")
@@ -399,10 +399,90 @@ async def service_stop_guard(action: str, request: Request):
 
 @app.get("/api/providers")
 async def get_providers():
+    active = options.get("provider_id", "njupt_smartclass")
     return {
         "providers": provider_registry.list_public_info(),
-        "active_provider": options.get("provider_id", "njupt_smartclass"),
+        "active_provider": active,
+        "default_provider": active,
         "import_modes": list(IMPORT_MODES),
+        "admin_providers": provider_registry.list_all_providers_admin(),
+    }
+
+
+@app.get("/api/providers/settings")
+async def get_provider_settings():
+    return {
+        "providers": provider_registry.list_all_providers_admin(),
+        "settings": provider_registry.get_settings(),
+        "plugins_dir": str(provider_registry.plugins_dir),
+        "import_modes": list(IMPORT_MODES),
+    }
+
+
+@app.put("/api/providers/settings")
+async def put_provider_settings(request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "无效的 JSON 请求体") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "设置内容必须为 JSON 对象")
+    try:
+        saved = provider_registry.save_settings(payload)
+    except (ValueError, ProviderError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "saved": True,
+        "settings": saved,
+        "providers": provider_registry.list_all_providers_admin(),
+    }
+
+
+@app.post("/api/providers/custom")
+async def upsert_custom_provider(request: Request):
+    try:
+        payload = await request.json()
+    except Exception as exc:
+        raise HTTPException(400, "无效的 JSON 请求体") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "自定义来源配置必须为 JSON 对象")
+    try:
+        provider_info = provider_registry.upsert_custom_provider(payload)
+    except (ValueError, ProviderError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return {
+        "saved": True,
+        "provider": provider_info,
+        "providers": provider_registry.list_all_providers_admin(),
+    }
+
+
+@app.delete("/api/providers/custom/{provider_id}")
+async def delete_custom_provider(provider_id: str):
+    try:
+        deleted = provider_registry.delete_custom_provider(provider_id)
+    except (ValueError, ProviderError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, f"未找到自定义课程来源：{provider_id}")
+    if options.get("provider_id") == provider_id:
+        options["provider_id"] = "njupt_smartclass"
+        private_json(STATE_DIR / "options.json", options)
+    return {
+        "deleted": True,
+        "provider_id": provider_id,
+        "providers": provider_registry.list_all_providers_admin(),
+    }
+
+
+@app.post("/api/providers/reload")
+async def reload_providers():
+    provider_registry.discover(force=True)
+    return {
+        "reloaded": True,
+        "providers": provider_registry.list_all_providers_admin(),
+        "settings": provider_registry.get_settings(),
+        "plugins_dir": str(provider_registry.plugins_dir),
     }
 
 
@@ -874,9 +954,17 @@ async def consume_stream(local, path, entry, **kwargs):
     return complete
 
 
-async def import_stream(local, group, config, entry):
+async def import_stream(local, group, config, entry, run_options: dict | None = None):
     """The decoder blocks only on durable upload, while the main server runs ASR."""
     headers = {"X-SonaLore-Client": "smartclass"}
+    active_options = run_options if run_options is not None else options
+    provider_id = str(
+        active_options.get("provider_id")
+        or group.get("provider_id")
+        or entry.get("provider_id")
+        or "njupt_smartclass"
+    )
+    source_meta: dict = {}
     store=getattr(app.state,'recording_store',None)
     cached=store.find(entry.get('record_id','')) if store else None
     saved=cached.metadata.get('course_stream',{}) if cached else {}
@@ -889,6 +977,25 @@ async def import_stream(local, group, config, entry):
         # pipeline. Completed input needs no fresh campus URL or download.
         sources=cached_sources
         complete_import_phase(entry,'download','完整音频已在本地，核对分片后继续')
+    elif provider_id != "njupt_smartclass":
+        update_import_phase(entry, "download", 1, "正在获取回放音轨地址")
+        provider = get_provider(provider_id)
+        if provider is None:
+            raise SmartClassError(f"未找到课程来源插件：{provider_id}")
+        try:
+            media_manifest = await asyncio.to_thread(provider.resolve_media, group, mode="audio_asr_plus_vga")
+        except ProviderError as exc:
+            raise SmartClassError(str(exc)) from exc
+        raw_tracks = media_manifest.audio_segments or media_manifest.video_segments
+        sources = [
+            seg.to_dict() if hasattr(seg, "to_dict") else dict(seg)
+            for seg in raw_tracks
+        ]
+        if not sources:
+            raise SmartClassError("当前课次没有可用的音频或视频轨道")
+        if media_manifest.source_meta:
+            source_meta.update(media_manifest.source_meta)
+        source_meta["provider_id"] = provider_id
     else:
         update_import_phase(entry, "download", 1, "正在获取回放音轨地址")
         async with platform_lock:
@@ -957,8 +1064,8 @@ async def import_stream(local, group, config, entry):
                          for s in previous.get("sources", []) if s.get("duration_seconds")}
             completed.update({(str(s["video_id"]), str(s["segment_id"])): s
                               for s in previous.get("completed_sources", [])})
-            private_json(source_path, {**previous,
-                "title": group["title"], "periods": group["periods"],
+            private_json(source_path, {**previous, **source_meta,
+                "title": group["title"], "periods": group.get("periods", []),
                 "sources": [{k:v for k,v in source.items() if k != "url"} for source in sources],
                 "completed_sources": list(completed.values()),
             })
@@ -1107,10 +1214,32 @@ async def import_vga(group, complete, category, entry):
             if not asset:
                 update_import_phase(entry, 'vga', 0, f'本地课件约覆盖 {ratio:.0%}，正在读取课堂投屏轨道')
                 save_imports()
-                async with platform_lock:
+                provider_id = str(
+                    options.get('provider_id')
+                    or group.get('provider_id')
+                    or entry.get('provider_id')
+                    or manifest.get('provider_id')
+                    or 'njupt_smartclass'
+                )
+                if provider_id != 'njupt_smartclass':
                     if stop_event.is_set():
                         raise SmartClassError('VGA 提取已暂停，可继续队列重试')
-                    sources = await asyncio.to_thread(client.vga_sources, group)
+                    provider = get_provider(provider_id)
+                    if provider is None:
+                        raise SmartClassError(f'未找到课程来源插件：{provider_id}')
+                    try:
+                        media_manifest = await asyncio.to_thread(provider.resolve_media, group, mode='audio_asr_plus_vga')
+                    except ProviderError as exc:
+                        raise SmartClassError(str(exc)) from exc
+                    sources = [
+                        seg.to_dict() if hasattr(seg, 'to_dict') else dict(seg)
+                        for seg in (media_manifest.video_segments or [])
+                    ]
+                else:
+                    async with platform_lock:
+                        if stop_event.is_set():
+                            raise SmartClassError('VGA 提取已暂停，可继续队列重试')
+                        sources = await asyncio.to_thread(client.vga_sources, group)
                 if not sources:
                     raise SmartClassError('此回放没有 VGA 轨道')
                 entry['message'] = '正在从 VGA 提取课堂课件'
@@ -1309,10 +1438,13 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
 
 async def import_group(group: dict, run_options: dict | None = None):
     options = run_options if run_options is not None else globals()["options"]
+    provider_id = str(options.get("provider_id") or group.get("provider_id") or "njupt_smartclass")
     import_mode = str(options.get("import_mode") or group.get("import_mode") or "audio_asr_plus_vga")
     vga_enabled = options.get('vga_extract', True)
     ident = group["id"]
     entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
+    if provider_id != "njupt_smartclass":
+        entry["provider_id"] = provider_id
     entry.update(state="running", message="准备回放", progress=0, video_ids=video_ids(group))
     begin_import_progress(entry, options)
     save_imports()
@@ -1346,7 +1478,7 @@ async def import_group(group: dict, run_options: dict | None = None):
         entry["category"] = category
         profile = library.get("category_profiles", {}).get(category, {})
         config = {"title": group["title"], "category": category, "language": "", "translation": "off",
-                  "course_time": {'start': group['start'], 'end': group['stop']},
+                  "course_time": {'start': group.get('start', ''), 'end': group.get('stop', '')},
                   "generate_summary": options.get("generate_summary", True),
                   "ai_correction": options.get("ai_correction", True), "context": profile.get("asr_prompt", group["course_name"]),
                   "terminology": profile.get("terminology", []), "asr_params": profile.get("asr_params", {}),
@@ -1380,8 +1512,26 @@ async def import_group(group: dict, run_options: dict | None = None):
                 directory.mkdir(parents=True, exist_ok=True)
                 if shutil.disk_usage(directory).free < 1024**3:
                     raise SmartClassError("磁盘剩余空间不足 1 GB，请先清理空间")
-                async with platform_lock:
-                    sources = await asyncio.to_thread(client.audio_sources, group)
+                fallback_meta: dict = {}
+                if provider_id != "njupt_smartclass":
+                    provider = get_provider(provider_id)
+                    if provider is None:
+                        raise SmartClassError(f"未找到课程来源插件：{provider_id}")
+                    try:
+                        media_manifest = await asyncio.to_thread(provider.resolve_media, group, mode="audio_asr_plus_vga")
+                    except ProviderError as exc:
+                        raise SmartClassError(str(exc)) from exc
+                    raw_tracks = media_manifest.audio_segments or media_manifest.video_segments
+                    sources = [
+                        seg.to_dict() if hasattr(seg, "to_dict") else dict(seg)
+                        for seg in raw_tracks
+                    ]
+                    if media_manifest.source_meta:
+                        fallback_meta.update(media_manifest.source_meta)
+                    fallback_meta["provider_id"] = provider_id
+                else:
+                    async with platform_lock:
+                        sources = await asyncio.to_thread(client.audio_sources, group)
                 def progress(part, seconds, duration):
                     value = 100 * (part + min(1, seconds / max(duration, 1))) / len(sources)
                     detail = f"第 {part + 1}/{len(sources)} 节 · 已获取 {seconds / 60:.1f} 分钟"
@@ -1389,7 +1539,7 @@ async def import_group(group: dict, run_options: dict | None = None):
                     update_import_phase(entry, "download", value, detail)
                     status["message"] = f"{group['title']}：{entry['message']}"
                 manifest = await asyncio.to_thread(extract_audio, sources, audio_path, progress, stop_event)
-                private_json(manifest_path, {"title": group["title"], "periods": group["periods"], "sources": manifest})
+                private_json(manifest_path, {**fallback_meta, "title": group["title"], "periods": group.get("periods", []), "sources": manifest})
             complete_import_phase(entry, "download", "回放音频已获取并合并")
             update_import_phase(entry, "asr", 1, "音频已就绪，正在启动本地转写")
             entry.update(message="音频拼接完成，正在文件转写")

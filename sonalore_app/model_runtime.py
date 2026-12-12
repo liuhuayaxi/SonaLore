@@ -99,6 +99,8 @@ def model_worker_main(model_path: str, requests: Any, results: Any, backend: str
 class ModelManager:
     def __init__(self, model_path: Path) -> None:
         self.model_path = model_path
+        self.custom_model_path: Path | None = None
+        self._http_transport: Any = None
         self.worker: Any | None = None
         self.request_queue: Any | None = None
         self.result_queue: Any | None = None
@@ -127,14 +129,35 @@ class ModelManager:
         pending = asyncio.create_task(asyncio.to_thread(operation))
         await await_owned_task(pending)
 
+    @property
+    def effective_model_path(self) -> Path:
+        custom = getattr(self, "custom_model_path", None)
+        if custom is not None:
+            return Path(custom).expanduser()
+        from .asr_providers import get_configured_local_model_path
+        configured = get_configured_local_model_path()
+        if configured is not None:
+            return configured
+        return getattr(self, "model_path", Path("."))
+
     async def load(self, force_local: bool = False, inference_config=None) -> None:
         self.cancel_unload()
+        if not force_local:
+            from .asr_providers import active_model_label, get_asr_settings
+            asr_cfg = get_asr_settings()
+            if asr_cfg.get("provider") in ("openai_api", "custom_api"):
+                model_label = active_model_label(asr_cfg)
+                self.load_seconds = 0.0
+                self.status = "ready"
+                self.detail = f"在线语音转写已就绪 · {model_label}"
+                return
         async with self.load_lock:
             if self.worker is not None and self.worker.is_alive():
                 if getattr(self, '_retained_unready_worker', False):
                     raise RuntimeError("模型尚未加载成功且原子进程未退出，请先释放该进程后重试")
                 self.schedule_unload()
                 return
+            target_model_path = self.effective_model_path
             self.status = "loading"
             self.detail = "正在按需加载 Qwen3-ASR-1.7B…"
             started = time.monotonic()
@@ -145,9 +168,9 @@ class ModelManager:
                 load_completed = True
                 self._retained_unready_worker = False
             try:
-                if not self.model_path.exists():
+                if not target_model_path.exists():
                     from .model_setup import prepare_command
-                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 {prepare_command()}")
+                    raise FileNotFoundError(f"模型目录不存在：{target_model_path}；请运行 {prepare_command()}")
                 await self._worker_thread(start_worker)
                 self.load_seconds = round(time.monotonic() - started, 1)
                 self.status = "ready"
@@ -182,7 +205,7 @@ class ModelManager:
         self.result_queue = context.Queue(maxsize=2)
         self.worker = context.Process(
             target=model_worker_main,
-            args=(str(self.model_path), self.request_queue, self.result_queue, self.backend),
+            args=(str(self.effective_model_path), self.request_queue, self.result_queue, self.backend),
             daemon=True,
             name=f"sonalore-{self.backend}-worker",
         )
@@ -385,8 +408,48 @@ class ModelManager:
 
     async def transcribe(self, audio, language, context, max_tokens=384, asr_params=None,
                          timeout_seconds=180.0, priority=10, metrics=None, is_current=None, inference_config=None, operation_dir=None,
-                         on_provider=None):
+                         on_provider=None, transport=None):
+        from .asr_providers import get_asr_settings, public_settings_snapshot
         from .inference_providers import local_settings
+        asr_cfg = get_asr_settings()
+        provider = asr_cfg.get("provider", "local")
+        if provider in ("openai_api", "custom_api"):
+            if on_provider is not None:
+                on_provider({'provider': provider, 'state': 'running', 'fallback': False})
+            try:
+                return await self._transcribe_online(
+                    audio, language, context, timeout_seconds=timeout_seconds,
+                    priority=priority, metrics=metrics, is_current=is_current,
+                    asr_cfg=asr_cfg, transport=transport,
+                )
+            except Exception as exc:
+                if not asr_cfg.get("fallback_to_local"):
+                    raise
+                if on_provider is not None:
+                    on_provider({'provider': 'local', 'state': 'running', 'fallback': True})
+                result = await self._transcribe_local(
+                    audio, language, context, max_tokens, asr_params, timeout_seconds, priority, metrics, is_current,
+                )
+                if metrics is not None:
+                    from .model_setup import BACKENDS
+                    backend = getattr(self, "backend", "mlx")
+                    info = BACKENDS[backend]
+                    eff_path = self.effective_model_path
+                    base_path = getattr(self, "model_path", eff_path)
+                    model_name = eff_path.name if eff_path != base_path else info['model']
+                    metrics.update(
+                        provider='local',
+                        fallback=True,
+                        primary_provider=provider,
+                        fallback_error=str(exc),
+                        config_snapshot=public_settings_snapshot(asr_cfg),
+                        model=model_name,
+                        dtype=self.dtype,
+                        device=getattr(self, "device", info['device']) if backend == 'cuda' else info['device'],
+                        gpu_verification='unknown',
+                    )
+                return result
+
         if on_provider is not None:
             on_provider({'provider': 'local', 'state': 'running', 'fallback': False})
         result = await self._transcribe_local(
@@ -394,12 +457,86 @@ class ModelManager:
         )
         if metrics is not None:
             from .model_setup import BACKENDS
-            info = BACKENDS[self.backend]
+            backend = getattr(self, "backend", "mlx")
+            info = BACKENDS[backend]
+            eff_path = self.effective_model_path
+            base_path = getattr(self, "model_path", eff_path)
+            model_name = eff_path.name if eff_path != base_path else info['model']
             metrics.update(provider='local', fallback=False, config_snapshot=local_settings(),
-                model=info['model'], dtype=self.dtype,
-                device=self.device if self.backend == 'cuda' else info['device'],
+                model=model_name, dtype=self.dtype,
+                device=getattr(self, "device", info['device']) if backend == 'cuda' else info['device'],
                 gpu_verification='unknown')
         return result
+
+    async def _transcribe_online(
+        self,
+        audio: np.ndarray,
+        language: str | None,
+        context: str,
+        timeout_seconds: float = 180.0,
+        priority: int = 10,
+        metrics: dict | None = None,
+        is_current: Any = None,
+        asr_cfg: dict | None = None,
+        transport: Any = None,
+    ) -> tuple[str, str, float]:
+        from .asr_providers import get_asr_settings, public_settings_snapshot, transcribe_online
+        cfg = asr_cfg if isinstance(asr_cfg, dict) else get_asr_settings()
+        provider = cfg.get("provider", "openai_api")
+        self.active_jobs = getattr(self, "active_jobs", 0) + 1
+        if hasattr(self, "cancel_unload"):
+            self.cancel_unload()
+        try:
+            audio_np = np.asarray(audio, dtype=np.float32)
+            duration_seconds = len(audio_np) / SAMPLE_RATE
+            started = time.monotonic()
+            if priority < 10:
+                self.last_realtime = time.monotonic()
+            scheduler = getattr(self, "scheduler", None)
+            if scheduler is None:
+                scheduler = PriorityGate()
+                self.scheduler = scheduler
+            async with scheduler.slot(priority):
+                acquired = time.monotonic()
+                if is_current is not None and not is_current():
+                    return "", "", 0.0
+                infer_started = time.monotonic()
+                eff_transport = transport if transport is not None else getattr(self, "_http_transport", None)
+                text, detected, online_meta = await transcribe_online(
+                    audio_np,
+                    language,
+                    context,
+                    settings=cfg,
+                    timeout_seconds=timeout_seconds,
+                    transport=eff_transport,
+                )
+                measured = {
+                    "kind": "realtime" if priority < 10 else "background",
+                    "audio_seconds": round(duration_seconds, 3),
+                    "queue_seconds": round(acquired - started, 3),
+                    "load_seconds": 0.0,
+                    "inference_seconds": round(time.monotonic() - infer_started, 3),
+                }
+                if hasattr(self, "measurements") and self.measurements is not None:
+                    self.measurements.append(measured)
+                if metrics is not None:
+                    metrics.update(measured)
+                    metrics.update(
+                        provider=provider,
+                        fallback=False,
+                        config_snapshot=public_settings_snapshot(cfg),
+                        model=online_meta["model"],
+                        dtype="api",
+                        device=online_meta.get("device", "云端语音转写 API"),
+                        gpu_verification="cloud_api",
+                    )
+                self.status = "ready"
+                self.detail = f"在线语音转写已就绪 · {online_meta['model']}"
+            return text, detected, round(time.monotonic() - started, 2)
+        finally:
+            self.active_jobs = max(0, getattr(self, "active_jobs", 1) - 1)
+            if hasattr(self, "schedule_unload"):
+                self.schedule_unload()
 
     async def _transcribe_local(
         self,

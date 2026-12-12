@@ -21,8 +21,8 @@ MAX_DOCUMENT = 256 * 1024**2
 BUFFER = 1024**2
 # Device state, executable paths, outstanding tasks and accounts are never activated by a ZIP.
 PREFERENCES = {"ai-settings.json", "knowledge-settings.json", "intelligence-settings.json",
-               "ideashell-preferences.json", "mineru-settings.json", "ai-provider-secrets.json",
-               "intelligence-secrets.json"}
+               "ideashell-preferences.json", "mineru-settings.json", "asr-settings.json",
+               "ai-provider-secrets.json", "intelligence-secrets.json", "asr-secrets.json"}
 
 
 def parts(name):
