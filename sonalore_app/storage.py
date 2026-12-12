@@ -20,6 +20,7 @@ from .lazy import lazy_module
 from .paths import data_path, DATA_ROOT, PRIVATE_ROOT
 from .durable import atomic_json
 from .platform_support import exclusive_lock
+from .recording_catalog import file_stamp
 from .settings_recovery import read_settings, save_settings
 from .library_layout import (HOMEWORK, AI_NOTES, RECORDINGS, COURSE_PROFILE, MATERIALS_MARKER,
                              SHARED_LAYOUT, default_library_root, program_library_root, manifest_time,
@@ -1206,13 +1207,15 @@ class RecordingStore:
             nonlocal read_cache
             retained={};size=0
             for path,cached in sorted(read_cache.items(),key=lambda pair:str(pair[1][1].metadata.get('updated_at') or ''),reverse=True):
-                cost=sum(stamp[1] for stamp in cached[0] if stamp is not None)
+                cost = sum(stamp[-1] for stamp in cached[0] if stamp is not None)
                 if cached[1] is self.active or (len(retained)<4 and size+cost<=8*1024*1024):
                     retained[path]=cached;size+=cost
             read_cache=retained
         for meta_path in self._metadata_paths():
             try:
-                stamp = tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else None for p in (meta_path, meta_path.parent / "transcript.json"))
+                # A Finder restore preserves size and mtime but replaces a virtual
+                # document with a real file. Compare file identities as the catalog does.
+                stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
                 cached = read_cache.get(meta_path)
                 record = cached[1] if cached and cached[0] == stamp else RecordingRecord.load(meta_path.parent)
                 record.complete_material_only_note()

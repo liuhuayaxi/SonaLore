@@ -317,3 +317,17 @@ class DatabaseIntegrityTests(unittest.TestCase):
         row = self.db._connect().execute("SELECT raw_bytes FROM kv_documents WHERE doc_path=?",
                                          (str(self.meta),)).fetchone()
         self.assertEqual(json.loads(row[0]), self.session)
+
+    def test_immediate_finder_restore_bypasses_warm_cache_even_with_identical_mtime(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        chat = self.folder / "classroom-chat.json"
+        atomic_json(chat, {"history": []})
+        with patch.object(storage, "TRASH_ROOT", self.root / "trash"), \
+                patch.object(storage.app_settings, "known_roots", [str(self.library)]):
+            store = storage.RecordingStore()
+            self.assertIn(self.meta, store._read_cache)
+            target = store.delete(self.session["id"])
+            database._RAW_OS_RENAME(target, self.folder)
+            store.refresh()
+        self.assertTrue(self.db.contains_key(str(chat)))
+        self.assertFalse(database._raw_is_file(self.meta))
