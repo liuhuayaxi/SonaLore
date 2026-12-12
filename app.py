@@ -240,6 +240,8 @@ from sonalore_app.knowledge.coordinator import KnowledgeCoordinator
 knowledge_coordinator = KnowledgeCoordinator(knowledge_service)
 app.include_router(knowledge_router(knowledge_service))
 app.include_router(knowledge_config_router(knowledge_service))
+from sonalore_app.asr_providers import asr_settings_router, get_asr_settings
+app.include_router(asr_settings_router(model_manager))
 from sonalore_app.transcription_assist.routes import transcription_assist_router
 app.include_router(transcription_assist_router(recording_store,
     require_available=lambda ident:require_recording_available(ident)))
@@ -1993,8 +1995,8 @@ async def health() -> dict[str, Any]:
         "load_seconds": model_manager.load_seconds,
         "performance": model_manager.performance(),
         "model": f"Qwen3-ASR-1.7B {model_manager.precision} ({model_manager.backend.upper()})",
-        "model_path": str(MODEL_PATH),
-        "asr_provider": "local",
+        "model_path": str(model_manager.effective_model_path),
+        "asr_provider": get_asr_settings().get("provider", "local"),
         "local_model_loaded": worker_pid is not None,
         "asr_worker_pid": worker_pid,
         "idle_release_seconds": model_manager.idle_release_seconds,

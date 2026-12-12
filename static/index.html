@@ -33,6 +33,8 @@
 <link rel="stylesheet" href="/static/note-versions.css?v=5">
     <link rel="stylesheet" href="/static/recovery.css?v=1" />
     <script type="module" src="/static/js/recovery.js?v=1"></script>
+    <script type="module" src="/static/js/asr-settings.js?v=1"></script>
+    <script type="module" src="/static/js/provider-plugins.js?v=1"></script>
 </head>
   <body class="workbench-page">
     <header class="app-header">
@@ -455,6 +457,7 @@
             <div class="settings-group-heading"><b>Google Drive 备份</b></div>
             <div class="settings-group-grid">
               <p id="driveBackupAccount" class="setting-hint wide" role="status">正在读取云盘连接状态…</p>
+              <label class="wide"><span>备份目标类型</span><select id="driveBackendSelect" class="field-select"><option value="google_drive">Google Drive 云盘</option><option value="webdav">WebDAV 云盘（坚果云 / Nextcloud / 群晖 / OpenList）</option><option value="s3">S3 兼容存储（Cloudflare R2 / 阿里云 OSS / 腾讯云 COS / MinIO）</option><option value="local_dir">本地目录 / 外置硬盘 / NAS 同步盘</option></select></label>
               <label class="settings-checkbox"><span>资料库中的 PDF</span><input id="driveOption-pdf" type="checkbox" checked /></label>
               <label class="settings-checkbox"><span>原始转写、修正文本和时间轴</span><input id="driveOption-transcripts" type="checkbox" checked /></label>
               <label class="settings-checkbox"><span>课堂笔记和 AI 总结</span><input id="driveOption-notes" type="checkbox" /></label>
@@ -477,14 +480,38 @@
               <details id="driveBackupSetup" class="settings-advanced wide">
                 <summary>账号与连接</summary>
                 <div class="settings-group-grid single-column">
-                  <div class="inline-setting wide">
-                    <button id="driveBackupConnect" class="mini-button" type="button" data-drive-action="connect">连接 Google 账号</button>
-                    <a id="driveBackupAuthLink" class="mini-button hidden" target="_blank" rel="noopener noreferrer">打开 Google 授权页</a>
-                    <button id="driveBackupCancelAuth" class="mini-button hidden" type="button" data-drive-action="cancel-auth">取消授权</button>
-                    <button class="mini-button" type="button" data-drive-action="disconnect">断开连接</button>
+                  <div class="settings-group-grid single-column" data-drive-backend-section="google_drive">
+                    <div class="inline-setting wide">
+                      <button id="driveBackupConnect" class="mini-button" type="button" data-drive-action="connect">连接 Google 账号</button>
+                      <a id="driveBackupAuthLink" class="mini-button hidden" target="_blank" rel="noopener noreferrer">打开 Google 授权页</a>
+                      <button id="driveBackupCancelAuth" class="mini-button hidden" type="button" data-drive-action="cancel-auth">取消授权</button>
+                      <button class="mini-button" type="button" data-drive-action="disconnect">断开连接</button>
+                    </div>
+                    <p class="setting-hint">已连接的账号会自动刷新授权。如需更换客户端配置，可导入 Google Cloud 的桌面应用 OAuth JSON 后保存。<a href="https://developers.google.com/workspace/drive/api/quickstart/python" target="_blank" rel="noopener noreferrer">配置说明</a></p>
+                    <label class="wide"><span>导入客户端配置</span><input id="driveBackupCredentials" type="file" accept=".json,application/json" /></label>
                   </div>
-                  <p class="setting-hint">已连接的账号会自动刷新授权。如需更换客户端配置，可导入 Google Cloud 的桌面应用 OAuth JSON 后保存。<a href="https://developers.google.com/workspace/drive/api/quickstart/python" target="_blank" rel="noopener noreferrer">配置说明</a></p>
-                  <label class="wide"><span>导入客户端配置</span><input id="driveBackupCredentials" type="file" accept=".json,application/json" /></label>
+                  <div class="settings-group-grid hidden" data-drive-backend-section="webdav">
+                    <label class="wide"><span>WebDAV 服务器地址</span><input id="driveWebdavUrl" type="url" placeholder="https://dav.jianguoyun.com/dav/" autocomplete="off" /></label>
+                    <label><span>用户名</span><input id="driveWebdavUsername" type="text" placeholder="账号或邮箱" autocomplete="off" /></label>
+                    <label><span>密码 / 应用密码</span><input id="driveWebdavPassword" type="password" placeholder="WebDAV 密码" autocomplete="off" /></label>
+                    <label class="wide"><span>远端根目录</span><input id="driveWebdavRoot" type="text" value="SonaLore备份" placeholder="SonaLore备份" autocomplete="off" /></label>
+                  </div>
+                  <div class="settings-group-grid hidden" data-drive-backend-section="s3">
+                    <label class="wide"><span>S3 Endpoint 地址</span><input id="driveS3Endpoint" type="url" placeholder="https://<account>.r2.cloudflarestorage.com" autocomplete="off" /></label>
+                    <label><span>区域 (Region)</span><input id="driveS3Region" type="text" value="auto" placeholder="auto 或 us-east-1" autocomplete="off" /></label>
+                    <label><span>存储桶 (Bucket)</span><input id="driveS3Bucket" type="text" placeholder="sonalore-backup" autocomplete="off" /></label>
+                    <label><span>Access Key ID</span><input id="driveS3AccessKey" type="text" placeholder="Access Key ID" autocomplete="off" /></label>
+                    <label><span>Secret Access Key</span><input id="driveS3SecretKey" type="password" placeholder="Secret Access Key" autocomplete="off" /></label>
+                    <label><span>目录前缀 (Prefix)</span><input id="driveS3Prefix" type="text" value="SonaLore备份" placeholder="SonaLore备份" autocomplete="off" /></label>
+                    <label class="settings-checkbox"><span>使用 Path Style 访问（MinIO / 自建 S3 常用）</span><input id="driveS3PathStyle" type="checkbox" /></label>
+                  </div>
+                  <div class="settings-group-grid single-column hidden" data-drive-backend-section="local_dir">
+                    <label class="wide"><span>目标备份目录（绝对路径）</span><input id="driveLocalTargetDir" type="text" placeholder="/Volumes/Backup/SonaLore备份" autocomplete="off" /></label>
+                    <small class="setting-hint">支持外置硬盘、NAS 挂载盘、iCloud / OneDrive / Syncthing 本地同步目录（需在课程资料库目录之外）。</small>
+                  </div>
+                  <div class="inline-setting wide">
+                    <button id="driveBackupTestConn" class="mini-button" type="button" data-drive-action="test-connection">测试连接</button>
+                  </div>
                 </div>
               </details>
             </div>
@@ -839,6 +866,81 @@
             </div>
           </section>
 
+          <section class="settings-group wide" id="asrProviderSettings" data-settings-page="recording" aria-label="语音转写引擎与在线 API">
+            <div class="settings-group-heading">
+              <b>语音转写引擎与在线 API</b>
+            </div>
+            <div class="settings-group-grid">
+              <label class="wide">
+                <span>语音转写引擎</span>
+                <select id="asrProviderType" class="field-select">
+                  <option value="local">本地 Qwen3-ASR 模型（默认离线转写）</option>
+                  <option value="openai_api">在线 OpenAI 兼容语音转写 API（Whisper / GPT-4o / SenseVoice / Groq 等）</option>
+                  <option value="custom_api">自定义语音转写 Webhook / 插件接口</option>
+                </select>
+              </label>
+              <div class="settings-group-grid wide" data-asr-section="local">
+                <label class="wide">
+                  <span>自定义本地模型目录（可选）</span>
+                  <input id="asrLocalModelPath" type="text" placeholder="留空使用默认 Qwen3-ASR 模型路径" autocomplete="off" />
+                </label>
+              </div>
+              <div class="settings-group-grid wide hidden" data-asr-section="openai_api">
+                <label class="wide">
+                  <span>服务商预设快速填充</span>
+                  <select id="asrOpenaiPreset" class="field-select">
+                    <option value="">-- 选择常用服务商预设 --</option>
+                    <option value="openai_gpt4o_mini_transcribe">OpenAI GPT-4o Mini Transcribe</option>
+                    <option value="openai_gpt4o_transcribe">OpenAI GPT-4o Transcribe</option>
+                    <option value="openai_whisper_1">OpenAI Whisper-1</option>
+                    <option value="siliconflow_sensevoice">SiliconFlow SenseVoiceSmall</option>
+                    <option value="dashscope_paraformer">DashScope / 百炼语音转写</option>
+                    <option value="groq_whisper">Groq Whisper Large v3 Turbo</option>
+                  </select>
+                </label>
+                <label class="wide">
+                  <span>Base URL</span>
+                  <input id="asrOpenaiBaseUrl" type="url" value="https://api.openai.com/v1" placeholder="https://api.openai.com/v1" autocomplete="off" />
+                </label>
+                <label>
+                  <span>模型名称 (Model)</span>
+                  <input id="asrOpenaiModel" type="text" value="gpt-4o-mini-transcribe" placeholder="gpt-4o-mini-transcribe 或 whisper-1" autocomplete="off" />
+                </label>
+                <label>
+                  <span>API Key <small id="asrOpenaiKeyHint"></small></span>
+                  <input id="asrOpenaiApiKey" type="password" placeholder="输入 API Key" autocomplete="off" />
+                </label>
+              </div>
+              <div class="settings-group-grid wide hidden" data-asr-section="custom_api">
+                <label class="wide">
+                  <span>自定义接口地址 (Endpoint)</span>
+                  <input id="asrCustomEndpoint" type="url" placeholder="http://127.0.0.1:9000/asr" autocomplete="off" />
+                </label>
+                <label>
+                  <span>模型标识 (Model，可选)</span>
+                  <input id="asrCustomModel" type="text" placeholder="custom-asr" autocomplete="off" />
+                </label>
+                <label>
+                  <span>鉴权请求头 (Auth Header)</span>
+                  <input id="asrCustomAuthHeader" type="text" value="Authorization" placeholder="Authorization" autocomplete="off" />
+                </label>
+                <label class="wide">
+                  <span>API Key / Token <small id="asrCustomKeyHint"></small></span>
+                  <input id="asrCustomApiKey" type="password" placeholder="可选鉴权密钥" autocomplete="off" />
+                </label>
+              </div>
+              <label class="settings-checkbox wide">
+                <span>在线 API 失败时自动回退到本地模型</span>
+                <input id="asrFallbackToLocal" type="checkbox" />
+              </label>
+              <div class="inline-setting wide">
+                <button id="saveAsrSettings" class="mini-button primary-mini-button" type="button">保存语音转写设置</button>
+                <button id="testAsrSettings" class="mini-button" type="button">测试转写接口</button>
+              </div>
+              <p id="asrSettingsStatus" class="setting-hint wide" role="status" aria-live="polite"></p>
+            </div>
+          </section>
+
           <section class="settings-group wide settings-config-management" data-settings-page="library">
             <div class="settings-group-heading">
               <b>本机保存</b>
@@ -878,6 +980,66 @@
                 <button id="connectIdeashell" class="mini-button primary-mini-button" type="button">连接 IdeaShell</button>
               </div>
               <label class="wide toggle-row"><span><b id="ideashellEditAutoPushLabel">编辑后自动推送到闪念贝壳（停手 30 分钟）</b><small>修改正文、名称、分类或章节后，停止编辑满这段时间再推送一次；手动推送会取消等待。</small></span><input id="ideashellEditAutoPush" type="checkbox" checked /><span class="toggle" aria-hidden="true"></span></label>
+            </div>
+          </section>
+
+          <section class="settings-group wide" id="coursePluginsSettings" data-settings-page="connections" aria-label="课程回放与视频来源插件">
+            <div class="settings-group-heading">
+              <b>课程回放与视频来源插件</b>
+            </div>
+            <div class="settings-group-grid single-column">
+              <p class="setting-hint wide">管理回放导入支持的学校平台与视频网站插件，可调整启用状态、显示顺序与默认导入模式（如无语音课程视频直提课件）。</p>
+              <div id="coursePluginsList" class="wide"></div>
+              <div class="inline-setting wide">
+                <button id="saveCoursePlugins" class="mini-button primary-mini-button" type="button">保存插件开关与顺序</button>
+                <button id="reloadCoursePlugins" class="mini-button" type="button">重新扫描插件目录</button>
+              </div>
+              <details class="settings-advanced wide" id="addCustomProviderPanel">
+                <summary><b>+ 添加自定义视频/课程网站来源</b>（无需改代码，支持直链 MP4 / 外部转码命令 / Webhook）</summary>
+                <div class="settings-group-grid">
+                  <label>
+                    <span>来源名称</span>
+                    <input id="customProviderName" type="text" placeholder="MOOC / 校园录播 / 自定义网站" autocomplete="off" />
+                  </label>
+                  <label>
+                    <span>来源 ID（可选，英文/数字/下划线）</span>
+                    <input id="customProviderId" type="text" placeholder="例如 custom_mooc" autocomplete="off" />
+                  </label>
+                  <label>
+                    <span>默认导入模式</span>
+                    <select id="customProviderMode" class="field-select">
+                      <option value="video_direct_no_asr" selected>视频直提课件与板书（无语音 / 免转写）</option>
+                      <option value="audio_asr_plus_vga">音频转写 + 视频画面提取 + AI 笔记</option>
+                      <option value="slides_only">仅提取画面 PDF</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span>解析方式</span>
+                    <select id="customProviderResolver" class="field-select">
+                      <option value="direct_media">直链媒体（直接输入 MP4 / M3U8 / 音视频链接或本地文件）</option>
+                      <option value="command">外部解析命令（如 yt-dlp -g {url} 或自定义脚本输出 MP4 路径/JSON）</option>
+                      <option value="webhook">外部 HTTP 解析服务（请求返回 MP4 地址与分 P 列表）</option>
+                    </select>
+                  </label>
+                  <label class="wide">
+                    <span>外部解析命令 / Webhook 地址（直链模式可留空）</span>
+                    <input id="customProviderTarget" type="text" placeholder="例如：yt-dlp -g {url} 或 http://127.0.0.1:9100/resolve" autocomplete="off" />
+                  </label>
+                  <label class="wide">
+                    <span>自定义请求头 Headers（JSON，可选）</span>
+                    <input id="customProviderHeaders" type="text" placeholder='{"Referer": "https://example.edu.cn/"}' autocomplete="off" />
+                  </label>
+                  <label class="wide">
+                    <span>站点 Cookie（可选，保存在本机私有凭证中）</span>
+                    <input id="customProviderCookie" type="password" placeholder="SESSION=...; token=..." autocomplete="off" />
+                  </label>
+                  <div class="inline-setting wide">
+                    <button id="addCustomProviderBtn" class="mini-button primary-mini-button" type="button">保存自定义来源</button>
+                  </div>
+                </div>
+              </details>
+              <small id="coursePluginsDirHint" class="setting-hint wide"></small>
+              <p id="coursePluginsStatus" class="setting-hint wide" role="status" aria-live="polite"></p>
             </div>
           </section>
         </form>
