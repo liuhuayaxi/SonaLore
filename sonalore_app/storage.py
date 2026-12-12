@@ -19,6 +19,7 @@ from .lazy import lazy_module
 
 from .paths import data_path, DATA_ROOT, PRIVATE_ROOT
 from .durable import atomic_json
+from . import portable
 from .platform_support import exclusive_lock
 from .recording_catalog import file_stamp
 from .settings_recovery import read_settings, save_settings
@@ -45,7 +46,7 @@ ROOT = Path(__file__).resolve().parent.parent
 LEGACY_RECORDINGS_DIR = Path(os.getenv("SONALORE_LEGACY_RECORDINGS_DIR", data_path("recordings", ROOT / "recordings")))
 LEGACY_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_PATH = Path(os.getenv("SONALORE_SETTINGS_PATH", data_path("app-settings.json", ROOT / "app-settings.json")))
-DEFAULT_STORAGE_ROOT = Path(os.getenv("SONALORE_STORAGE_ROOT") or default_library_root(ROOT))
+DEFAULT_STORAGE_ROOT = Path(os.getenv("SONALORE_STORAGE_ROOT") or data_path("library", default_library_root(ROOT)))
 TRASH_ROOT = data_path("trash", Path.home() / ".Trash" / "SonaLore-课堂录音")
 
 
@@ -96,6 +97,7 @@ class AppSettings:
         self.categories: list[str] = ["未分类"]
         self.known_roots: list[str] = []
         self.category_profiles: dict[str, dict[str, Any]] = {}
+        self.library_id = ""
         self.library_layout = "legacy"
         self.terminology_seed_version = 0
         self.load()
@@ -104,7 +106,9 @@ class AppSettings:
         try:
             payload = read_settings(SETTINGS_PATH)
         except FileNotFoundError:
-            payload = {}
+            from .database import get_db
+            payload = portable.import_catalog(DEFAULT_STORAGE_ROOT.expanduser().resolve(), get_db(), SETTINGS_PATH)
+        self.library_id = str(payload.get("library_id") or "")
         self.library_layout = str(payload.get("library_layout") or "legacy")
         try:
             self.terminology_seed_version = int(payload.get("terminology_seed_version") or 0)
@@ -118,8 +122,9 @@ class AppSettings:
         self.storage_root = root.resolve()
         # Only a fresh, dedicated program library opts into the Finder layout.
         # Explicit roots and older installations retain their original layout.
-        if (not payload and not DATA_ROOT and not os.getenv("SONALORE_STORAGE_ROOT")
-                and self.storage_root == ROOT / "library"
+        if (not payload and (not DATA_ROOT or os.getenv("SONALORE_PACKAGED") == "1")
+                and not os.getenv("SONALORE_STORAGE_ROOT")
+                and self.storage_root == (DATA_ROOT or ROOT) / "library"
                 and (not self.storage_root.exists() or not any(self.storage_root.iterdir()))):
             self.library_layout = SHARED_LAYOUT
         raw_categories = payload.get("categories")
@@ -240,6 +245,7 @@ class AppSettings:
         root.mkdir(parents=True, exist_ok=True)
         if not os.access(root, os.W_OK):
             raise ValueError("保存位置不可写")
+        self.library_id = portable.read_id(root)
         self.storage_root = root
         self.add_known_root(root)
         self.save()
@@ -257,6 +263,9 @@ class AppSettings:
                 "migrated_files": 0,
                 "skipped": [],
             }
+        target_id = portable.read_id(root)
+        if target_id and target_id != getattr(self, "library_id", ""):
+            raise ValueError("目标是另一个资料库，请选择空文件夹")
         if shared(self):
             if root.is_relative_to(source) or source.is_relative_to(root):
                 raise ValueError('同步文件夹不能迁移到自身的上级或子目录')
@@ -384,8 +393,10 @@ class AppSettings:
         }
 
     def save(self) -> None:
+        self.library_id = portable.ensure_id(self.storage_root, getattr(self, "library_id", ""))
         payload = {
             "schema_version": 1,
+            "library_id": self.library_id,
             "storage_root": str(self.storage_root),
             "categories": self.categories,
             "known_roots": self.known_roots,
@@ -395,6 +406,8 @@ class AppSettings:
         }
         try:
             save_settings(SETTINGS_PATH, payload)
+            from .database import get_db
+            get_db().bind_library(SETTINGS_PATH, self.library_id, self.storage_root)
         except (OSError, ValueError):
             # A failed settings mutation must not switch the running process
             # to a path that was never durably accepted.
@@ -408,6 +421,7 @@ class AppSettings:
         local = DATA_ROOT / "library" if DATA_ROOT else program_library_root(ROOT)
         return {
             "storage_root": str(self.storage_root),
+            "library_id": getattr(self, "library_id", ""),
             "local_library_root": str(local.resolve()) if local else "",
             "isolated_library": bool(DATA_ROOT),
             "categories": self.categories,

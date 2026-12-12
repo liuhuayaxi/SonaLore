@@ -86,6 +86,7 @@ from sonalore_app.sharingnotes_courseware import CoursewareSource
 from sonalore_app.course_files import CourseFiles
 from sonalore_app.courseware_publish import sharingnotes_state
 from sonalore_app.library_backup import BackupManager, backup_router, backup_sources
+from sonalore_app.recovery_api import recovery_router
 from sonalore_app.drive_backup import DriveBackup, drive_backup_router
 from sonalore_app.library_layout import INDEX, metadata_path, shared
 from sonalore_app.review import (
@@ -4518,6 +4519,7 @@ def require_backup_idle():
         raise HTTPException(409, "录音、课程或后台任务仍在处理，请完成或暂停后再导出日常备份")
 
 
+app.include_router(recovery_router(backup_manager, app_settings, require_backup_idle))
 app.include_router(backup_router(backup_manager,
                                 lambda: backup_sources(app_settings, recording_store, review_library),
                                 require_backup_idle))

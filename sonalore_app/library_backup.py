@@ -46,7 +46,7 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
 
     # SQLite indexes are derived and may change during read-only searches.
     # Preserve authoritative sources and note histories; rebuild the index on restore.
-    add(settings.storage_root, "资料库", (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm"))
+    add(settings.storage_root, "资料库", (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm", ".sonalore-portable.zip"))
     add(PRIVATE_ROOT, "配置/private", (
         "runtimes", "mineru4/models", "services", "backups", "compat-backups",
         "library-migrations", "repair-backups", "mineru-upgrade-backups",
@@ -124,7 +124,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
         raise ValueError("临时磁盘空间不足，无法生成日常备份；请先腾出空间")
     update(status="packing", total_bytes=total, file_count=count, processed_bytes=0, completed_files=0)
     manifest = {
-        "format": "sonalore-daily-backup", "version": 1, "created_at": local_now(),
+        "format": "sonalore-daily-backup", "version": 2, "created_at": local_now(),
         "contains_secrets": True,
         "sources": [{"source": str(item.path), "archive": item.prefix, "excluded": list(item.excluded)} for item in sources],
         "files": [],
@@ -179,7 +179,8 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                     raise ValueError(f"备份期间文件发生变化，请重试：{path.name}")
                 completed += 1
                 manifest["files"].append({"path": name, "bytes": stamp[3], "sha256": digest.hexdigest(),
-                                          "kind": "symlink" if stat.S_ISLNK(mode) else "file"})
+                                          "kind": "symlink" if stat.S_ISLNK(mode) else "file",
+                                          "virtual": stamp[0] == -1})
                 update(completed_files=completed)
             update(status="verifying")
             # Membership, timestamps and sizes must still match the starting
@@ -190,8 +191,8 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
             archive.writestr("恢复说明.txt", "SonaLore 日常资料备份\n\n此 ZIP 含 API 密钥、账号凭证和个人资料，请妥善保管。\n"
                             "资料库/：当前课程文件、日常录音、转写、AI 笔记、笔记历史及配图。\n配置/private/：当前配置、凭证与笔记目录。\n"
                             "配置/app-settings.json 与 配置/.env（如有）：资料库配置与环境配置。\n其他资料/（如有）：当前目录登记的外部录音、笔记。\n"
-                            "恢复前停止 SonaLore，并保留目标位置的现有文件；按备份清单中的路径恢复各来源。\n"
-                            "换电脑或换目录时，请更新 app-settings.json 的 storage_root、known_roots 和配置中的绝对路径。\n"
+                            "请在设置的备份与恢复中心选择此 ZIP，校验后恢复至独立目录。\n"
+                            "重启后使用恢复副本，原资料库仍可切回。账号和环境文件默认不启用。\n"
                             "可用 settings_recovery --root 已恢复资料库的绝对路径重新关联资料库。\n"
                             "模型、已安装的运行环境和当前服务进程信息不在本备份中；需另行准备。\n"
                             "历史任务、旧备份、转写源音频、音频分片、播放缓存和旧导出包不在日常备份中。\n"
@@ -254,6 +255,8 @@ class BackupManager:
             self.busy = False
 
     async def close(self):
+        if hasattr(self, "clear_recovery"):
+            self.clear_recovery()
         # Do not cancel a to_thread worker while it is still writing secrets.
         if self.task:
             await self.task

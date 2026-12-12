@@ -68,6 +68,7 @@ else
 fi
 
 
+"$PYTHON" -m sonalore_app.recovery_start
 "$PYTHON" -m sonalore_app.model_setup check
 
 say_line "正在启动本地服务；模型将在点击转写时按需加载…"
