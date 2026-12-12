@@ -51,3 +51,31 @@ class DistributionTests(unittest.TestCase):
             value = subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip().strip('"')
             self.assertEqual(Path(value), path)
             env["SONALORE_DATA_DIR"] = str(ROOT / "test data")
+
+    def test_package_managers_pin_the_same_source(self):
+        import json
+        import re
+        formula = (ROOT / "Formula/sonalore.rb").read_text(encoding="utf-8")
+        manifest = json.loads((ROOT / "bucket/sonalore.json").read_text(encoding="utf-8"))
+        pin = re.search(r'revision: "([a-f0-9]{40})"', formula).group(1)
+        self.assertIn(f'version "{manifest["version"]}"', formula)
+        self.assertIn(f"$revision = '{pin}'", manifest["pre_install"])
+        self.assertIn("rev-parse HEAD", "\n".join(manifest["pre_install"]))
+        license_file = manifest["architecture"]["64bit"]
+        self.assertIn(f"/{pin}/LICENSE#", license_file["url"])
+        license_bytes = (ROOT / "LICENSE").read_bytes().replace(b"\r\n", b"\n")
+        self.assertEqual(license_file["hash"], hashlib.sha256(license_bytes).hexdigest())
+        if shutil.which("ruby"):
+            subprocess.run(["ruby", "-c", "Formula/sonalore.rb"], cwd=ROOT, check=True)
+        if os.name == "nt" and (ROOT / ".git").exists():
+            # Exercise the installer against a local checkout, even in shallow PR builds.
+            with tempfile.TemporaryDirectory(prefix="test scoop ") as tmp:
+                local = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+                script = "\n".join(manifest["pre_install"]).replace(pin, local)
+                remote = manifest["homepage"] + ".git"
+                self.assertIn(remote, script)
+                script = script.replace(remote, "$env:LOCAL_SOURCE")
+                subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                "$dir = $env:STAGING\n" + script],
+                               env=dict(os.environ, LOCAL_SOURCE=ROOT.as_uri(), STAGING=tmp), check=True)
+                self.assertTrue((Path(tmp) / manifest["bin"]).is_file())
