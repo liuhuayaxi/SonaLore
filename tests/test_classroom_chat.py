@@ -93,6 +93,28 @@ class ClassroomChatTests(unittest.IsolatedAsyncioTestCase):
         return await self.client.post(self.path, json={'question': question, 'request_id': ident,
                                                        'conversation_id': conversation_id})
 
+    async def test_requested_source_must_match_before_prompt_and_replay(self):
+        hit = {'source_id': 'doc-B', 'citation_id': 'K2', 'text': '其他资料'}
+        knowledge = SimpleNamespace(search=lambda **kw: [hit])
+        app = FastAPI()
+        app.include_router(classroom_chat_router(self.store, self.preferences, self.secrets, self.live,
+                                                 knowledge=knowledge))
+        body = {'question': '解释折射', 'request_id': 'source-match', 'source_id': 'doc-A'}
+        model = AsyncMock(return_value='折射 [K2]')
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
+            with patch('sonalore_app.classroom_chat.request_ai_text', model):
+                missing = await client.post(self.path, json=body)
+                self.assertEqual(missing.status_code, 409)
+                model.assert_not_awaited()
+                doc = (await client.get(self.path)).json()
+                body.update(source_id='doc-B', request_id='source-other', conversation_id=doc['conversation_id'])
+                ok = await client.post(self.path, json=body)
+                self.assertEqual(ok.status_code, 200, ok.text)
+                self.assertEqual(model.await_args.kwargs['payload']['evidence'], [hit])
+                changed = await client.post(self.path, json={**body, 'source_id': 'doc-C'})
+                self.assertEqual(changed.status_code, 409)
+                self.assertEqual(model.await_count, 1)
+
     async def test_default_full_context_and_fresh_followup_are_saved(self):
         self.assertEqual((await self.client.get('/api/ai/classroom-chat/settings')).json()['provider']['model'], DEFAULT_PROVIDER['model'])
         call = AsyncMock(return_value=r'先用 **折射定律**，公式为 $n_1\sin\theta_1=n_2\sin\theta_2$。')
