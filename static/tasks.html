@@ -63,7 +63,7 @@
   </div>
   <dialog id="pdfDialog" class="ui-dialog" aria-labelledby="pdfDialogTitle">
     <form id="pdfForm"><div class="dialog-header"><h2 id="pdfDialogTitle">新建 PDF 识别任务</h2><button id="closePdf" class="ui-button dialog-close" type="button" aria-label="关闭">✕</button></div>
-      <div class="dialog-body"><button id="choosePdf" class="ui-button" type="button">从 Finder 选择 PDF</button><label class="field-label" for="pdfPaths">文件绝对路径（每行一个，最多 20 个）</label><textarea id="pdfPaths" class="ui-field" rows="5" placeholder="~/Desktop/讲义.pdf" required></textarea><p id="pdfError" class="task-notice error" role="alert" hidden></p></div>
+      <div class="dialog-body"><button id="choosePdf" class="ui-button" type="button">从 Finder 选择 PDF</button><label class="field-label" for="pdfPaths">文件绝对路径（每行一个，最多 20 个）</label><textarea id="pdfPaths" class="ui-field" rows="5" placeholder="~/Documents/讲义.pdf" required></textarea><p class="task-notice">单独识别会在原文件旁保存 (AI).pdf。需要按课程管理时，请在课程资料中导入并识别。</p><p id="pdfError" class="task-notice error" role="alert" hidden></p></div>
       <div class="dialog-footer"><button id="submitPdf" class="ui-button primary">加入识别队列</button></div></form>
   </dialog>
   <div id="toast" class="task-toast" role="status" hidden></div>

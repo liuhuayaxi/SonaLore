@@ -53,6 +53,8 @@ yuketang-profile/
 
 # Private app state: settings, secrets, OAuth tokens, logins, backups, runtimes.
 /local-data/
+# User-owned course files and the local knowledge index.
+/library/
 temp/
 
 # Local Sharing Notes MCP dependencies
