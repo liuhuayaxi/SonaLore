@@ -7,7 +7,7 @@
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
     <script src="/static/js/theme.js?v=20261202-studio"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261207-acceptance5" />
+    <link rel="modulepreload" href="/static/app.js?v=20261212-library" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
@@ -433,10 +433,11 @@
                 <span>课程资料库位置 </span>
                 <div class="inline-setting">
                   <input id="storageRoot" type="text" value="" placeholder="选择文件夹或填写绝对路径" autocomplete="off" />
+                  <button id="localStorageRoot" class="mini-button" type="button" hidden>使用程序目录</button>
                   <button id="chooseStorageRoot" class="mini-button" type="button">选择文件夹</button>
                   <button id="saveStorageRoot" class="mini-button primary-mini-button" type="button">迁移并保存</button>
                 </div>
-                <small id="storageRootHint" class="setting-hint">课程资料、录音和 AI 笔记统一保存在各课程目录下。更换位置时一起迁移。</small>
+                <small id="storageRootHint" class="setting-hint" aria-live="polite">课程资料、录音和 AI 笔记统一保存在各课程目录下。更换位置时一起迁移。</small>
               </label>
               <label class="wide">
                 <span>本地推理硬件</span>
@@ -979,6 +980,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261207-acceptance5" type="module"></script>
+    <script src="/static/app.js?v=20261212-library" type="module"></script>
   </body>
 </html>

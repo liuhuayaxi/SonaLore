@@ -143,7 +143,8 @@ class UnifiedSqliteStorageTests(unittest.TestCase):
             tree.mkdir()
             db_path = tree / "private" / "sonalore.db"
             settings = tree / "app-settings.json"
-            with patch.object(database, "_active_db_path", return_value=db_path):
+            with patch.object(database, "_active_db_path", return_value=db_path), \
+                    patch.dict(os.environ, SONALORE_SETTINGS_PATH=str(settings)):
                 settings.write_text('{"example": true}', encoding="utf-8")
                 self.assertTrue(_raw_exists(db_path))
                 self.assertTrue(settings.is_file())
@@ -214,7 +215,10 @@ class UnifiedSqliteStorageTests(unittest.TestCase):
             self.assertIn("正文内容", loaded_rec.metadata["ai_note_summary"]["summary"])
 
     def test_legacy_physical_json_files_migrate_into_sqlite_and_unlink_from_disk(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # Only the private state directory is eligible for bulk adoption.
+        private = get_db().db_path.parent
+        private.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=private) as tmp:
             root = Path(tmp)
             legacy_file = root / "smartclass" / "options.json"
             legacy_file.parent.mkdir(parents=True, exist_ok=True)

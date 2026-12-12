@@ -17,12 +17,14 @@ from typing import Any
 
 from .lazy import lazy_module
 
-from .paths import data_path, PRIVATE_ROOT
+from .paths import data_path, DATA_ROOT, PRIVATE_ROOT
 from .durable import atomic_json
 from .platform_support import exclusive_lock
+from .recording_catalog import file_stamp
 from .settings_recovery import read_settings, save_settings
 from .library_layout import (HOMEWORK, AI_NOTES, RECORDINGS, COURSE_PROFILE, MATERIALS_MARKER,
-                             default_library_root, manifest_time, metadata_names, metadata_path, recording_path, shared)
+                             SHARED_LAYOUT, default_library_root, program_library_root, manifest_time,
+                             metadata_names, metadata_path, recording_path, shared)
 from .audio import convert_audio_to_aac
 from .note_content import transcript_markdown, transcript_blocks
 from .course_replay import replay_sources
@@ -43,8 +45,19 @@ ROOT = Path(__file__).resolve().parent.parent
 LEGACY_RECORDINGS_DIR = Path(os.getenv("SONALORE_LEGACY_RECORDINGS_DIR", data_path("recordings", ROOT / "recordings")))
 LEGACY_RECORDINGS_DIR.mkdir(parents=True, exist_ok=True)
 SETTINGS_PATH = Path(os.getenv("SONALORE_SETTINGS_PATH", data_path("app-settings.json", ROOT / "app-settings.json")))
-DEFAULT_STORAGE_ROOT = Path(os.getenv("SONALORE_STORAGE_ROOT", data_path("library", default_library_root())))
+DEFAULT_STORAGE_ROOT = Path(os.getenv("SONALORE_STORAGE_ROOT") or default_library_root(ROOT))
 TRASH_ROOT = data_path("trash", Path.home() / ".Trash" / "SonaLore-课堂录音")
+
+
+def _library_destination(value: str) -> Path:
+    root = Path(str(value or "").strip()).expanduser()
+    if not root.is_absolute():
+        raise ValueError("保存位置必须填写绝对路径")
+    root = root.resolve()
+    private = PRIVATE_ROOT.resolve()
+    if root.is_relative_to(private) or private.is_relative_to(root):
+        raise ValueError("资料库与私有数据库目录不能互相包含，请选择单独的资料文件夹")
+    return root
 
 
 def local_now() -> str:
@@ -103,6 +116,12 @@ class AppSettings:
         if not root.is_absolute():
             root = DEFAULT_STORAGE_ROOT
         self.storage_root = root.resolve()
+        # Only a fresh, dedicated program library opts into the Finder layout.
+        # Explicit roots and older installations retain their original layout.
+        if (not payload and not DATA_ROOT and not os.getenv("SONALORE_STORAGE_ROOT")
+                and self.storage_root == ROOT / "library"
+                and (not self.storage_root.exists() or not any(self.storage_root.iterdir()))):
+            self.library_layout = SHARED_LAYOUT
         raw_categories = payload.get("categories")
         if isinstance(raw_categories, list):
             self.categories = []
@@ -217,10 +236,7 @@ class AppSettings:
         return profile
 
     def set_storage_root(self, value: str) -> Path:
-        root = Path(str(value or "").strip()).expanduser()
-        if not root.is_absolute():
-            raise ValueError("保存位置必须填写绝对路径")
-        root = root.resolve()
+        root = _library_destination(value)
         root.mkdir(parents=True, exist_ok=True)
         if not os.access(root, os.W_OK):
             raise ValueError("保存位置不可写")
@@ -231,10 +247,7 @@ class AppSettings:
 
     def migrate_storage_root(self, value: str) -> dict[str, Any]:
         """Move the current library into a new root without overwriting files."""
-        root = Path(str(value or "").strip()).expanduser()
-        if not root.is_absolute():
-            raise ValueError("保存位置必须填写绝对路径")
-        root = root.resolve()
+        root = _library_destination(value)
         source = self.storage_root.resolve()
         if root == source:
             return {
@@ -248,7 +261,9 @@ class AppSettings:
             if root.is_relative_to(source) or source.is_relative_to(root):
                 raise ValueError('同步文件夹不能迁移到自身的上级或子目录')
             planned = [(source / name, root / name) for name in self.categories if (source / name).is_dir()]
-            if any(target.exists() for _, target in planned):
+            if any(old.is_symlink() for old, _ in planned):
+                raise ValueError('课程目录包含符号链接，请先检查课程位置')
+            if any(target.exists() or target.is_symlink() for _, target in planned):
                 raise ValueError('目标文件夹已有同名课程，请选择空文件夹')
             root.mkdir(parents=True, exist_ok=True)
             moved = []
@@ -342,7 +357,7 @@ class AppSettings:
             self.add_known_root(source)
             self.add_known_root(root)
             self.save()
-        except OSError:
+        except BaseException:
             self.storage_root = source
             self.known_roots = previous_known_roots
             for source_path, target_path in reversed(completed_moves):
@@ -389,8 +404,12 @@ class AppSettings:
         self._saved_state = {key: copy.deepcopy(getattr(self, key)) for key in payload if key != 'schema_version'}
 
     def public(self) -> dict[str, Any]:
+        # An isolated instance must never offer a shortcut into the live checkout.
+        local = DATA_ROOT / "library" if DATA_ROOT else program_library_root(ROOT)
         return {
             "storage_root": str(self.storage_root),
+            "local_library_root": str(local.resolve()) if local else "",
+            "isolated_library": bool(DATA_ROOT),
             "categories": self.categories,
             "category_profiles": self.category_profiles,
             "library_layout": self.library_layout,
@@ -528,6 +547,8 @@ class RecordingRecord:
     @classmethod
     def read_metadata(cls, directory: Path) -> dict[str, Any]:
         payload = json.loads((directory / "session.json").read_text(encoding="utf-8"))
+        from .database import get_db
+        get_db().adopt_recording(directory, payload)
         if not payload.get('recorded_at'):
             recorded_at = manifest_time(directory)
             if recorded_at:
@@ -669,12 +690,20 @@ class RecordingRecord:
         self.metadata["updated_at"] = local_now()
         self.save_all()
 
-    def save_metadata(self) -> None:
+    def save_metadata(self, *, with_segments: bool = False) -> None:
         self.refresh_location()
         apply_course_dates(self.metadata, self.directory)
         from .note_history import capture
         capture(self, self._persisted_note)
-        atomic_json(self.meta_path, self.metadata)
+        from .database import get_db, is_managed_json_path
+        if with_segments and is_managed_json_path(self.meta_path, internal=True):
+            get_db().write_recording(self.directory, self.metadata, self.segments)
+        else:
+            if with_segments:
+                # File-only fixtures and exports must never advance the
+                # recovery cursor before the corresponding text is durable.
+                atomic_json(self.transcript_json_path, self.segments)
+            atomic_json(self.meta_path, self.metadata)
         from .background_wakeup import library_changes
         library_changes.notify([str(self.meta_path)])
         self._persisted_note = copy.deepcopy(self.metadata.get("ai_note_summary"))
@@ -705,8 +734,9 @@ class RecordingRecord:
             return
         self.metadata['category'] = category
 
-    def save_transcripts(self) -> None:
-        atomic_json(self.transcript_json_path, self.segments)
+    def save_transcripts(self, *, export_only: bool = False) -> None:
+        if not export_only:
+            atomic_json(self.transcript_json_path, self.segments)
 
         blocks: list[str] = []
         for segment in self.segments:
@@ -950,8 +980,8 @@ class RecordingRecord:
         self.save_summary_markdown()
 
     def save_all(self) -> None:
-        self.save_metadata()
-        self.save_transcripts()
+        self.save_metadata(with_segments=True)
+        self.save_transcripts(export_only=True)
         self.save_summary_markdown()
 
     def complete(self) -> None:
@@ -1177,13 +1207,15 @@ class RecordingStore:
             nonlocal read_cache
             retained={};size=0
             for path,cached in sorted(read_cache.items(),key=lambda pair:str(pair[1][1].metadata.get('updated_at') or ''),reverse=True):
-                cost=sum(stamp[1] for stamp in cached[0] if stamp is not None)
+                cost = sum(stamp[-1] for stamp in cached[0] if stamp is not None)
                 if cached[1] is self.active or (len(retained)<4 and size+cost<=8*1024*1024):
                     retained[path]=cached;size+=cost
             read_cache=retained
         for meta_path in self._metadata_paths():
             try:
-                stamp = tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else None for p in (meta_path, meta_path.parent / "transcript.json"))
+                # A Finder restore preserves size and mtime but replaces a virtual
+                # document with a real file. Compare file identities as the catalog does.
+                stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
                 cached = read_cache.get(meta_path)
                 record = cached[1] if cached and cached[0] == stamp else RecordingRecord.load(meta_path.parent)
                 record.complete_material_only_note()
@@ -1400,7 +1432,13 @@ class RecordingStore:
         target = TRASH_ROOT / record.directory.name
         if target.exists():
             target = TRASH_ROOT / f"{record.directory.name}__deleted-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
+        from .database import get_db
         shutil.move(str(record.directory), str(target))
+        try:
+            get_db().export_tree(target)
+        except BaseException:
+            shutil.move(str(target), str(record.directory))
+            raise
         self.paths.pop(session_id, None)
         return target
 
