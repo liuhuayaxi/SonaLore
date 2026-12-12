@@ -126,6 +126,12 @@ export function recoveryPanel(panel, request = fetch) {
 const panel = document.getElementById('recoveryCenter');
 if (panel) {
   const refresh = recoveryPanel(panel);
-  document.querySelector('[data-settings-tab="library"]')?.addEventListener('click', refresh);
-  refresh();
+  let visible = false;
+  function onViewChange() {
+    const shown = panel.getClientRects().length > 0;
+    if (shown && !visible) refresh();
+    visible = shown;
+  }
+  document.addEventListener('sonalore:viewchange', onViewChange);
+  onViewChange();
 }
