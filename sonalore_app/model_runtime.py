@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import multiprocessing as mp
 import queue
-import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -147,8 +146,8 @@ class ModelManager:
                 self._retained_unready_worker = False
             try:
                 if not self.model_path.exists():
-                    python = r".venv\Scripts\python.exe" if sys.platform == "win32" else ".venv/bin/python"
-                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 {python} -m sonalore_app.model_setup prepare")
+                    from .model_setup import prepare_command
+                    raise FileNotFoundError(f"模型目录不存在：{self.model_path}；请运行 {prepare_command()}")
                 await self._worker_thread(start_worker)
                 self.load_seconds = round(time.monotonic() - started, 1)
                 self.status = "ready"
