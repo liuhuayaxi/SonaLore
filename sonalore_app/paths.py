@@ -15,6 +15,7 @@ from pathlib import Path
 from .database import migrate_all_json_to_sqlite
 from .durable import atomic_bytes, atomic_json
 from .platform_support import exclusive_lock
+from .recovery_start import current_profile, profile_root
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_ROOT = Path(os.environ["SONALORE_DATA_DIR"]).expanduser() if os.getenv("SONALORE_DATA_DIR") else None
@@ -26,6 +27,12 @@ elif DATA_ROOT:
     PRIVATE_ROOT = DATA_ROOT / "private"
 else:
     PRIVATE_ROOT = DEFAULT_PRIVATE_ROOT
+
+BASE_PRIVATE_ROOT = PRIVATE_ROOT.resolve()
+ACTIVE_PROFILE = current_profile(BASE_PRIVATE_ROOT)
+if ACTIVE_PROFILE:
+    DATA_ROOT = profile_root(BASE_PRIVATE_ROOT, ACTIVE_PROFILE)
+    PRIVATE_ROOT = DATA_ROOT / "private"
 
 # Regenerated or stale entries that are not worth carrying over.
 _LEGACY_JUNK = {"compute-leases", "diagnostics", "review-materials-cache", "agy-cli",

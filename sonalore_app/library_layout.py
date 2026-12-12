@@ -49,13 +49,16 @@ def default_library_root(program: Path | None = None) -> Path:
     """Use an isolated data root or preserve a pre-existing Documents library."""
     if os.getenv("SONALORE_DATA_DIR"):
         return Path(os.environ["SONALORE_DATA_DIR"]).expanduser() / "library"
+    local = program_library_root(program)
+    if local and (local / ".sonalore-portable.zip").is_file():
+        return local
     documents = Path.home() / "Documents"
     current = documents / "SonaLore资料库"
     legacy = documents / "QwenASR资料库"
     for existing in (current, legacy):
         if existing.is_dir():
             return existing
-    return program_library_root(program) or current
+    return local or current
 
 
 def manifest_time(directory):

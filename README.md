@@ -109,6 +109,32 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 **运行平台** · macOS（Apple Silicon）· Windows 10/11（见下方「Windows」）
 
+### 包管理器安装
+
+提供项目自有的 Homebrew tap 和 Scoop bucket，安装固定提交的源码及启动依赖。它们没有开发者证书签名。首次启动需要联网安装 Python 依赖，模型另行下载。系统或单位策略可能要求签名，请遵循本机的安全策略。
+
+**macOS · Apple Silicon**
+
+```bash
+brew tap liuhuayaxi/sonalore https://github.com/liuhuayaxi/SonaLore.git
+brew install liuhuayaxi/sonalore/sonalore
+sonalore start
+```
+
+**Windows 10/11 · x64**（已安装 Scoop 和 Git）
+
+```powershell
+scoop bucket add sonalore https://github.com/liuhuayaxi/SonaLore.git
+scoop install sonalore/sonalore
+sonalore start
+```
+
+首次启动完成后，运行 `sonalore prepare` 下载本地转写模型。模型放在数据目录的 `models/` 下。用 `sonalore status` 查看服务状态，更新或卸载前先运行 `sonalore stop`。用 `sonalore data` 查看数据目录。macOS 默认使用 `~/Library/Application Support/SonaLore`，Windows 默认使用 `%LOCALAPPDATA%\SonaLore`。课程文件在其中的 `library/`，配置与数据库在 `private/`。原有源码安装的资料请先导出 ZIP，按[换机与恢复](docs/portable-recovery.md)导入。不要删除原目录。
+
+也可以在检出的 Git 仓库中用 Python 3.12 执行 `python packaging/build.py`，从当前提交生成两平台 ZIP 和 SHA-256 清单，输出到 `output/packages/`。解压到可写位置，安装 uv 和 Node.js 22.13+，用根目录的 **Start SonaLore** 和 **Stop SonaLore** 启停。首次启动完成后双击 **Prepare SonaLore** 下载本地模型。请保留整个解压目录。这些入口与包管理器使用相同的数据目录，支持通过 `SONALORE_DATA_DIR` 指定其他位置。ZIP 不含个人资料、Python 环境或模型。
+
+### 直接从源码启动
+
 安装 [uv](https://docs.astral.sh/uv/)，然后在任意检出目录从源码启动：
 
 ```bash

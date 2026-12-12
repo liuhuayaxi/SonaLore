@@ -488,15 +488,18 @@ class TriggerTests(Harness):
             try:
                 for _ in range(100):
                     await asyncio.sleep(0.02)
-                    if self.state.notes:
+                    # The worker updates notes before saving state and clearing pending.
+                    # Wait for run_once to finish before sending the next notification.
+                    if auto.last and self.state.notes:
                         break
+                previous_run = auto.last
                 first = dict(self.state.notes)
                 self.assertEqual(len(first), 1)
                 current['value'] = edited('保存后自动发布')
                 library_changes.notify([str(folder / 'session.json')])
                 for _ in range(100):
                     await asyncio.sleep(0.02)
-                    if self.state.notes != first:
+                    if auto.last is not previous_run and self.state.notes != first and not self.state.pending:
                         break
                 self.assertNotEqual(self.state.notes, first)
                 self.assertEqual(self.state.pending, [])

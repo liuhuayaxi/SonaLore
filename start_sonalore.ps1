@@ -53,6 +53,8 @@ try {
     } else { Say '本地 Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更高版本。' }
   } else { Say '本地 Sharing Notes 的 AI 和 MCP 需要 Node.js 22.13 或更高版本。' }
 
+  & $Python -m sonalore_app.recovery_start
+  if ($LASTEXITCODE) { throw '资料恢复未完成，请检查上面的错误信息。' }
   & $Python -m sonalore_app.model_setup check
   Say '正在启动本地服务；模型将在点击转写时按需加载…'
   & $Python -m sonalore_app.service_control start

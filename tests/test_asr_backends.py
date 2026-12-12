@@ -124,9 +124,13 @@ class CudaWorkerTests(unittest.TestCase):
         import asyncio
         with patch.dict(os.environ, {'SONALORE_ASR_BACKEND': 'cuda'}):
             manager = model_runtime.ModelManager(model_setup.Path('/nonexistent/asr'))
-        with patch.object(model_runtime.sys, 'platform', 'win32'):
+        with patch.object(sys, 'platform', 'win32'), patch.dict(os.environ, SONALORE_PACKAGED='0'):
             asyncio.run(manager.load())
         self.assertRegex(manager.detail, r'\.venv\\Scripts\\python\.exe -m sonalore_app\.model_setup prepare')
+        with patch.dict(os.environ, SONALORE_PACKAGED='1'):
+            packaged = model_runtime.ModelManager(model_setup.Path('/nonexistent/asr'))
+            asyncio.run(packaged.load())
+        self.assertIn('sonalore prepare', packaged.detail)
         manager.device = 'Tesla T4 (CUDA · FP16)'
         manager.precision = 'FP16'
         metrics = {}
