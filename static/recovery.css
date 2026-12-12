@@ -1,0 +1,13 @@
+#recoveryCenter { min-width: 0; }
+#recoveryCenter .recovery-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+#recoveryCenter .recovery-row > select { min-width: 0; flex: 1 1 220px; font-size: 12px; }
+#recoveryCenter .recovery-row > input { min-width: 0; max-width: 100%; font-size: 12px; }
+#recoveryCenter .recovery-block { display: grid; min-width: 0; gap: 10px; }
+#recoveryCenter .recovery-block + .recovery-block { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+#recoveryCenter :is(p, small) { margin: 0; overflow-wrap: anywhere; }
+#recoveryCenter [data-recovery="stats"] { display: grid; grid-template-columns: repeat(auto-fit,minmax(116px,1fr)); gap: 8px; }
+#recoveryCenter [data-recovery="stats"] > div { background: var(--surface); border: 1px solid var(--line); padding: 10px; border-radius: var(--radius-sm); font-size: 12px; color: var(--muted); }
+#recoveryCenter [data-recovery="stats"] b { display: block; margin-top: 5px; font-size: 16px; font-variant-numeric: tabular-nums; }
+#recoveryCenter [data-recovery="pending"] { padding: 12px; border-inline-start: 3px solid currentColor; background: var(--surface); font-size: 13px; line-height: 1.65; }
+#recoveryCenter [hidden] { display: none !important; }
+#recoveryCenter progress { width: 100%; }
