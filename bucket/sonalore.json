@@ -4,7 +4,7 @@
     "homepage": "https://github.com/liuhuayaxi/SonaLore",
     "license": {
         "identifier": "PolyForm-Noncommercial-1.0.0",
-        "url": "https://github.com/liuhuayaxi/SonaLore/blob/981fb48a63df4e86cd86adf37f2a68706051e0ac/LICENSE"
+        "url": "https://github.com/liuhuayaxi/SonaLore/blob/4a81de94c1515798699cc10218af0b3a307f9469/LICENSE"
     },
     "depends": [
         "main/git",
@@ -13,12 +13,12 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://raw.githubusercontent.com/liuhuayaxi/SonaLore/981fb48a63df4e86cd86adf37f2a68706051e0ac/LICENSE#/SonaLore-LICENSE.txt",
+            "url": "https://raw.githubusercontent.com/liuhuayaxi/SonaLore/4a81de94c1515798699cc10218af0b3a307f9469/LICENSE#/SonaLore-LICENSE.txt",
             "hash": "ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8"
         }
     },
     "pre_install": [
-        "$revision = '981fb48a63df4e86cd86adf37f2a68706051e0ac'",
+        "$revision = '4a81de94c1515798699cc10218af0b3a307f9469'",
         "$source = Join-Path $dir 'app'",
         "git init --quiet \"$source\"",
         "if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize SonaLore' }",
