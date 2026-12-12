@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import json
+import os
 import re
 
 from . import database as _database  # noqa: F401
@@ -31,11 +32,30 @@ def metadata_path(folder, name):
     return legacy
 
 
-def default_library_root():
+def program_library_root(program: Path | None = None) -> Path | None:
+    """Keep course files beside, never inside, the private SQLite directory."""
+    program = (program or Path(__file__).resolve().parents[1]).resolve()
+    if any(part.casefold().endswith(".app") for part in program.parts):
+        return None
+    library = program / "library"
+    if library.is_symlink() or (library.exists() and not library.is_dir()):
+        return None
+    if not os.access(library if library.exists() else program, os.W_OK):
+        return None
+    return library
+
+
+def default_library_root(program: Path | None = None) -> Path:
+    """Use an isolated data root or preserve a pre-existing Documents library."""
+    if os.getenv("SONALORE_DATA_DIR"):
+        return Path(os.environ["SONALORE_DATA_DIR"]).expanduser() / "library"
     documents = Path.home() / "Documents"
     current = documents / "SonaLore资料库"
     legacy = documents / "QwenASR资料库"
-    return legacy if not current.exists() and legacy.exists() else current
+    for existing in (current, legacy):
+        if existing.is_dir():
+            return existing
+    return program_library_root(program) or current
 
 
 def manifest_time(directory):

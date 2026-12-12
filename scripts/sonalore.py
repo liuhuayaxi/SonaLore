@@ -230,7 +230,7 @@ def load_session(rid):
         except (OSError, ValueError):
             settings = {}
         saved_root = settings.get('storage_root') if isinstance(settings, dict) else None
-        library = LIVE_ROOT / Path(os.getenv('SONALORE_STORAGE_ROOT') or saved_root or default_library_root()).expanduser()
+        library = LIVE_ROOT / Path(os.getenv('SONALORE_STORAGE_ROOT') or saved_root or default_library_root(LIVE_ROOT)).expanduser()
         for p in library.glob(f'*/{RECORDINGS}/*/session.json'):
             try:
                 d = json.loads(p.read_text())

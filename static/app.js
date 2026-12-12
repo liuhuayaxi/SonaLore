@@ -1,3 +1,4 @@
+import { createLibraryLocation } from "./js/library-location.js?v=20261212";
 import {renderCorrectionReview} from "./js/transcription-assist.js?v=sonalore-rename-1";
 import "./js/knowledge-settings.js?v=20261119-paper";
 import {cachedJson} from './js/cached-json.js';
@@ -66,7 +67,7 @@ const els = {
   silenceFinalize: $("#silenceFinalize"), silenceFinalizeValue: $("#silenceFinalizeValue"),
   maxSegment: $("#maxSegment"), maxSegmentValue: $("#maxSegmentValue"),
   partialInterval: $("#partialInterval"), partialIntervalValue: $("#partialIntervalValue"),
-  storageRoot: $("#storageRoot"), chooseStorageRoot: $("#chooseStorageRoot"), saveStorageRoot: $("#saveStorageRoot"), storageRootHint: $("#storageRootHint"), hardwareMode: $("#hardwareMode"),
+  hardwareMode: $("#hardwareMode"),
   panelTitle: $("#panelTitle"), transcriptTab: $("#transcriptTab"),
   summaryTab: $("#summaryTab"), libraryTab: $("#libraryTab"),
   transcriptView: $("#transcriptView"), summaryView: $("#summaryView"), libraryView: $("#libraryView"),
@@ -126,7 +127,7 @@ const state = {
   activeSession: null, shownSession: null, ws: null, stream: null, audioContext: null,
   source: null, processor: null, analyser: null, animation: null, idleAnimation: null, segments: new Map(),
   reviewCards: new Map(), library: [], categories: ["未分类"], categoryProfiles: {}, activeView: "transcript",
-  libraryMonth: null, selectedLibraryDate: null, libraryPage: 0, backendCompatible: true, storageRoot: "",
+  libraryMonth: null, selectedLibraryDate: null, libraryPage: 0, backendCompatible: true,
   noteSession: null, regenerateRecord: null, summaryGenerating: new Set(),
   aiTasks: [], aiTasksLoading: false,
   endPolling: new Set(),
@@ -1441,9 +1442,7 @@ async function loadLibrary() {
     }
     state.categories = [...new Set([...(payload.categories || ["未分类"]), ...state.library.map((record) => record.category).filter(Boolean)])];
     state.categoryProfiles = payload.category_profiles || {};
-    els.storageRoot.value = payload.storage_root || "";
-    state.storageRoot = els.storageRoot.value;
-    els.storageRoot.dataset.current = state.storageRoot;
+    libraryLocation.update(payload);
     if (!state.libraryMonth) {
       const latest = state.library.map((record) => new Date(record.started_at)).find((date) => !Number.isNaN(date.getTime()));
       const anchor = latest || new Date();
@@ -2134,52 +2133,6 @@ async function resumeLibraryRecord(record) {
   }
 }
 
-async function saveStorageRoot() {
-  const requested = els.storageRoot.value.trim();
-  if (!requested) { toast("请先选择或填写资料库位置", 4200); return; }
-  const current = state.storageRoot || els.storageRoot.dataset.current || "";
-  if (current && requested !== current && !window.confirm(`将把现有 SonaLore 资料迁移到：\n${requested}\n\n当前资料库中的录音和课程配置会被移动；目标目录中的其他文件不会处理。是否继续？`)) return;
-  els.saveStorageRoot.disabled = true;
-  if (els.chooseStorageRoot) els.chooseStorageRoot.disabled = true;
-  try {
-    const response = await fetch("/api/library/settings", {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ storage_root: requested, migrate: true }),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail || "无法保存位置");
-    els.storageRoot.value = payload.storage_root;
-    els.storageRoot.dataset.current = payload.storage_root;
-    const migration = payload.migration || {};
-    const moved = Number(migration.migrated_records || 0);
-    toast(moved ? `资料库已迁移：${moved} 条录音` : "资料库位置已保存");
-    await loadLibrary();
-  } catch (error) { toast(error.message, 6200); }
-  finally {
-    els.saveStorageRoot.disabled = false;
-    if (els.chooseStorageRoot) els.chooseStorageRoot.disabled = false;
-  }
-}
-
-async function chooseStorageRoot() {
-  if (!els.chooseStorageRoot) return;
-  els.chooseStorageRoot.disabled = true;
-  try {
-    const response = await fetch("/api/library/choose-root", {
-      method: "POST",
-      headers: { "X-SonaLore-Client": "workbench" },
-      cache: "no-store",
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.detail || "无法打开文件夹选择器");
-    if (payload.cancelled) return;
-    els.storageRoot.value = payload.storage_root;
-    els.storageRootHint.textContent = "已选择新目录；点击“迁移并保存”后才会开始迁移。";
-  } catch (error) { toast(error.message, 5200); }
-  finally { els.chooseStorageRoot.disabled = false; }
-}
-
-
 async function loadSession() {
   try {
     const response = await fetch("/api/session", { cache: "no-store" });
@@ -2712,8 +2665,7 @@ els.calendarClear.addEventListener("click", () => {
   state.selectedLibraryDate = null;
   state.libraryPage = 0; void loadLibrary();
 });
-els.chooseStorageRoot?.addEventListener("click", chooseStorageRoot);
-els.saveStorageRoot.addEventListener("click", saveStorageRoot);
+const libraryLocation = createLibraryLocation({toast, loadLibrary});
 els.saveCourseProfile.addEventListener("click", saveCourseProfile);
 els.terminology.addEventListener("input", renderTerminologyStats);
 els.terminology.addEventListener("change", () => sendLiveConfigUpdate("课程术语库已更新"));

@@ -16,7 +16,7 @@ export function createTaskPdfDialog({api, toast, onCreated}) {
   }
   if (/Windows/.test(navigator.userAgent)) {
     $('choosePdf').textContent = '从资源管理器选择 PDF';
-    paths.placeholder = 'C:\\Users\\我\\Desktop\\讲义.pdf';
+    paths.placeholder = 'C:\\Users\\我\\Documents\\讲义.pdf';
   }
   const ownsDraft = ticket => ticket.session === session && ticket.edits === edits;
   paths.addEventListener('input', () => { edits += 1; notice(''); });

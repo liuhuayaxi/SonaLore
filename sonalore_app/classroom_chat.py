@@ -170,7 +170,7 @@ def classroom_context(record, live_session=None) -> tuple[dict, dict]:
     return {'transcript': transcript, 'live_preview': previews}, info
 
 
-def build_question(record, doc, question, settings, live_session=None, scope='lesson', knowledge=None):
+def build_question(record, doc, question, settings, live_session=None, scope='lesson', knowledge=None, source_id=None):
     content, info = classroom_context(record, live_session)
     options = settings['context']
     scope = str(scope or 'lesson').lower()
@@ -183,13 +183,24 @@ def build_question(record, doc, question, settings, live_session=None, scope='le
     if knowledge is not None:
         category = record.metadata.get('category', '') if getattr(record, 'metadata', None) else ''
         try:
-            evidence = knowledge.classroom_evidence(record,question,limit=6,lesson_id=None,include_derived=False) if hasattr(knowledge,'classroom_evidence') else knowledge.search(category=category, query=question, limit=6, lesson_id=None, include_derived=False) or []
+            if hasattr(knowledge, 'classroom_evidence'):
+                evidence = knowledge.classroom_evidence(record, question, limit=6, lesson_id=None,
+                                                        include_derived=False)
+            else:
+                evidence = knowledge.search(category=category, query=question, limit=6, lesson_id=None,
+                                            include_derived=False) or []
             evidence = knowledge.validate_evidence(evidence) if hasattr(knowledge, 'validate_evidence') else evidence
-            evidence = [e for e in evidence if not e.get('stale')]
+            evidence = [e for e in evidence if not e.get('stale')
+                        and (not source_id or e.get('source_id') == source_id)]
             if hasattr(knowledge,'evidence_pack'):
                 evidence = knowledge.evidence_pack(evidence)
         except Exception:
             evidence = []
+
+    if source_id:
+        evidence = [e for e in evidence if e.get("source_id") == source_id]
+        if not evidence:
+            raise ValueError("指定资料已更新或未检索到匹配内容，请重新选择资料后提问")
 
     if scope == 'recent':
         blocks = transcript_blocks(record)
@@ -399,6 +410,9 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
         record = record_for(session_id)
         question = payload.get('question')
         ident = payload.get('request_id')
+        source_id = payload.get('source_id')
+        if source_id is not None and (not isinstance(source_id, str) or not source_id.strip()):
+            raise HTTPException(400, '资料编号无效')
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 8000:
             raise HTTPException(400, '问题必须为 1–8000 个字符')
         question = question.strip()
@@ -412,7 +426,8 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
         try:
             doc = read_conversation(record)
             turn = next((item for item in doc['turns'] if item['id'] == ident), None)
-            if turn and (turn['question'] != question or turn.get('scope', 'lesson') != payload.get('scope', 'lesson')):
+            if turn and (turn['question'] != question or turn.get('scope', 'lesson') != payload.get('scope', 'lesson')
+                         or turn.get('source_id') != source_id):
                 raise HTTPException(409, '请求编号已用于另一个问题')
             if turn and turn.get('status') == 'completed':
                 return {'turn': turn, 'conversation_id': doc['conversation_id']}
@@ -420,21 +435,18 @@ def classroom_chat_router(store, preferences, secrets, live_sessions, running=No
                 raise HTTPException(409, '问答记录已清空或更新，请刷新后重试')
             if turn is None:
                 turn = {'id': ident, 'question': question, 'scope':payload.get('scope','lesson'), 'created_at': local_now()}
+                if source_id:
+                    turn['source_id'] = source_id
                 doc['turns'].append(turn)
             if not doc['conversation_id']:
                 doc['conversation_id'] = uuid.uuid4().hex
             settings = chat_settings(preferences)
             settings['provider'] = validate_provider(settings['provider'])
             scope = payload.get('scope', 'lesson')
-            source_id = payload.get('source_id')
             instructions, prompt_payload, info = await asyncio.to_thread(
                 build_question, record, doc, question, settings, live_sessions.get(session_id),
-                scope=scope, knowledge=knowledge
+                scope=scope, knowledge=knowledge, source_id=source_id
             )
-            if source_id and 'evidence' in prompt_payload:
-                filtered = [e for e in prompt_payload['evidence'] if e.get('source_id') == source_id]
-                if filtered:
-                    prompt_payload['evidence'] = filtered
             turn.update(status='pending', answer='', error='', model=settings['provider']['model'],
                         context=info, transport=settings['provider']['transport'], scope=scope)
             if 'evidence' in prompt_payload:
