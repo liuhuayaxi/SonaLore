@@ -669,12 +669,20 @@ class RecordingRecord:
         self.metadata["updated_at"] = local_now()
         self.save_all()
 
-    def save_metadata(self) -> None:
+    def save_metadata(self, *, with_segments: bool = False) -> None:
         self.refresh_location()
         apply_course_dates(self.metadata, self.directory)
         from .note_history import capture
         capture(self, self._persisted_note)
-        atomic_json(self.meta_path, self.metadata)
+        from .database import get_db, is_managed_json_path
+        if with_segments and is_managed_json_path(self.meta_path, internal=True):
+            get_db().write_recording(self.directory, self.metadata, self.segments)
+        else:
+            if with_segments:
+                # File-only fixtures and exports must never advance the
+                # recovery cursor before the corresponding text is durable.
+                atomic_json(self.transcript_json_path, self.segments)
+            atomic_json(self.meta_path, self.metadata)
         from .background_wakeup import library_changes
         library_changes.notify([str(self.meta_path)])
         self._persisted_note = copy.deepcopy(self.metadata.get("ai_note_summary"))
@@ -705,8 +713,9 @@ class RecordingRecord:
             return
         self.metadata['category'] = category
 
-    def save_transcripts(self) -> None:
-        atomic_json(self.transcript_json_path, self.segments)
+    def save_transcripts(self, *, export_only: bool = False) -> None:
+        if not export_only:
+            atomic_json(self.transcript_json_path, self.segments)
 
         blocks: list[str] = []
         for segment in self.segments:
@@ -950,8 +959,8 @@ class RecordingRecord:
         self.save_summary_markdown()
 
     def save_all(self) -> None:
-        self.save_metadata()
-        self.save_transcripts()
+        self.save_metadata(with_segments=True)
+        self.save_transcripts(export_only=True)
         self.save_summary_markdown()
 
     def complete(self) -> None:
@@ -1400,7 +1409,13 @@ class RecordingStore:
         target = TRASH_ROOT / record.directory.name
         if target.exists():
             target = TRASH_ROOT / f"{record.directory.name}__deleted-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:4]}"
+        from .database import get_db
         shutil.move(str(record.directory), str(target))
+        try:
+            get_db().export_tree(target)
+        except BaseException:
+            shutil.move(str(target), str(record.directory))
+            raise
         self.paths.pop(session_id, None)
         return target
 

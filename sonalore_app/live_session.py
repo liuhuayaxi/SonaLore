@@ -368,8 +368,17 @@ class TranscriptionSession:
                     "correction": bool(config.get("ai_correction")),
                     "translation": str(config.get("translation", "off")),
                 }
-            recording.metadata.setdefault("pending_segments", {}).pop(str(segment_id), None)
-            recording.upsert_segment(segment)
+            outstanding = recording.metadata.setdefault("pending_segments", {})
+            entry = outstanding.pop(str(segment_id), None)
+            try:
+                recording.upsert_segment(segment)
+            except Exception:
+                # The SQLite checkpoint may have rolled back. Keep the audio
+                # range retryable even if a later heartbeat persists metadata.
+                # A repeated segment replaces the same ID, never appends twice.
+                if entry is not None:
+                    outstanding[str(segment_id)] = entry
+                raise
             from .remote_operations import discard_completed_payloads
             if config.get('_remote_operation_dir'):
                 await asyncio.to_thread(discard_completed_payloads, Path(config['_remote_operation_dir']) / 'receipt.json')
