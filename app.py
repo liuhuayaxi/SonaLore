@@ -351,14 +351,34 @@ def can_enter_standby():
 
 
 def standby_context():
+    from sonalore_app.database import _RAW_OS_SCANDIR, _raw_is_dir
     root=app_settings.storage_root
     watch=[ROOT,PRIVATE_ROOT,root]
-    if root.is_dir():
-        for course in root.iterdir():
-            if not course.is_dir() or course.name.startswith('.'):continue
-            watch.extend([course,course/'AI友好型',metadata_path(course, INDEX),course/'上课录音'])
-            if (course/'上课录音').is_dir():
-                watch.extend(path for path in (course/'上课录音').iterdir() if path.is_dir())
+    if _raw_is_dir(root):
+        try:
+            with _RAW_OS_SCANDIR(os.fspath(root)) as entries:
+                for entry in entries:
+                    if entry.name.startswith('.'):continue
+                    try:
+                        if not entry.is_dir():continue
+                    except OSError:
+                        continue
+                    course=Path(entry.path)
+                    watch.extend([course,course/'AI友好型',metadata_path(course, INDEX),course/'上课录音'])
+                    rec_dir=course/'上课录音'
+                    if _raw_is_dir(rec_dir):
+                        try:
+                            with _RAW_OS_SCANDIR(os.fspath(rec_dir)) as rec_entries:
+                                for rec_entry in rec_entries:
+                                    try:
+                                        if rec_entry.is_dir():
+                                            watch.append(Path(rec_entry.path))
+                                    except OSError:
+                                        pass
+                        except OSError:
+                            pass
+        except OSError:
+            pass
     deadlines={}
     drive=drive_backup_manager
     if drive.state['options']['automatic'] and drive.public()['connected']:
@@ -369,7 +389,7 @@ def standby_context():
         package=(record.metadata.get('ai_note_summary') or {}).get('review_package')
         if package:
             assets=record.directory/package/'assets'
-            if assets.is_dir():watch.append(assets)
+            if _raw_is_dir(assets):watch.append(assets)
         if record.metadata.get('pending_segments') or (record.metadata.get('remote_backlog') or {}).get('status')=='pending':
             deadlines['remote-backlog']=time.time()+30
     intelligence=intelligence_router.intelligence_service
@@ -378,7 +398,7 @@ def standby_context():
             job=row.get('job') or {}
             if not row.get('locked') and row.get('status')=='failed' and job.get('retryable') and job.get('next_retry_at'):
                 deadlines['note-retry:'+str(row.get('id',''))]=float(job['next_retry_at'])
-    return {'watch_dirs':[str(path) for path in watch if path.is_dir()],
+    return {'watch_dirs':[str(path) for path in watch if _raw_is_dir(path)],
             'knowledge_stamps':dict(knowledge_coordinator.stamps),
             'wake_at':min(deadlines.values(),default=None),'deadlines':deadlines}
 

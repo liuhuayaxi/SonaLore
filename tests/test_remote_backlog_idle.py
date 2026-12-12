@@ -59,3 +59,31 @@ assert not any(name in sys.modules for name in ['soundfile','numpy','pymupdf','f
                 paths[0].write_text(json.dumps({'id':'remote-test','pending_segments':{}}))
                 self.assertEqual(store.remote_backlog_ids(),[])
             self.assertTrue(all(len(entry)==3 and isinstance(entry[2],bool) for entry in store._remote_backlog_cache.values()))
+
+    def test_refresh_skips_unchanged_recordings_without_reloading_transcripts(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            paths = []
+            for i in range(10):
+                p = folder / f'rec-{i:02d}' / 'session.json'
+                p.parent.mkdir()
+                p.write_text(json.dumps({'id': f'rec-{i:02d}', 'status': 'completed', 'kind': 'upload', 'updated_at': f'{i:02d}'}))
+                (p.parent / 'transcript.json').write_text('[]')
+                paths.append(p)
+            store = RecordingStore.__new__(RecordingStore)
+            store.active = None
+            store.paths = {}
+            store._read_cache = {}
+            store._index_cache = {}
+            store._metadata_paths = lambda: list(paths)
+            with patch.object(RecordingRecord, 'load', wraps=RecordingRecord.load) as load:
+                store.refresh()
+                self.assertEqual(load.call_count, 10)
+                self.assertLessEqual(len(store._read_cache), 4)
+                store.refresh()
+                # Unchanged records (even the 6 evicted from _read_cache) are not reloaded.
+                self.assertEqual(load.call_count, 10)
+                # Modify one evicted record and verify only that one reloads.
+                paths[0].write_text(json.dumps({'id': 'rec-00', 'status': 'completed', 'kind': 'upload', 'updated_at': '99'}))
+                store.refresh()
+                self.assertEqual(load.call_count, 11)

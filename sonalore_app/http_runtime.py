@@ -7,12 +7,56 @@ import os
 from pathlib import Path
 import signal
 import socket
+import stat as stat_module
 import sys
 import time
 
 import uvicorn
 
 from .standby_state import Activity,refreshable
+
+
+def _raw_fs():
+    db_mod = sys.modules.get('sonalore_app.database')
+    if db_mod is not None:
+        return (
+            getattr(db_mod, '_RAW_OS_STAT', os.stat),
+            getattr(db_mod, '_RAW_OS_SCANDIR', os.scandir),
+            getattr(db_mod, '_raw_is_dir', lambda p: Path(p).is_dir()),
+            getattr(db_mod, '_raw_is_file', lambda p: Path(p).is_file()),
+        )
+    def is_dir(path):
+        try:
+            return stat_module.S_ISDIR(os.stat(os.fspath(path)).st_mode)
+        except OSError:
+            return False
+    def is_file(path):
+        try:
+            return stat_module.S_ISREG(os.stat(os.fspath(path)).st_mode)
+        except OSError:
+            return False
+    return os.stat, os.scandir, is_dir, is_file
+
+
+def _refresh_standby_watch(standby_file):
+    from .durable import atomic_json
+    raw_stat, _, _, _ = _raw_fs()
+    try:
+        metadata = json.loads(Path(standby_file).read_text())
+    except (OSError, ValueError):
+        return
+    refreshed = []
+    for item in metadata.get('watch', []):
+        if not isinstance(item, (list, tuple)) or len(item) != 2:
+            continue
+        path_str = item[0]
+        try:
+            st = raw_stat(path_str)
+            refreshed.append([path_str, [st.st_ino, st.st_mtime_ns]])
+        except OSError:
+            pass
+    metadata['watch'] = refreshed
+    atomic_json(Path(standby_file), metadata)
 
 
 class IdleServer(uvicorn.Server):
@@ -122,15 +166,38 @@ class IdleServer(uvicorn.Server):
                 return False
             owner=self.owner()
             context=getattr(owner,'standby_context',lambda:{})()
+            raw_stat, raw_scandir, raw_is_dir, raw_is_file = _raw_fs()
+            watch_exts = {'.json', '.pdf', '.png', '.md', '.py', '.html'}
             watch=[]
-            paths=set(map(Path,context.get('watch_dirs',[ROOT])))
-            for watch_directory in list(paths):
-                if watch_directory.is_dir():
-                    paths.update(path for path in watch_directory.iterdir() if path.is_file()
-                                 and path.suffix.lower() in {'.json','.pdf','.png','.md','.py','.html'})
+            paths=set()
+            for raw_dir in context.get('watch_dirs',[ROOT]):
+                watch_directory = Path(raw_dir)
+                if not raw_is_dir(watch_directory):
+                    continue
+                if watch_directory.name == 'services' or 'services' in watch_directory.parts:
+                    continue
+                paths.add(watch_directory)
+                try:
+                    with raw_scandir(os.fspath(watch_directory)) as dir_entries:
+                        for entry in dir_entries:
+                            name = entry.name
+                            if name == 'services' or name.endswith(('-wal', '-shm')):
+                                continue
+                            try:
+                                is_reg = entry.is_file()
+                            except OSError:
+                                continue
+                            if is_reg and Path(name).suffix.lower() in watch_exts:
+                                paths.add(watch_directory / name)
+                except OSError:
+                    pass
+            db_mod = sys.modules.get('sonalore_app.database')
+            db_path = db_mod._active_db_path() if db_mod is not None and hasattr(db_mod, '_active_db_path') else (PRIVATE_ROOT / 'sonalore.db')
+            if raw_is_file(db_path):
+                paths.add(db_path)
             for path in sorted(paths):
                 try:
-                    stat=Path(path).stat();watch.append([str(path),[stat.st_ino,stat.st_mtime_ns]])
+                    stat=raw_stat(os.fspath(path));watch.append([str(path),[stat.st_ino,stat.st_mtime_ns]])
                 except OSError:pass
             self.standby_file=directory/'standby.json'
             atomic_json(self.standby_file,{'root':str(ROOT),'urls':entries,'watch':watch,
@@ -227,6 +294,7 @@ def run(args):
         for stream in sockets:os.set_inheritable(stream.fileno(),False)
     server.run(sockets=sockets)
     if server.standby_file and server.standby_sockets and not server.standby_cancelled:
+        _refresh_standby_watch(server.standby_file)
         environment=dict(os.environ,SONALORE_STANDBY_STATE=str(server.standby_file),
             SONALORE_LISTEN_FD=str(server.standby_sockets[0].fileno()),
             SONALORE_IDLE_FDS=','.join(str(s.fileno()) for s in server.idle_sockets if s.fileno()>=0),

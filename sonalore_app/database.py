@@ -336,13 +336,14 @@ BEGIN
         FROM library_locations WHERE substr(new.doc_path, 1, length(root))=root
           AND substr(new.doc_path, length(root)+1, 1) IN ('/', char(92));
 END;
-CREATE INDEX IF NOT EXISTS idx_kv_parent_dir ON kv_documents(parent_dir);
+CREATE INDEX IF NOT EXISTS idx_kv_parent_dir ON kv_documents(parent_dir, filename, doc_path);
 CREATE INDEX IF NOT EXISTS idx_kv_namespace ON kv_documents(namespace);
-CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, parent_dir);
+CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, parent_dir, doc_path);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_kv_stat ON kv_documents(doc_path, mode, mtime_ns, size_bytes);
 """
 
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 def _upgrade_schema(conn: sqlite3.Connection) -> None:
@@ -382,6 +383,12 @@ def _upgrade_schema(conn: sqlite3.Connection) -> None:
                 if namespace in {"review_notes", "course_chunks", "recording_aux"}:
                     conn.execute("UPDATE kv_documents SET namespace=?, owner_id=? WHERE doc_path=?",
                                  (namespace, owner, path))
+        if version < 4:
+            conn.execute("DROP INDEX IF EXISTS idx_kv_parent_dir")
+            conn.execute("DROP INDEX IF EXISTS idx_kv_filename_parent")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_kv_parent_dir ON kv_documents(parent_dir, filename, doc_path)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, parent_dir, doc_path)")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_kv_stat ON kv_documents(doc_path, mode, mtime_ns, size_bytes)")
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -1059,7 +1066,12 @@ class UnifiedDatabase:
         with self._lock:
             conn = self._connect()
             row = conn.execute(
-                "SELECT 1 FROM kv_documents WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?) LIMIT 1",
+                """
+                SELECT 1 FROM kv_documents WHERE parent_dir = ?
+                UNION ALL
+                SELECT 1 FROM kv_documents WHERE parent_dir >= ? AND parent_dir < ?
+                LIMIT 1
+                """,
                 (norm_d, prefix, limit),
             ).fetchone()
             return row is not None
@@ -1094,7 +1106,7 @@ class UnifiedDatabase:
         doc_path = _norm_path_str(path)
         with self._lock:
             row = self._connect().execute(
-                "SELECT rowid, mode, mtime_ns, size_bytes FROM kv_documents WHERE doc_path = ?",
+                "SELECT rowid, mode, mtime_ns, size_bytes FROM kv_documents INDEXED BY idx_kv_stat WHERE doc_path = ?",
                 (doc_path,),
             ).fetchone()
             if row is None:
@@ -1143,16 +1155,22 @@ class UnifiedDatabase:
                 rows = self._connect().execute(
                     """
                     SELECT doc_path FROM kv_documents
-                    WHERE filename = ? AND (parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?))
+                    WHERE filename = ? AND parent_dir = ?
+                    UNION ALL
+                    SELECT doc_path FROM kv_documents
+                    WHERE filename = ? AND parent_dir >= ? AND parent_dir < ?
                     ORDER BY doc_path
                     """,
-                    (exact_filename, norm_d, prefix, limit),
+                    (exact_filename, norm_d, exact_filename, prefix, limit),
                 ).fetchall()
             else:
                 rows = self._connect().execute(
                     """
                     SELECT doc_path FROM kv_documents
-                    WHERE parent_dir = ? OR (parent_dir >= ? AND parent_dir < ?)
+                    WHERE parent_dir = ?
+                    UNION ALL
+                    SELECT doc_path FROM kv_documents
+                    WHERE parent_dir >= ? AND parent_dir < ?
                     ORDER BY doc_path
                     """,
                     (norm_d, prefix, limit),

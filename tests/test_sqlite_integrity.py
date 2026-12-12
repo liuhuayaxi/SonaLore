@@ -331,3 +331,40 @@ class DatabaseIntegrityTests(unittest.TestCase):
             store.refresh()
         self.assertTrue(self.db.contains_key(str(chat)))
         self.assertFalse(database._raw_is_file(self.meta))
+
+    def test_covering_indexes_and_v3_schema_upgrade(self):
+        conn = self.db._connect()
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], database.SCHEMA_VERSION)
+        plans = [
+            conn.execute(
+                "EXPLAIN QUERY PLAN SELECT rowid, mode, mtime_ns, size_bytes FROM kv_documents INDEXED BY idx_kv_stat WHERE doc_path = ?",
+                (str(self.meta),),
+            ).fetchall(),
+            conn.execute(
+                "EXPLAIN QUERY PLAN SELECT 1 FROM kv_documents WHERE parent_dir = ? UNION ALL SELECT 1 FROM kv_documents WHERE parent_dir >= ? AND parent_dir < ? LIMIT 1",
+                ("a", "b", "c"),
+            ).fetchall(),
+            conn.execute(
+                "EXPLAIN QUERY PLAN SELECT doc_path FROM kv_documents WHERE filename = ? AND parent_dir = ? UNION ALL SELECT doc_path FROM kv_documents WHERE filename = ? AND parent_dir >= ? AND parent_dir < ? ORDER BY doc_path",
+                ("session.json", "a", "session.json", "b", "c"),
+            ).fetchall(),
+        ]
+        for plan in plans:
+            text = " ".join(str(row[-1]) for row in plan)
+            self.assertIn("USING COVERING INDEX", text)
+            self.assertNotIn("TABLE kv_documents", text)
+
+        # Simulate upgrading an existing v3 database with old 1-col / 2-col indexes.
+        with conn:
+            conn.execute("DROP INDEX IF EXISTS idx_kv_stat")
+            conn.execute("DROP INDEX IF EXISTS idx_kv_parent_dir")
+            conn.execute("DROP INDEX IF EXISTS idx_kv_filename_parent")
+            conn.execute("CREATE INDEX idx_kv_parent_dir ON kv_documents(parent_dir)")
+            conn.execute("CREATE INDEX idx_kv_filename_parent ON kv_documents(filename, parent_dir)")
+            conn.execute("PRAGMA user_version = 3")
+        database._upgrade_schema(conn)
+        self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], database.SCHEMA_VERSION)
+        idx_names = {row[1] for row in conn.execute("PRAGMA index_list(kv_documents)").fetchall()}
+        self.assertIn("idx_kv_stat", idx_names)
+        self.assertIn("idx_kv_parent_dir", idx_names)
+        self.assertIn("idx_kv_filename_parent", idx_names)
