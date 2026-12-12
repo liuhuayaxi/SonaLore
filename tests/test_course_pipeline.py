@@ -460,6 +460,20 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.queue_view()['remaining'], 0)
         self.assertEqual(service.imports['A']['state'], 'completed')
 
+    async def test_reconcile_imports_uses_in_process_recording_store_when_mounted(self):
+        service.imports['A'] = {'record_id': 'saved', 'state': 'interrupted'}
+        service.queue_state['items'] = [{'group': self.groups['A'], 'state': 'interrupted', 'options': {}}]
+        fake_rec = SimpleNamespace(
+            id='saved',
+            metadata={'status': 'completed', 'summary_job': {'status': 'completed'}, 'ai_note_summary': {'summary': 'ok'}},
+        )
+        fake_store = SimpleNamespace(find=lambda rid: fake_rec if rid == 'saved' else None)
+        with patch.object(service.app.state, 'recording_store', fake_store, create=True), \
+             patch.object(service.httpx, 'AsyncClient', side_effect=AssertionError('should not call /api/library')):
+            await reconcile_imports()
+        self.assertEqual(service.imports['A']['state'], 'completed')
+        self.assertTrue(service.imports['A']['summary_generated'])
+
     async def test_failed_task_does_not_retry_forever_and_can_be_appended_again(self):
         started, release = [], asyncio.Event()
 

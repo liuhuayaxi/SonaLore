@@ -243,17 +243,27 @@ async def defaults():
         options.setdefault('ai_correction', True)
         private_json(STATE_DIR / 'options.json', options)
         return
-    async with httpx.AsyncClient(timeout=15, trust_env=False) as local:
-        response = await local.get(WORKBENCH + "/api/library")
-        response.raise_for_status()
-        records = response.json().get("records", [])
-        for record in records:
-            provider = record.get("batch_options", {}).get("ai", {}).get("summary_provider")
+    store = getattr(app.state, 'recording_store', None)
+    if store is not None:
+        for record in store.iter_records():
+            provider = record.metadata.get("batch_options", {}).get("ai", {}).get("summary_provider")
             if isinstance(provider, dict) and saved_provider(provider).get("model"):
                 options["summary_provider"] = {k: v for k, v in saved_provider(provider).items() if k in PROVIDER_FIELDS}
-                correction = record.get("batch_options", {}).get("ai", {}).get("correction_provider") or provider
+                correction = record.metadata.get("batch_options", {}).get("ai", {}).get("correction_provider") or provider
                 options["correction_provider"] = {k: v for k, v in saved_provider(correction).items() if k in PROVIDER_FIELDS}
                 break
+    else:
+        async with httpx.AsyncClient(timeout=15, trust_env=False) as local:
+            response = await local.get(WORKBENCH + "/api/library")
+            response.raise_for_status()
+            records = response.json().get("records", [])
+            for record in records:
+                provider = record.get("batch_options", {}).get("ai", {}).get("summary_provider")
+                if isinstance(provider, dict) and saved_provider(provider).get("model"):
+                    options["summary_provider"] = {k: v for k, v in saved_provider(provider).items() if k in PROVIDER_FIELDS}
+                    correction = record.get("batch_options", {}).get("ai", {}).get("correction_provider") or provider
+                    options["correction_provider"] = {k: v for k, v in saved_provider(correction).items() if k in PROVIDER_FIELDS}
+                    break
     options.setdefault("generate_summary", True)
     options.setdefault("ai_correction", True)
     private_json(STATE_DIR / 'options.json', options)
@@ -263,12 +273,36 @@ async def reconcile_imports():
     """Reflect notes completed later in the workbench, only for imported records."""
     if not imports:
         return
-    async with httpx.AsyncClient(timeout=5, trust_env=False) as local:
-        r = await local.get(WORKBENCH + "/api/library")
-        r.raise_for_status()
-        records = {item["id"]: item for item in r.json().get("records", [])}
+    pending_items = [
+        item for item in imports.values()
+        if item.get("record_id") and not (item.get("state") == "completed" and item.get("summary_generated"))
+    ]
+    if not pending_items:
+        return
+    store = getattr(app.state, 'recording_store', None)
+    if store is not None:
+        records = {}
+        for item in pending_items:
+            rid = item.get("record_id")
+            if rid and rid not in records:
+                rec = store.find(rid)
+                if rec is not None:
+                    meta = rec.metadata
+                    summary_note = meta.get("ai_note_summary")
+                    records[rid] = {
+                        "id": rec.id,
+                        "status": meta.get("status"),
+                        "summary_job": meta.get("summary_job") or {},
+                        "has_ai_summary": bool(isinstance(summary_note, dict) and summary_note.get("summary")),
+                        "ai_note_summary": summary_note if isinstance(summary_note, dict) else {},
+                    }
+    else:
+        async with httpx.AsyncClient(timeout=5, trust_env=False) as local:
+            r = await local.get(WORKBENCH + "/api/library")
+            r.raise_for_status()
+            records = {item["id"]: item for item in r.json().get("records", [])}
     changed = False
-    for item in imports.values():
+    for item in pending_items:
         record = records.get(item.get("record_id"))
         # Older releases closed the queue after an unconfirmed note handoff.
         # Reopen only proven orphaned submissions; a live/saved note owns its own retries.

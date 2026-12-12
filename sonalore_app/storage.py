@@ -1181,6 +1181,7 @@ class RecordingStore:
         self.active: RecordingRecord | None = None
         self.paths: dict[str, Path] = {}
         self._read_cache = {}
+        self._index_cache = {}
         # CLI readers import this module too. Only the actual serving process
         # may reconcile abandoned work, after it owns the service lifetime lock.
         self.refresh()
@@ -1215,6 +1216,7 @@ class RecordingStore:
 
     def refresh(self, mark_interrupted: bool = False) -> None:
         read_cache = getattr(self, "_read_cache", {}).copy()
+        index_cache = getattr(self, "_index_cache", {}).copy()
         paths = {}
         active_records: list[RecordingRecord] = []
         def trim_cache():
@@ -1231,8 +1233,17 @@ class RecordingStore:
                 # document with a real file. Compare file identities as the catalog does.
                 stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
                 cached = read_cache.get(meta_path)
-                record = cached[1] if cached and cached[0] == stamp else RecordingRecord.load(meta_path.parent)
-                record.complete_material_only_note()
+                indexed = index_cache.get(meta_path)
+                if not mark_interrupted and cached is None and indexed is not None and indexed[0] == stamp and not indexed[2]:
+                    paths[indexed[1]] = meta_path.parent
+                    continue
+                if cached and cached[0] == stamp:
+                    record = cached[1]
+                else:
+                    record = RecordingRecord.load(meta_path.parent)
+                    stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
+                if record.complete_material_only_note():
+                    stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
                 read_cache[meta_path] = (stamp, record)
                 # Bound the peak as well as the final cache. Keeping every
                 # decoded transcript until the sweep ends inflated idle RSS.
@@ -1261,7 +1272,8 @@ class RecordingStore:
                     record.metadata["updated_at"] = local_now()
                     record.save_all()
                 paths[record.id] = meta_path.parent
-                if record.metadata.get("status") == "active" and record.metadata.get("kind") == "microphone":
+                is_active_mic = (record.metadata.get("status") == "active" and record.metadata.get("kind") == "microphone")
+                if is_active_mic:
                     active_records.append(record)
                 if mark_interrupted:
                     changed = False
@@ -1293,15 +1305,21 @@ class RecordingStore:
                                 changed = True
                     if changed:
                         record.save_metadata()
+                    stamp = (file_stamp(meta_path), file_stamp(meta_path.parent / "transcript.json"))
+                    if meta_path in read_cache:
+                        read_cache[meta_path] = (stamp, record)
+                index_cache[meta_path] = (stamp, record.id, is_active_mic)
             except Exception as exc:
                 print(f"忽略无法读取的录音会话 {meta_path}: {exc}", flush=True)
         live_paths = set(paths.values())
         read_cache = {path: cached for path, cached in read_cache.items() if path.parent in live_paths}
+        index_cache = {path: entry for path, entry in index_cache.items() if path.parent in live_paths}
         # Retain only a small recent read window. Complete transcripts include
         # retrieval evidence and must not grow into an unbounded service cache.
         trim_cache()
         self.paths = paths
         self._read_cache = read_cache
+        self._index_cache = index_cache
         if active_records:
             active_records.sort(key=lambda item: str(item.metadata.get("started_at", "")))
             latest = active_records[-1]

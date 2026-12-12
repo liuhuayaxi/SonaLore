@@ -22,6 +22,8 @@ class StandbyStateTests(unittest.TestCase):
             self.assertFalse(standby.cacheable(path),path)
         self.assertFalse(standby.refreshable('/api/ideashell/status'))
         self.assertFalse(standby.refreshable('/api/ai/classroom-chat/models'))
+        self.assertFalse(standby.refreshable('/course/api/pending'))
+        self.assertFalse(standby.refreshable('/course/api/lessons'))
         self.assertTrue(standby.refreshable('/api/recordings/a/summary-status'))
 
     def test_compressed_body_and_sensitive_headers_are_safe_for_idle_reads(self):
@@ -78,3 +80,46 @@ class ConditionalReadTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('/api/library?ids=synthetic&include_settings=false',activity.urls)
         self.assertEqual(activity.active,0)
         self.assertEqual(messages[0]['status'],304)
+
+
+class StandbyWatchTests(unittest.TestCase):
+    def test_refresh_standby_watch_updates_stamps_and_drops_deleted_files(self):
+        from sonalore_app.http_runtime import _refresh_standby_watch
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            keep = root / 'real.txt'
+            gone = root / 'gone.txt'
+            keep.write_text('v1')
+            gone.write_text('bye')
+            standby_file = root / 'standby.json'
+            standby_file.write_text(json.dumps({
+                'watch': [
+                    [str(keep), [0, 0]],
+                    [str(gone), [1, 1]],
+                ]
+            }))
+            gone.unlink()
+            keep.write_text('v2-updated')
+            _refresh_standby_watch(standby_file)
+            updated = json.loads(standby_file.read_text())
+            self.assertEqual(len(updated['watch']), 1)
+            self.assertEqual(updated['watch'][0][0], str(keep))
+            st = os.stat(keep)
+            self.assertEqual(updated['watch'][0][1], [st.st_ino, st.st_mtime_ns])
+
+    def test_raw_fs_skips_virtual_json_documents_when_database_is_loaded(self):
+        from sonalore_app import database
+        from sonalore_app.http_runtime import _raw_fs
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            real_file = root / 'real.md'
+            real_file.write_text('# real')
+            virtual_file = root / 'app-settings.json'
+            database.get_db().write_json(virtual_file, {'synthetic': True})
+            _, raw_scandir, _, raw_is_file = _raw_fs()
+            self.assertTrue(raw_is_file(real_file))
+            self.assertFalse(raw_is_file(virtual_file))
+            with raw_scandir(str(root)) as entries:
+                names = {entry.name for entry in entries}
+            self.assertIn('real.md', names)
+            self.assertNotIn('app-settings.json', names)

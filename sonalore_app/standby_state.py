@@ -22,9 +22,12 @@ def cacheable(path):
 
 
 def refreshable(path):
-    # A passive page must not make a fresh external model/OAuth probe just
-    # because the local workbench is preparing to release its runtime.
-    return cacheable(path) and not (path.endswith('/models') or path=='/api/ideashell/status')
+    # A passive page must not make a fresh external model/OAuth/smartclass probe
+    # just because the local workbench is preparing to release its runtime.
+    return cacheable(path) and not (
+        path.endswith('/models')
+        or path in {'/api/ideashell/status', '/course/api/pending', '/course/api/lessons'}
+    )
 
 
 def save_response(url,status,headers,body):
