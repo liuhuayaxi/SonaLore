@@ -317,13 +317,32 @@ CREATE TABLE IF NOT EXISTS kv_documents (
     size_bytes INTEGER NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS library_locations (
+    library_id TEXT PRIMARY KEY,
+    root TEXT NOT NULL UNIQUE,
+    settings_path TEXT NOT NULL UNIQUE,
+    private_dir TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS library_documents (
+    library_id TEXT NOT NULL REFERENCES library_locations ON DELETE CASCADE,
+    relative_path TEXT NOT NULL,
+    doc_path TEXT NOT NULL UNIQUE REFERENCES kv_documents ON DELETE CASCADE,
+    PRIMARY KEY(library_id, relative_path)
+);
+CREATE TRIGGER IF NOT EXISTS library_insert AFTER INSERT ON kv_documents
+BEGIN
+    INSERT INTO library_documents(library_id, relative_path, doc_path)
+        SELECT library_id, replace(substr(new.doc_path, length(root)+2), char(92), '/'), new.doc_path
+        FROM library_locations WHERE substr(new.doc_path, 1, length(root))=root
+          AND substr(new.doc_path, length(root)+1, 1) IN ('/', char(92));
+END;
 CREATE INDEX IF NOT EXISTS idx_kv_parent_dir ON kv_documents(parent_dir);
 CREATE INDEX IF NOT EXISTS idx_kv_namespace ON kv_documents(namespace);
 CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, parent_dir);
 """
 
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 
 def _upgrade_schema(conn: sqlite3.Connection) -> None:
@@ -453,8 +472,9 @@ def is_managed_json_path(path: str | os.PathLike, *, internal: bool = False) -> 
     private = _active_db_path().parent
     if norm.is_relative_to(Path(_norm_dir_str(private))):
         return True
-    settings = Path(os.environ.get("SONALORE_SETTINGS_PATH") or
-                    Path(os.environ.get("SONALORE_DATA_DIR") or _ROOT) / "app-settings.json")
+    paths = sys.modules.get("sonalore_app.paths")
+    data = getattr(paths, "DATA_ROOT", None) or os.environ.get("SONALORE_DATA_DIR") or _ROOT
+    settings = Path(os.environ.get("SONALORE_SETTINGS_PATH") or Path(data) / "app-settings.json")
     if name in (settings.name, settings.name + ".last-good"):
         settings_key = _norm_path_str(settings)
         if str(norm) in (settings_key, settings_key + ".last-good"):
@@ -610,9 +630,17 @@ class UnifiedDatabase:
             version = conn.execute("PRAGMA user_version").fetchone()[0]
             if version > SCHEMA_VERSION:
                 raise RuntimeError(f"资料库版本 {version} 较新，请升级 SonaLore 后再打开")
+            if version < SCHEMA_VERSION and conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='kv_documents'").fetchone():
+                from .recovery_start import snapshot
+                snapshot(conn, self.db_path.parent, "upgrade")
             conn.executescript(SCHEMA_SQL)
             _upgrade_schema(conn)
+            self._conn = conn
+            from .portable import rebind_copy
+            rebind_copy(self, conn)
         except BaseException:
+            self._conn = None
             conn.close()
             raise
         try:
@@ -630,6 +658,23 @@ class UnifiedDatabase:
                 except Exception:
                     pass
                 self._conn = None
+
+    def bind_library(self, settings, library_id, root):
+        from .portable import register
+        with self._lock:
+            register(self, self._connect(), settings, library_id, root, self.db_path.parent)
+
+    def snapshot(self):
+        from .recovery_start import snapshot
+        with self._lock:
+            return snapshot(self._connect(), self.db_path.parent, "manual")
+
+    def integrity(self):
+        from .recovery_start import check_database
+        with self._lock:
+            conn = self._connect()
+            check_database(conn)
+            return conn.execute("PRAGMA user_version").fetchone()[0]
 
     def _sync_domain_tables(self, conn: sqlite3.Connection, doc_path: str, filename: str,
                             namespace: str, owner_id: str, parsed: Any, now: float) -> None:

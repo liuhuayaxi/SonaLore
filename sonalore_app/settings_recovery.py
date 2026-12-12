@@ -97,6 +97,7 @@ def recover(path, root=None):
                        (metadata_path(folder, COURSE_PROFILE).is_file() or (folder / '上课录音').is_dir())]
             payload = {'categories': list(dict.fromkeys(['未分类', *courses])), 'known_roots': [],
                        'library_layout': 'shared-courses-v1' if any((root / name / '上课录音').is_dir() for name in courses) else 'legacy'}
+        payload.pop('library_id', None)
         payload.update(storage_root=str(root.resolve()), schema_version=1)
         payload['known_roots'] = list(dict.fromkeys([*payload.get('known_roots', []), str(root.resolve())]))
     validate(payload)

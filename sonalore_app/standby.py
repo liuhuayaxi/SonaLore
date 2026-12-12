@@ -183,7 +183,7 @@ def run(args):
                     request=SimpleNamespace(base_url='http://'+headers.get('host',''),headers=headers,
                                             method=method,url=SimpleNamespace(path=path))
                     allowed=http_request_allowed(request,os.getenv('SONALORE_ALLOWED_ORIGINS',''),
-                                                 testing=bool(os.getenv('SONALORE_DATA_DIR')))
+                                                 testing=bool(os.getenv('SONALORE_DATA_DIR')) and os.getenv('SONALORE_PACKAGED') != '1')
                     control=(bool(os.getenv('SONALORE_INSTANCE')) and path.startswith('/api/service/') and method=='POST'
                              and service_header(headers, 'control')==os.getenv('SONALORE_INSTANCE'))
                     handled=(not allowed or control or

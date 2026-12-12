@@ -31,6 +31,8 @@
 </script>
 <link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance5">
 <link rel="stylesheet" href="/static/note-versions.css?v=5">
+    <link rel="stylesheet" href="/static/recovery.css?v=1" />
+    <script type="module" src="/static/js/recovery.js?v=1"></script>
 </head>
   <body class="workbench-page">
     <header class="app-header">
@@ -498,6 +500,44 @@
             </div>
             <progress id="libraryBackupProgress" class="wide hidden" style="width:100%" max="100" aria-label="日常备份进度"></progress>
             <p id="libraryBackupStatus" class="setting-hint wide" role="status" aria-live="polite">打包前请完成或暂停正在进行的任务。临时音频、缓存、旧任务、历史备份和模型不打包。</p>
+            </div>
+          </section>
+
+          <section class="settings-group wide" id="recoveryCenter" data-settings-page="library" aria-label="备份与恢复中心">
+            <div class="settings-group-heading"><b>备份与恢复中心</b></div>
+            <div class="recovery-block">
+              <small class="setting-hint" data-recovery="current"></small>
+              <div class="recovery-row">
+                <button class="mini-button" type="button" data-recovery="check">检查完整性与空间</button>
+                <button class="mini-button" type="button" data-recovery="catalog">准备复制资料库</button>
+              </div>
+              <div data-recovery="stats"></div>
+              <small class="setting-hint" data-recovery="health">只带课程换机时，先生成随库迁移文件，再将整个资料库复制到新安装的 library 目录。迁移文件含转写和笔记，请妥善保管。</small>
+            </div>
+            <div class="recovery-block">
+              <b>恢复日常备份</b>
+              <small class="setting-hint">选择自己导出的 ZIP，在本机校验后创建独立副本。原资料保留，账号、外部凭证与环境文件默认不启用。</small>
+              <div class="recovery-row"><input type="file" data-recovery="file" accept=".zip,application/zip" aria-label="选择并校验备份 ZIP" /></div>
+              <small class="setting-hint" data-recovery="preview" role="status"></small>
+              <label class="settings-checkbox"><input type="checkbox" data-recovery="preferences" /> 同时启用备份中的 AI 偏好和密钥</label>
+              <div class="recovery-row"><button type="button" class="mini-button primary-mini-button" data-recovery="restore" disabled>恢复为独立副本</button></div>
+              <div class="recovery-row">
+                <select data-recovery="profiles" aria-label="选择原资料库或恢复副本"></select>
+                <button type="button" class="mini-button" data-recovery="profile" disabled>切换资料库</button>
+              </div>
+            </div>
+            <div class="recovery-block">
+              <b>数据库快照</b>
+              <small class="setting-hint">升级和回退前自动保存。快照包含密钥，不包含 PDF 和音频。回退只恢复数据库。</small>
+              <div class="recovery-row">
+                <select data-recovery="snapshots" aria-label="数据库快照"></select>
+                <button class="mini-button" type="button" data-recovery="snapshot">保存快照</button>
+                <button class="mini-button" type="button" data-recovery="rollback" disabled>回退到快照</button>
+              </div>
+              <progress data-recovery="progress" aria-label="处理进度" hidden></progress>
+              <p class="setting-hint" data-recovery="status" role="status"></p>
+              <p data-recovery="pending" role="status" hidden></p>
+              <div class="recovery-row"><button data-recovery="cancel" type="button" class="mini-button" hidden>取消待执行操作</button></div>
             </div>
           </section>
 
