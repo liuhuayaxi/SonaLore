@@ -323,31 +323,46 @@ CREATE INDEX IF NOT EXISTS idx_kv_filename_parent ON kv_documents(filename, pare
 """
 
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 def _upgrade_schema(conn: sqlite3.Connection) -> None:
-    """Repair stale projections from the original (unversioned) schema once."""
-    if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
+    """Repair derived fields only. Keep original bytes, timestamps and modes."""
+    if conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION:
         return
     with conn:
         conn.execute("BEGIN IMMEDIATE")
-        if conn.execute("PRAGMA user_version").fetchone()[0] != 0:
-            return
-        # kv_documents is authoritative. A metadata-only REPLACE used to reset
-        # both of these fields, even on databases with intact transcripts.
-        conn.execute("""
-            UPDATE recordings SET
-              segments_json = coalesce((
-                SELECT payload_json FROM kv_documents
-                WHERE parent_dir = recordings.directory AND filename = 'transcript.json'
-                  AND is_valid_json = 1), segments_json),
-              source_manifest_json = coalesce((
-                SELECT payload_json FROM kv_documents
-                WHERE parent_dir = recordings.directory AND filename = '课程来源.json'
-                  AND is_valid_json = 1), source_manifest_json)
-        """)
-        conn.execute("DROP INDEX IF EXISTS idx_kv_filename")
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError("数据库版本高于当前程序，请先升级 SonaLore")
+        if version < 1:
+            # kv_documents is authoritative. A metadata-only REPLACE used to reset
+            # both of these fields, even on databases with intact transcripts.
+            conn.execute("""
+                UPDATE recordings SET
+                  segments_json = coalesce((
+                    SELECT payload_json FROM kv_documents
+                    WHERE parent_dir = recordings.directory AND filename = 'transcript.json'
+                      AND is_valid_json = 1), segments_json),
+                  source_manifest_json = coalesce((
+                    SELECT payload_json FROM kv_documents
+                    WHERE parent_dir = recordings.directory AND filename = '课程来源.json'
+                      AND is_valid_json = 1), source_manifest_json)
+            """)
+            conn.execute("DROP INDEX IF EXISTS idx_kv_filename")
+        if version < 2:
+            rows = conn.execute("""
+                SELECT doc_path, filename FROM kv_documents
+                WHERE (filename = 'transcript.json' AND namespace = 'recording'
+                       AND instr(doc_path, '.review-notes') > 0)
+                   OR (namespace = 'general' AND (filename = '.recording-discard.json'
+                       OR instr(doc_path, '.review-notes') > 0 OR instr(doc_path, '.course-chunks') > 0))
+            """).fetchall()
+            for path, name in rows:
+                namespace, owner = _classify_document(path, name)
+                if namespace in {"review_notes", "course_chunks", "recording_aux"}:
+                    conn.execute("UPDATE kv_documents SET namespace=?, owner_id=? WHERE doc_path=?",
+                                 (namespace, owner, path))
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
@@ -448,12 +463,13 @@ def is_managed_json_path(path: str | os.PathLike, *, internal: bool = False) -> 
     # Existing data from older builds remains addressable by its exact key.
     if internal and _classify_document(str(norm), name)[0] != "general":
         return True
-    if (name in {"课程来源.json", "transcript.json"}
-            and get_db().contains_key(str(norm.with_name("session.json")))):
+    if not _raw_exists(norm, follow_symlinks=False) and get_db().contains_key(str(norm)):
         return True
-    if _raw_exists(norm, follow_symlinks=False):
-        return False
-    return get_db().contains_key(str(norm))
+    # Older builds could leave sidecars on disk after indexing the session.
+    # Never infer that a physical session itself is ours just by scanning.
+    info = _recording_document(norm)
+    return bool(info and name != "session.json" and
+                get_db().contains_key(str(info[1] / "session.json")))
 
 
 _CLOCK_LOCK = threading.Lock()
@@ -468,6 +484,40 @@ def _monotonic_ns(candidate: int | None = None) -> int:
             now = _LAST_NS + 1
         _LAST_NS = now
         return now
+
+
+_SESSION_FILES = {
+    "session.json": "recording", "transcript.json": "recording", "课程来源.json": "recording",
+    "classroom-chat.json": "chat", "classroom-notes.json": "chat",
+    ".recording-discard.json": "recording_aux",
+}
+_SESSION_DIRS = {
+    ".note-history": "note_history", ".refinement-checkpoints": "refinement",
+    ".refinement-history": "refinement", ".correction-finalizations": "refinement",
+    ".correction-decisions": "refinement", ".correction-verifications": "refinement",
+}
+_REVIEW_FILES = {"task.json", "materials.json", "history.json", "learning-scope.json",
+                 "images.json", "proposed-note.json", "image-bindings.json", "transcript.json"}
+
+
+def _recording_document(path: Path) -> tuple[str, Path] | None:
+    """Recognize only application sidecars and return their owning session directory."""
+    parent, name = path.parent, path.name
+    if ".review-notes" in parent.parts:
+        # The note writer snapshots its input. It must never replace the ASR transcript.
+        package = next(folder for folder in path.parents if folder.name == ".review-notes")
+        relative = path.relative_to(package).parts
+        if ((len(relative) == 2 and (name in _REVIEW_FILES or re.fullmatch(r"coverage-part-\d+\.json", name)))
+                or (len(relative) >= 3 and relative[1] in {"markdown-batches", "sessions"})):
+            return "review_notes", package.parent
+        return None
+    if parent.name == ".course-chunks" and path.stem.isdecimal():
+        return "course_chunks", parent.parent
+    if parent.name in _SESSION_DIRS:
+        return _SESSION_DIRS[parent.name], parent.parent
+    if name in _SESSION_FILES:
+        return _SESSION_FILES[name], parent
+    return None
 
 
 def _classify_document(doc_path: str, filename: str) -> tuple[str, str]:
@@ -491,14 +541,9 @@ def _classify_document(doc_path: str, filename: str) -> tuple[str, str]:
         "operation.json",
     } or (filename == "jobs.json" and ("/uploads/" in lower or "/vga-slides/" in lower or "/private/" in lower or "/local-data/" in lower)):
         return "queue", filename
-    if filename in {"session.json", "transcript.json", "课程来源.json"}:
-        return "recording", str(Path(doc_path).parent)
-    if filename in {"classroom-chat.json", "classroom-notes.json"}:
-        return "chat", str(Path(doc_path).parent)
-    if "/.note-history/" in lower:
-        return "note_history", str(Path(doc_path).parent.parent)
-    if any(seg in lower for seg in ("/.refinement-checkpoints/", "/.refinement-history/", "/.correction-finalizations/", "/.correction-decisions/", "/.correction-verifications/")):
-        return "refinement", str(Path(doc_path).parent.parent)
+    info = _recording_document(Path(doc_path))
+    if info:
+        return info[0], str(info[1])
     if filename in {"asset.json", "question.json"} or (filename == "index.json" and (".sonalore-files" in lower or ".qwenasr-files" in lower)):
         return "course_asset", str(Path(doc_path).parent)
     if "/yuketang/" in lower:
@@ -515,6 +560,32 @@ def _raw_iterdir_paths(directory: Path) -> list[Path]:
     except OSError:
         pass
     return out
+
+
+def _recording_files(directory: Path):
+    """Do not traverse course materials, attachments, or directory links."""
+    for name in _SESSION_FILES:
+        path = directory / name
+        if not _raw_is_symlink(path) and _raw_is_file(path):
+            yield path
+    for name in (*_SESSION_DIRS, ".course-chunks", ".review-notes"):
+        folder = directory / name
+        if _raw_is_symlink(folder) or not _raw_is_dir(folder):
+            continue
+        stack = [folder]
+        while stack:
+            parent = stack.pop()
+            for path in _raw_iterdir_paths(parent):
+                if _raw_is_symlink(path):
+                    continue
+                if _raw_is_dir(path):
+                    if name == ".review-notes" and (parent == folder or
+                            path.relative_to(folder).parts[1] in {"markdown-batches", "sessions"}):
+                        stack.append(path)
+                elif path.suffix == ".json" and _raw_is_file(path):
+                    info = _recording_document(path)
+                    if info and info[1] == directory:
+                        yield path
 
 
 class UnifiedDatabase:
@@ -715,6 +786,8 @@ class UnifiedDatabase:
         conn.execute("DELETE FROM task_queues WHERE doc_path = ?", (doc_path,))
         conn.execute("DELETE FROM course_assets WHERE doc_path = ?", (doc_path,))
         conn.execute("DELETE FROM yuketang_store WHERE doc_path = ?", (doc_path,))
+        if str(Path(doc_path).parent) != owner_id:
+            return  # A nested review transcript belongs to a note task, not the ASR projection.
         if filename == "session.json":
             conn.execute("DELETE FROM recordings WHERE directory = ?", (owner_id,))
         elif filename == "transcript.json":
@@ -736,12 +809,46 @@ class UnifiedDatabase:
                 _norm_path_str(path),
                 raw,
                 mode=st.st_mode & 0o777,
-                mtime_ns=_monotonic_ns(st.st_mtime_ns),
+                mtime_ns=st.st_mtime_ns,
+                preserve_mtime=True,
                 commit=commit,
             )
             if commit:
                 _raw_unlink_safe(path)
             return True
+
+    def adopt_recording(self, directory: Path, metadata: dict) -> None:
+        """Reclaim a restored session as one transaction, only after an explicit load."""
+        session = directory / "session.json"
+        if (not _raw_is_file(session) or _raw_is_symlink(session) or _raw_is_symlink(directory)
+                or not isinstance(metadata, dict) or not metadata.get("id")
+                or metadata.get("kind") not in ("microphone", "upload")
+                or not is_managed_json_path(session, internal=True)):
+            return
+        with self._lock:
+            if not _raw_is_file(session):
+                return
+            migrated = []
+            conn = self._connect()
+            with conn:
+                for path in _recording_files(directory):
+                    if not is_managed_json_path(path, internal=True):
+                        continue
+                    before = _RAW_OS_LSTAT(path)
+                    existing = conn.execute("SELECT raw_bytes FROM kv_documents WHERE doc_path=?",
+                                            (_norm_path_str(path),)).fetchone()
+                    if existing is not None and existing[0] != _raw_read_bytes(path):
+                        raise FileExistsError(f"数据库中已有不同版本的课次文件 {path}")
+                    if not self.ensure_migrated_file(path, commit=False):
+                        raise OSError(f"无法读入恢复的课次文件 {path}")
+                    migrated.append((path, before))
+            for path, before in migrated:
+                # A sync provider may replace a file during the transaction.
+                with contextlib.suppress(FileNotFoundError):
+                    after = _RAW_OS_LSTAT(path)
+                    if (os.path.samestat(before, after) and before.st_size == after.st_size
+                            and before.st_mtime_ns == after.st_mtime_ns):
+                        _raw_unlink_safe(path)
 
     def ensure_migrated_dir(self, directory: str | os.PathLike, *, recursive: bool = False) -> int:
         """Scan ``directory`` on disk and migrate any managed JSON files into SQLite."""
@@ -1079,7 +1186,7 @@ class UnifiedDatabase:
                     if _norm_path_str(path) != key or not _raw_is_dir(path.parent):
                         raise OSError("录音子目录已移动，请重新加载资料库")
                     row = self._connect().execute(
-                        "SELECT raw_bytes FROM kv_documents WHERE doc_path=?", (key,)
+                        "SELECT raw_bytes, mode, mtime_ns FROM kv_documents WHERE doc_path=?", (key,)
                     ).fetchone()
                     # Use the real OS calls. A filesystem restore must work
                     # outside this Python process, including after a restart.
@@ -1090,6 +1197,9 @@ class UnifiedDatabase:
                         out.write(row["raw_bytes"])
                         out.flush()
                         os.fsync(out.fileno())
+                    stamp = int(row["mtime_ns"])
+                    os.utime(path, ns=(stamp, stamp))
+                    _RAW_OS_CHMOD(path, int(row["mode"]) & 0o777)
                 self.delete_prefix(directory)
             except BaseException:
                 for path in created:
@@ -1591,6 +1701,8 @@ def _move_tree(db: UnifiedDatabase, source: Path, target: Path, copy_function) -
         raise shutil.Error(f"目标目录已存在：{target}")
     if Path(_norm_dir_str(target)).is_relative_to(Path(_norm_dir_str(source))):
         raise shutil.Error("不能将目录移动到自身内部")
+    if not _raw_is_dir(target.parent):
+        target.parent.mkdir(parents=True, exist_ok=True)
     try:
         _RAW_OS_RENAME(source, target)
     except OSError as exc:
@@ -1689,6 +1801,8 @@ def _hook_shutil_rmtree(path, ignore_errors: bool = False, onerror=None, **kwarg
 
 
 def _hook_shutil_copyfile(src, dst, *, follow_symlinks: bool = True):
+    if getattr(_IN_RAW_CALL, "active", False):
+        return _RAW_SHUTIL_COPYFILE(src, dst, follow_symlinks=follow_symlinks)
     src_p, dst_p = Path(src), Path(dst)
     if is_managed_json_path(src_p) and not _raw_is_symlink(src_p) and get_db().has_document(src_p):
         raw = get_db().read_bytes(src_p)
@@ -1701,6 +1815,8 @@ def _hook_shutil_copyfile(src, dst, *, follow_symlinks: bool = True):
 
 
 def _hook_shutil_copy2(src, dst, *, follow_symlinks: bool = True):
+    if getattr(_IN_RAW_CALL, "active", False):
+        return _RAW_SHUTIL_COPY2(src, dst, follow_symlinks=follow_symlinks)
     src_p, dst_p = Path(src), Path(dst)
     if _raw_is_dir(dst_p):
         dst_p = dst_p / src_p.name

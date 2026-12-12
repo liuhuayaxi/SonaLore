@@ -184,3 +184,136 @@ class DatabaseIntegrityTests(unittest.TestCase):
             self.assertTrue(database._raw_is_file(target / filename))
         database._RAW_OS_RENAME(target, self.folder)
         self.assertEqual(storage.RecordingRecord.load(self.folder).segments, self.segments)
+        self.assertTrue(self.db.contains_key(str(self.meta)))
+        self.assertFalse(database._raw_is_file(self.meta))
+
+    def test_restored_recording_reclaims_only_its_own_files_on_first_load(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        files = {
+            "课程来源.json": "recording", "classroom-chat.json": "chat",
+            "classroom-notes.json": "chat", ".recording-discard.json": "recording_aux",
+            ".note-history/1.json": "note_history", ".correction-decisions/1.json": "refinement",
+            ".refinement-checkpoints/2.json": "refinement", ".course-chunks/00001.json": "course_chunks",
+        }
+        for name in ("task", "materials", "history", "learning-scope", "images", "proposed-note",
+                     "image-bindings", "transcript", "coverage-part-1", "markdown-batches/plan"):
+            files[f".review-notes/abc/{name}.json"] = "review_notes"
+        for name, namespace in files.items():
+            path = self.folder / name
+            atomic_json(path, {"name": name})
+            self.assertFalse(database._raw_is_file(path), name)
+            row = self.db._connect().execute("SELECT namespace, owner_id FROM kv_documents WHERE doc_path=?",
+                                             (str(path),)).fetchone()
+            self.assertEqual(tuple(row), (namespace, str(self.folder)))
+        attachments = ("settings.json", ".review-notes/abc/other.json", ".course-chunks/other.json")
+        for filename in attachments:
+            with open(self.folder / filename, "wb") as stream:
+                stream.write(b'{"third_party":true}')
+        self.db.export_tree(self.folder)
+        self.db.close()
+        self.assertEqual(list(self.library.rglob("session.json")), [self.meta])
+        self.assertTrue(database._raw_is_file(self.meta))
+        record = storage.RecordingRecord.load(self.folder)
+        self.assertEqual(record.segments, self.segments)
+        for name in (*files, "session.json", "transcript.json"):
+            path = self.folder / name
+            self.assertTrue(self.db.contains_key(str(path)), name)
+            self.assertFalse(database._raw_is_file(path), name)
+        for filename in attachments:
+            path = self.folder / filename
+            self.assertFalse(self.db.contains_key(str(path)))
+            self.assertEqual(database._raw_read_bytes(path), b'{"third_party":true}')
+        (self.folder / ".review-notes/abc/transcript.json").unlink()
+        self.assertEqual(self.projection(), (self.segments, {"name": "课程来源.json"}))
+
+    def test_restore_failure_leaves_complete_physical_session_and_no_partial_projection(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        chat = self.folder / "classroom-chat.json"
+        atomic_json(chat, {"messages": []})
+        self.db.export_tree(self.folder)
+        self.db._connect().execute("""
+            CREATE TRIGGER stop_restore BEFORE INSERT ON kv_documents
+            WHEN NEW.filename='classroom-chat.json' BEGIN SELECT RAISE(ABORT,'stop restore'); END
+        """)
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "stop restore"):
+            storage.RecordingRecord.load(self.folder)
+        for path in (self.meta, self.text, chat):
+            self.assertTrue(database._raw_is_file(path))
+            self.assertFalse(self.db.contains_key(str(path)))
+        self.assertEqual(self.db._connect().execute("SELECT count(*) FROM recordings").fetchone()[0], 0)
+
+    def test_non_recording_and_linked_sidecars_stay_on_disk(self):
+        for path in (self.meta, self.text):
+            with open(path, "wb") as stream:
+                stream.write(b'{"id":"web-session","kind":"browser"}')
+        storage.RecordingRecord.load(self.folder)
+        self.assertTrue(database._raw_is_file(self.meta))
+        self.assertTrue(database._raw_is_file(self.text))
+        other = self.root / "outside"
+        other.mkdir()
+        with open(other / "1.json", "wb") as stream:
+            stream.write(b'{}')
+        try:
+            (self.folder / ".note-history").symlink_to(other, target_is_directory=True)
+        except OSError:
+            self.skipTest("directory symlinks unavailable")
+        with open(self.meta, "w") as stream:
+            json.dump(self.session, stream)
+        storage.RecordingRecord.load(self.folder)
+        self.assertTrue(database._raw_is_file(other / "1.json"))
+
+    def test_export_and_reopen_keep_mode_and_modification_time(self):
+        self.db.write_json(self.meta, self.session, mode=0o640)
+        stamp = 1700000000123456000
+        with self.db._connect() as conn:
+            conn.execute("UPDATE kv_documents SET mtime_ns=? WHERE doc_path=?", (stamp, str(self.meta)))
+        self.db.export_tree(self.folder)
+        st = database._RAW_OS_STAT(self.meta)
+        self.assertEqual(st.st_mtime_ns, stamp)
+        if os.name != "nt":
+            self.assertEqual(st.st_mode & 0o777, 0o640)
+        storage.RecordingRecord.load(self.folder)
+        self.assertEqual(self.meta.stat().st_mtime_ns, stamp)
+        if os.name != "nt":
+            self.assertEqual(self.meta.stat().st_mode & 0o777, 0o640)
+
+    def test_v1_review_transcript_is_reclassified_without_touching_asr(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        snapshot = self.folder / ".review-notes" / "abc" / "transcript.json"
+        atomic_json(snapshot, {"blocks": []})
+        with self.db._connect() as conn:
+            conn.execute("UPDATE kv_documents SET namespace='recording', owner_id=parent_dir WHERE doc_path=?",
+                         (str(snapshot),))
+            conn.execute("PRAGMA user_version = 1")
+        self.db.close()
+        row = self.db._connect().execute("SELECT namespace, owner_id FROM kv_documents WHERE doc_path=?",
+                                         (str(snapshot),)).fetchone()
+        self.assertEqual(tuple(row), ("review_notes", str(self.folder)))
+        snapshot.unlink()
+        self.assertEqual(self.projection(), (self.segments, None))
+
+    def test_cross_device_move_of_ancestor_carries_nested_and_unscanned_files(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        with open(self.folder / "classroom-notes.json", "wb") as stream:
+            stream.write(b'{"notes":[]}')
+        target = self.root / "other" / "new" / "library"
+        with patch.object(database, "_RAW_OS_RENAME", side_effect=OSError(errno.EXDEV, "other volume")):
+            shutil.move(self.library, target)
+        moved = target / self.folder.relative_to(self.library)
+        self.assertTrue(self.db.contains_key(str(moved / "session.json")))
+        self.assertEqual(storage.RecordingRecord.load(moved).segments, self.segments)
+        notes = moved / "classroom-notes.json"
+        self.assertEqual(json.loads(notes.read_bytes()), {"notes": []})
+        self.assertTrue(self.db.contains_key(str(notes)))
+        self.assertFalse(self.library.exists())
+
+    def test_restore_conflict_keeps_database_and_external_copy(self):
+        self.db.write_recording(self.folder, self.session, self.segments)
+        with open(self.meta, "w") as stream:
+            json.dump({**self.session, "title": "other"}, stream)
+        with self.assertRaises(FileExistsError):
+            storage.RecordingRecord.load(self.folder)
+        self.assertEqual(json.loads(database._raw_read_bytes(self.meta))["title"], "other")
+        row = self.db._connect().execute("SELECT raw_bytes FROM kv_documents WHERE doc_path=?",
+                                         (str(self.meta),)).fetchone()
+        self.assertEqual(json.loads(row[0]), self.session)
