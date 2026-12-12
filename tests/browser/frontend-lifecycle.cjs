@@ -88,6 +88,7 @@ async function main(){
       else if(p==='/api/ideashell/edit-auto-push')data={enabled:true,quiet_seconds:1800};
       else if(p==='/api/library/drive')data={options:{pdf:true,transcripts:true,notes:true,automatic:false,interval_minutes:60},connected:false,configured:false,busy:false,authorizing:false,account:{},job:null};
       else if(p==='/api/library/backup')data={backup:null};
+      else if(p==='/api/library/recovery'&&method==='GET')data={active:'',root:'/synthetic',profiles:[],snapshots:[],pending:null};
       else if(p==='/api/library/events'){await route.fulfill({status:200,contentType:'text/event-stream',body:': offline\n\n'});return;}
       else if(/^\/api\/recordings\/[^/]+$/.test(p))data={session:state.records[p.split('/')[3]]};
       else if(p.endsWith('/summary-status'))data={job:{running:false,status:'completed'},session:state.records[p.split('/')[3]]};
@@ -385,13 +386,20 @@ async function main(){
     await scenario('12-drive-settings-are-lazy-and-poll-only-while-visible',async(page,s,context,origin)=>{
       await page.goto(origin);await page.waitForFunction(()=>!document.getElementById('recordButton').disabled);
       const count=()=>s.requests.filter(r=>r.p==='/api/library/drive').length;
+      const recoveryReads=()=>s.requests.filter(r=>r.p==='/api/library/recovery').length;
       assert.equal(count(),0);
+      assert.equal(recoveryReads(),0);
       await page.locator('#openSettingsDialog').click();await page.locator('[data-settings-tab="library"]').click();
+      await page.waitForFunction(()=>document.querySelector('[data-recovery="current"]').textContent.includes('/synthetic'));
+      assert.equal(recoveryReads(),1);
+      assert(await page.locator('[data-recovery="restore"]').isDisabled());
+      assert(await page.locator('[data-recovery="rollback"]').isDisabled());
       await until(()=>count()===1,'Opening Drive settings did not fetch its status');
       await page.waitForFunction(()=>document.getElementById('driveBackupStatus').textContent.includes('连接 Google'));
       const status=await page.locator('#driveBackupStatus').textContent();assert.match(status,/连接 Google/);
       await page.locator('#closeSettingsDialog').click();await page.waitForTimeout(1700);assert.equal(count(),1);
-      s.proof={requestsBeforeOpening:0,requestsAfterOpening:1,requestsAfterClosing:0};
+      assert.equal(recoveryReads(),1);
+      s.proof={requestsBeforeOpening:0,requestsAfterOpening:1,requestsAfterClosing:0,recoveryReads:1};
     });
     await scenario('13-related-refresh-discovers-new-course-materials',async(page,s,context,origin)=>{
       await page.goto(origin+'/?chat=A&panel=related');
