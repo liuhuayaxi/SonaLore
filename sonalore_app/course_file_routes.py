@@ -193,7 +193,7 @@ def attachment_arguments(schema, filename, data):
 
 
 class CourseFileAPI:
-    def __init__(self, settings, recordings, ideashell, conversion_lock):
+    def __init__(self, settings, recordings, ideashell, conversion_lock, *, note_callback=None):
         self.store = CourseFiles(settings)
         self.recordings, self.ideashell = recordings, ideashell
         self.conversion_lock = conversion_lock
@@ -206,8 +206,8 @@ class CourseFileAPI:
         self.router = APIRouter(prefix="/api/course-files")
         from .vga_jobs import VGAJobs
         self.vga_jobs = VGAJobs(self.store, self.lock, self.tasks,
-                                recordings=self.recordings, auto=self.auto,
-                                start_conversion=self.start_conversion)
+                                recordings=self.recordings, note_callback=note_callback,
+                                start_conversion=self.convert_video_slides)
         self.vga_jobs.routes(self.router, self.guard)
         self.routes()
 
@@ -574,6 +574,23 @@ class CourseFileAPI:
         origin = request.headers.get("origin")
         if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
             raise HTTPException(403, "请从当前本机工作台页面操作")
+
+    async def convert_video_slides(self, category, asset_id):
+        """Explicit OCR joins the normal conversion queue even when auto-scan is off."""
+        await self.start_conversion(category, asset_id)
+        await self.wait_for_conversion(category, asset_id)
+
+    async def wait_for_conversion(self, category, asset_id):
+        task = self.tasks.get((category, asset_id))
+        if task:
+            try:
+                await asyncio.shield(task)
+            except asyncio.CancelledError:
+                if not task.cancelled():
+                    raise
+        item, _ = self.store.get(category, asset_id)
+        if item.get('conversion', {}).get('status') != 'completed':
+            raise ValueError('课件已保存，MinerU 识别未完成，请在任务中心查看并重试')
 
     async def start_conversion(self, category, asset_id, force=False, resume=False, new_attempt=False, provider_override=None):
         async with self.lock:

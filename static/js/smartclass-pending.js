@@ -2,7 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id), DAYS = 3;
   const checked = new Set(), seen = new Set();
-  let data = null, loading = false, loaded = false, submitting = false, account, generation = 0;
+  let data = null, loading = false, loaded = false, submitting = false, account, provider, generation = 0;
   const HEADERS = {'Content-Type': 'application/json', 'X-SonaLore-Client': 'smartclass'};
   const REASONS = {user_lesson: '已隐藏此课次', user_course: '已隐藏整门课', rule: '按规则跳过', local_recording: '已有本地录音'};
   async function api(path, options) {
@@ -91,7 +91,7 @@
   }
   function render() {
     const items = data?.items || [], hidden = data?.hidden || [];
-    $('pendingPanel').hidden = false;
+    $('pendingPanel').hidden = provider !== activeProviderId || !getActiveProvider()?.capabilities?.supports_pending;
     $('pendingRange').textContent = '最近 ' + (data?.days || DAYS) + ' 天' + (data ? ' · ' + items.length + ' 节' : '');
     $('pendingList').replaceChildren(...items.map(item => lesson(item, false)));
     $('hiddenList').replaceChildren(...hidden.map(item => lesson(item, true)));
@@ -111,7 +111,7 @@
     const request = generation;
     loading = true; $('pendingStatus').textContent = '正在检查课次…'; sync();
     try {
-      const result = await api('/api/pending?days=' + DAYS + (refresh ? '&refresh=true' : ''));
+      const result = await api(providerPath('/api/pending?days=' + DAYS + (refresh ? '&refresh=true' : '')));
       if (request !== generation) return;
       data = result;
       for (const i of data.items) if (!seen.has(i.group_id)) { seen.add(i.group_id); checked.add(i.group_id); }
@@ -134,7 +134,7 @@
         for (let k = 0; k < ids.length; k += 30) {
           if (request !== generation) return;
           const batch = ids.slice(k, k + 30);
-          const result = await api('/api/import', {method: 'POST', headers: HEADERS, body: JSON.stringify({ids: batch, course, account})});
+          const result = await api('/api/import', {method: 'POST', headers: HEADERS, body: JSON.stringify({ids: batch, course, account, provider_id: provider})});
           if (request !== generation) return;
           if (result.deferred) deferred = true;
           batch.forEach(id => checked.delete(id));
@@ -159,12 +159,14 @@
   });
   window.addEventListener('smartclass-status', () => {
     const s = window.courseStatus;
-    if (account !== s.active_account) {
+    if (account !== s.active_account || provider !== activeProviderId) {
+      provider = activeProviderId;
       account = s.active_account; generation++;
       data = null; submitting = loading = loaded = false; checked.clear(); seen.clear();
       $('pendingPanel').hidden = true; showHidden(false);
     }
     sync();
-    if (!loaded && !loading && s.authenticated && s.courses?.length) load();
+    if (!getActiveProvider()?.capabilities?.supports_pending) return;
+    if (!loaded && !loading && (s.authenticated || provider !== 'njupt_smartclass') && s.courses?.length) load();
   });
 })();

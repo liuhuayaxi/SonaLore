@@ -221,7 +221,18 @@ pdf_ai_lock = asyncio.Lock()
 pdf_jobs = PDFJobs(pdf_ai_lock)
 pdf_ai_jobs = pdf_jobs.jobs
 pdf_ai_background_tasks = pdf_jobs.tasks
-course_file_api = CourseFileAPI(app_settings, recording_store, ideashell_manager, pdf_ai_lock)
+
+
+def submit_vga_note(record, asset_id, spec):
+    start_summary_job(record, {
+        "config": spec.note_config,
+        "material_coverage": "selected_files",
+        "_preserve_review_materials": True,
+    })
+
+
+course_file_api = CourseFileAPI(app_settings, recording_store, ideashell_manager, pdf_ai_lock,
+                                note_callback=submit_vga_note)
 course_file_api.auto.busy = lambda: bool({'recording','recording_operation','batch','classroom_chat','inference','pdf'} & set(standby_blockers()))
 library_watch = LibraryWatch(app_settings, recording_store)
 library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
@@ -4551,6 +4562,7 @@ app.include_router(backup_router(backup_manager,
 # routes remain unchanged, so the old course service can still be tested in
 # isolation while the desktop launcher exposes it at http://127.0.0.1:8765/course/.
 smartclass_service.app.state.recording_store = recording_store
+smartclass_service.app.state.course_file_api = course_file_api
 smartclass_service.app.state.course_stream_manager = course_stream_manager
 app.mount("/course", smartclass_service.app)
 

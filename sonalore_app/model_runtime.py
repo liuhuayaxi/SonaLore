@@ -572,7 +572,7 @@ class ModelManager:
                     return "", "", 0.0
                 async def infer():
                     async with self.infer_lock:
-                        await self.load()
+                        await self.load(force_local=True)
                         loaded = time.monotonic()
                         if self.status != "ready" or self.worker is None or not self.worker.is_alive():
                             raise RuntimeError(self.detail)

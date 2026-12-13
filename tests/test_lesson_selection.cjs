@@ -6,7 +6,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname, '../static/js/smartclass.js'), 'utf8')
   .replace(/\r\n/g, '\n')
   .replace(/\ncheckSession\(\);\nscheduledRefresh\(\);\s*$/, `
-globalThis.selection = {loadLessons, renderLessons, renderCourseState, checkSession, refresh,
+globalThis.selection = {loadLessons, renderLessons, renderCourseState, checkSession, refresh, loadProviders,
   groups(value) { currentGroups = value; renderLessons(); },
   ids() { return [...selectedLessonIds]; }};`);
 
@@ -61,6 +61,7 @@ function environment(groups = [group('a'), group('b')]) {
       requests.push({url, body: init?.body ? JSON.parse(init.body) : null});
       const data = url.startsWith('/api/lessons?') ? await env.lessonResponse(url)
         : url === '/api/import' ? await env.importResponse()
+        : url === '/api/providers' ? env.providers
         : url.startsWith('/api/status') ? env.status() : {saved: true};
       return {ok: true, json: async () => data};
     },
@@ -74,6 +75,37 @@ function environment(groups = [group('a'), group('b')]) {
   env.ids = () => Array.from(env.api.ids());
   return env;
 }
+
+test('provider endpoint and status polling honor disabled sources, order and an empty registry', async () => {
+  const env = environment();
+  const tabs = () => env.element('providerSwitcher').children.map(btn => btn.dataset.providerId);
+  const school = {id:'njupt_smartclass', kind:'catalog'};
+  const video = {id:'bilibili', kind:'url_input'};
+  const custom = {id:'custom', kind:'url_input'};
+  env.providers = {providers:[school]};
+  await env.api.loadProviders();
+  assert.deepEqual(tabs(), [school.id]);
+  env.api.renderCourseState({...env.status(), providers:[custom, video, school]});
+  assert.deepEqual(tabs(), ['custom', 'bilibili', 'njupt_smartclass']);
+  env.api.renderCourseState({...env.status(), providers:[custom, video]});
+  assert.equal(env.element('catalogCourseControls').hidden, true);
+  assert.equal(env.element('urlInputControls').hidden, false);
+  env.providers = {providers:[]};
+  await env.api.loadProviders();
+  assert.deepEqual(tabs(), []);
+  assert.equal(env.element('urlInputControls').hidden, true);
+  assert.equal(env.element('catalogCourseControls').hidden, true);
+  assert.equal(env.element('import').disabled, true);
+});
+
+test('manual lesson refresh bypasses standby and retains the selected catalog provider', async () => {
+  const env = environment();
+  env.providers = {providers: [{id: 'campus', kind: 'catalog'}]};
+  await env.api.loadProviders();
+  env.element('courses').value = 'course-a';
+  await env.element('loadLessons').onclick();
+  assert.equal(env.requests.at(-1).url, '/api/lessons?course=course-a&refresh=true&provider_id=campus');
+});
 
 test('checking a lesson updates the count and polling keeps the same checkbox and choice', () => {
   const env = environment();

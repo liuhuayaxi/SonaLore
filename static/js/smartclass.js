@@ -54,7 +54,11 @@ try {
   if (initialProvider) activeProviderId = initialProvider;
 } catch (_) {}
 function getActiveProvider() {
-  return availableProviders.find(p => p.id === activeProviderId) || availableProviders[0] || DEFAULT_PROVIDERS[0];
+  return availableProviders.find(p => p.id === activeProviderId) || availableProviders[0];
+}
+function providerPath(path) {
+  if (!activeProviderId || activeProviderId === 'njupt_smartclass') return path;
+  return path + (path.includes('?') ? '&' : '?') + 'provider_id=' + encodeURIComponent(activeProviderId);
 }
 function isUrlInputProvider(provider = getActiveProvider()) {
   return provider?.kind === 'url_input';
@@ -86,22 +90,27 @@ function renderProviderSwitcher() {
 }
 function applyProviderUI(provider = getActiveProvider()) {
   const urlMode = isUrlInputProvider(provider);
-  $('catalogCourseControls').hidden = urlMode;
+  $('catalogCourseControls').hidden = !provider || urlMode;
   $('urlInputControls').hidden = !urlMode;
-  $('allowSingleRow').hidden = urlMode;
-  $('discoveryHeading').textContent = urlMode ? '解析课程视频与分 P' : '选择课程与课次';
+  $('allowSingleRow').hidden = !provider || urlMode;
+  $('discoveryHeading').textContent = !provider ? '请在设置中启用课程来源' : urlMode ? '解析课程视频与分 P' : '选择课程与课次';
+  if (!provider?.capabilities?.supports_pending) $('pendingPanel').hidden = true;
   if (urlMode) {
-    $('pendingPanel').hidden = true;
     if (provider.url_input?.placeholder) $('provider-url-input').placeholder = provider.url_input.placeholder;
     if (provider.url_input?.button_label) $('resolveProviderUrl').textContent = provider.url_input.button_label;
   }
   renderProviderSwitcher();
-  if (window.courseStatus || urlMode) renderAccounts(window.courseStatus || {});
+  if (window.courseStatus || urlMode || !provider) renderAccounts(window.courseStatus || {});
   updateSelection();
 }
 function selectProvider(providerId, opts = {}) {
-  const target = availableProviders.find(p => p.id === providerId) || DEFAULT_PROVIDERS.find(p => p.id === providerId) || availableProviders[0];
-  if (!target) return getActiveProvider();
+  const target = availableProviders.find(p => p.id === providerId) || availableProviders[0];
+  if (!target) {
+    activeProviderId = '';
+    clearLessons();
+    applyProviderUI();
+    return;
+  }
   const changed = target.id !== activeProviderId;
   activeProviderId = target.id;
   const defaultMode = target.capabilities?.default_import_mode || (target.id === 'bilibili' ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
@@ -115,6 +124,11 @@ function selectProvider(providerId, opts = {}) {
   updateImportModeHint();
   if (changed && !opts.preserveLessons) {
     clearLessons();
+    $('courses').value = '';
+    $('pendingPanel').hidden = true;
+    courseVersion = '';
+    statusSignature = '';
+    lastSessionCheck = 0;
     notice();
   }
   applyProviderUI(target);
@@ -126,23 +140,15 @@ function selectProvider(providerId, opts = {}) {
       globalThis.history.replaceState(null, '', u);
     }
   } catch (_) {}
-  if (changed && !isUrlInputProvider(target) && $('courses').value && !loadingCourse) {
-    void loadLessons();
+  if (changed && !opts.preserveLessons && !isUrlInputProvider(target) && !providersLoading) {
+    void checkSession();
   }
   return target;
 }
 const switchProvider = selectProvider;
 function mergeProviders(remoteList) {
-  if (!Array.isArray(remoteList) || !remoteList.length) return availableProviders;
-  const byId = new Map();
-  for (const def of DEFAULT_PROVIDERS) byId.set(def.id, {...def});
-  for (const item of remoteList) {
-    if (item && typeof item.id === 'string' && item.id) {
-      const existing = byId.get(item.id) || {};
-      byId.set(item.id, {...existing, ...item, capabilities: {...(existing.capabilities || {}), ...(item.capabilities || {})}});
-    }
-  }
-  availableProviders = [...byId.values()];
+  if (!Array.isArray(remoteList)) return availableProviders;
+  availableProviders = remoteList.filter(item => typeof item?.id === 'string' && item.id);
   return availableProviders;
 }
 async function loadProviders() {
@@ -152,15 +158,17 @@ async function loadProviders() {
     const r = await fetch('/api/providers', {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(10000)});
     if (r?.ok) {
       const data = await r.json().catch(() => null);
-      const list = Array.isArray(data) ? data : (Array.isArray(data?.providers) ? data.providers : []);
-      if (list.length) mergeProviders(list);
-      providersLoaded = true;
+      const list = Array.isArray(data) ? data : data?.providers;
+      if (Array.isArray(list)) {
+        mergeProviders(list);
+        providersLoaded = true;
+      }
     }
   } catch (_) {
     // Graceful fallback to DEFAULT_PROVIDERS when endpoint is not ready.
   } finally {
+    selectProvider(activeProviderId);
     providersLoading = false;
-    selectProvider(activeProviderId, {preserveLessons: true});
   }
   return availableProviders;
 }
@@ -347,7 +355,7 @@ async function resolveProviderUrl() {
     if (serial === loadSerial) { loadingCourse = ''; updateSelection(); }
   }
 }
-async function loadLessons() {
+async function loadLessons(forceRefresh = false) {
   const key = $('courses').value;
   if (!key) return;
   const serial = ++loadSerial;
@@ -356,7 +364,8 @@ async function loadLessons() {
   $('lessonsStatus').hidden = false;
   updateSelection(); notice();
   try {
-    const response = await fetch('/api/lessons?course=' + encodeURIComponent(key),
+    const path = '/api/lessons?course=' + encodeURIComponent(key) + (forceRefresh ? '&refresh=true' : '');
+    const response = await fetch(providerPath(path),
       {signal: globalThis.AbortSignal?.timeout?.(35000)});
     const result = await response.json();
     if (serial !== loadSerial) return;
@@ -374,22 +383,29 @@ async function loadLessons() {
   }
 }
 function lastCourseKey() {
-  return 'smartclass.lastCourse.' + (window.courseStatus?.active_account || '');
+  const prefix = activeProviderId === 'njupt_smartclass' ? '' : activeProviderId + '.';
+  return 'smartclass.lastCourse.' + prefix + (window.courseStatus?.active_account || '');
 }
 function renderCourseState(s) {
-  if (Array.isArray(s.providers) && s.providers.length) {
+  if (Array.isArray(s.providers)) {
     mergeProviders(s.providers);
-    renderProviderSwitcher();
+    providersLoaded = true;
+    if (!availableProviders.some(p => p.id === activeProviderId)) {
+      selectProvider(activeProviderId);
+      s = {...s, courses: []};
+    } else {
+      applyProviderUI();
+    }
   }
   if (isUrlInputProvider()) $('pendingPanel').hidden = true;
   busy = ['connecting','syncing'].includes(s.state);
-  $('refresh').disabled = busy || !s.identity;
+  $('refresh').disabled = busy || !activeProviderId || (activeProviderId === 'njupt_smartclass' && !s.identity);
   $('courses').disabled = busy && !s.courses.length;
   $('cancelConnection').hidden = !busy && s.session_check !== 'checking';
   $('cancelConnection').disabled = cancellingConnection;
   $('stop').hidden = s.state !== 'running';
   $('resumeQueue').hidden = busy || s.state === 'running' || !(s.queue?.remaining);
-  $('resumeQueue').disabled = !s.identity && !isUrlInputProvider();
+  $('resumeQueue').disabled = !s.identity && activeProviderId === 'njupt_smartclass';
   const version = JSON.stringify(s.courses.map(c => [c.key, c.CourseName, c.TeacherName, c.ClassID, c.VideoTotal]));
   if (version !== courseVersion) {
     courseVersion = version;
@@ -499,6 +515,10 @@ function renderCourseState(s) {
 }
 let editingAccount = false, loginTarget = '', accountVersion = '';
 function renderAccounts(s = {}) {
+  if (!activeProviderId) {
+    for (const id of ['savedAccountControls', 'login', 'providerCookieSection', 'connectedAccount', 'accountFeedback']) $(id).hidden = true;
+    return;
+  }
   if (isUrlInputProvider()) {
     const provider = getActiveProvider();
     $('accountLabel').textContent = (provider.short_label || provider.name || '视频来源') + ' 账号凭证（可选）';
@@ -514,7 +534,7 @@ function renderAccounts(s = {}) {
   }
   $('accountLabel').textContent = '统一身份认证';
   $('providerCookieSection').hidden = true;
-  const accounts = s.saved_accounts || [];
+  const accounts = activeProviderId === 'njupt_smartclass' ? (s.saved_accounts || []) : [];
   const list = $('savedAccount');
   const version = JSON.stringify([accounts, s.active_account, s.preferred_account]);
   if (version !== accountVersion) {
@@ -531,7 +551,7 @@ function renderAccounts(s = {}) {
   $('savedAccountControls').hidden = !accounts.length;
   $('login').hidden = !!accounts.length && !editingAccount;
   $('cancelAccount').hidden = !accounts.length;
-  const connected = s.authenticated && s.identity;
+  const connected = activeProviderId === 'njupt_smartclass' && s.authenticated && s.identity;
   $('connectedAccount').hidden = !connected;
   $('connectedAccount').textContent = connected ? '已连接 · ' + (s.identity.name || s.active_account) : '';
   const working = ['connecting','syncing','running'].includes(s.state) || s.session_check === 'checking';
@@ -618,14 +638,15 @@ async function refresh() {
   refreshInFlight = (async () => {
     try {
       const course = $('courses').value;
-      const r = await fetch('/api/status' + (course ? '?course=' + encodeURIComponent(course) : ''),
+      const provider = activeProviderId;
+      const r = await fetch(providerPath('/api/status' + (course ? '?course=' + encodeURIComponent(course) : '')),
         {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(15000)}), s = await r.json();
       if (!r.ok) throw Error('无法读取课程状态');
-      if (course !== $('courses').value) { refreshQueued = true; return; }
+      if (provider !== activeProviderId || course !== $('courses').value) { refreshQueued = true; return; }
       refreshFailed = false;
-      if (s.service === 'courses' && !providersLoaded && !providersLoading) void loadProviders();
+      if (s.service === 'courses' && !Array.isArray(s.providers) && !providersLoaded && !providersLoading) void loadProviders();
       if (continuePendingReplay(s)) return;
-      const signature = JSON.stringify([course, s]);
+      const signature = JSON.stringify([provider, course, s]);
       if (signature === statusSignature) return;
       statusSignature = signature;
       $('state').textContent = s.message;
@@ -637,9 +658,9 @@ async function refresh() {
         courseVersion = '';
       }
       window.courseStatus = s;
-      window.dispatchEvent(new Event('smartclass-status'));
       import('/static/js/notifications.js?v=sonalore-rename-1').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
       renderCourseState(s);
+      window.dispatchEvent(new Event('smartclass-status'));
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;
       $('state').textContent = '本机服务已停止或连接中断，请启动 SonaLore 后重试';
@@ -656,12 +677,13 @@ async function refresh() {
   return refreshInFlight;
 }
 async function checkSession() {
-  if (isUrlInputProvider() && !pendingReplayURL()) return;
   if (autoSessionPaused || sessionCheckInFlight || Date.now() - lastSessionCheck < 60000) return;
   sessionCheckInFlight = true;
   lastSessionCheck = Date.now();
   try {
-    await post('/api/ensure-session', {replay_only:!!pendingReplayURL()});
+    if (!providersLoaded && !pendingReplayURL()) await loadProviders();
+    if (!activeProviderId || (isUrlInputProvider() && !pendingReplayURL())) return;
+    await post('/api/ensure-session', {provider_id:activeProviderId, replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
     await refresh();
   } catch (error) { notice(error.message); }
@@ -671,7 +693,7 @@ $('login').addEventListener('submit', async e => {
   autoSessionPaused = false;
   e.preventDefault(); notice();
   try {
-    await post('/api/connect', {username:$('username').value,password:$('password').value,save:$('save').checked,
+    await post('/api/connect', {provider_id:activeProviderId,username:$('username').value,password:$('password').value,save:$('save').checked,
       replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
     loginTarget = $('username').value.trim();
@@ -686,12 +708,12 @@ $('reconnect').onclick = async () => {
 };
 $('resumeQueue').onclick = async () => { try { await post('/api/resume'); await refresh(); } catch (e) { notice(e.message); } };
 $('courses').onchange = () => { clearLessons(); try { localStorage.setItem(lastCourseKey(), $('courses').value); } catch {} if ($('courses').value) loadLessons(); };
-$('loadLessons').onclick = loadLessons;
+$('loadLessons').onclick = () => loadLessons(true);
 $('allowSingle').onchange = renderLessons;
 $('refresh').onclick = async () => {
   autoSessionPaused = false;
   notice();
-  try { await post('/api/refresh'); await refresh(); } catch (e) { notice(e.message); }
+  try { await post(providerPath('/api/refresh')); await refresh(); } catch (e) { notice(e.message); }
 };
 let optionsSaveTimer = 0, optionsDirty = false;
 function selectedOptions() {
@@ -812,6 +834,5 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', scheduledRefresh);
 window.addEventListener('pageshow', () => checkSession());
-if (activeProviderId !== 'njupt_smartclass') selectProvider(activeProviderId, {preserveLessons: true});
 checkSession();
 scheduledRefresh();
