@@ -15,8 +15,8 @@ from fastapi import Body, HTTPException, Request
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 from .request_security import validate_local_input_path
-from .storage import safe_component
-from .video_pipeline import EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput, create_or_update_direct_video_record
+from .video_pipeline import (EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput,
+                             create_or_update_direct_video_record, video_path_component)
 
 
 ACTIVE = {'queued', 'running', 'stopping'}
@@ -92,7 +92,7 @@ class VGAJobs:
                 async with self.lock:
                     if any(job['status'] in ACTIVE for job in self.jobs.values()):
                         raise HTTPException(409, '已有 VGA 提取任务，请等待完成或取消后再开始')
-                    name = safe_component(str(payload.get('display_name') or path.stem), '录屏')
+                    name = video_path_component(str(payload.get('display_name') or path.stem), '录屏')
                     job = {'id': uuid.uuid4().hex, 'category': category, 'video_path': str(path),
                            'title': name, 'name': name + '(VGA课件).pdf',
                            'status': 'queued', 'progress': 0,

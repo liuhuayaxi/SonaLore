@@ -1409,10 +1409,12 @@ async def import_vga(group, complete, category, entry):
 
 
 async def extract_group_video(group, options, entry, import_mode, files):
-    from .video_pipeline import VideoContentJobSpec, VideoContentPipeline, VideoSegmentInput
+    from .video_pipeline import VideoContentJobSpec, VideoContentPipeline, VideoSegmentInput, video_path_component
 
     provider_id = str(options.get("provider_id") or group.get("provider_id") or "njupt_smartclass")
     category_hint = str(options.get("category") or group.get("course_name") or "未分类")
+    if category_hint not in files.store.settings.categories:
+        category_hint = video_path_component(category_hint, "未分类")
     update_import_phase(entry, "download", 10, "正在解析视频轨道与字幕信息")
     entry["message"] = "正在解析视频轨道与字幕信息"
     save_imports(force=False)

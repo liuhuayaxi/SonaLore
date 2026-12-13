@@ -69,6 +69,12 @@ def lesson_import_statuses(groups, records, imports, queue_items):
 
     result = {}
     for group in groups:
+        task = tasks.get(group['id'], {})
+        # Direct video creates a completed record before OCR and note submission.
+        # Until both steps finish, the queue owns the lesson's visible state.
+        direct_state = task.get('state') if task.get('import_mode') == 'video_direct_no_asr' else None
+        if direct_state == 'error':
+            direct_state = 'interrupted'
         periods = []
         for video in group.get('videos') or [{'NewID': group['id']}]:
             ident = str(video['NewID'])
@@ -100,6 +106,8 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                     states.append('paused' if record.get('course_stream', {}).get('paused') else
                                   'running' if record.get('status') in {'processing', 'active'} else 'interrupted')
             state = 'completed' if archived else pending_state(states)
+            if direct_state in {'queued', 'running', 'paused', 'interrupted'}:
+                state = direct_state
             periods.append({'video_id': ident, 'period': str(video.get('NodeName') or ''),
                             'state': state, 'label': LABELS[state]})
         completed = sum(period['state'] == 'completed' for period in periods)
