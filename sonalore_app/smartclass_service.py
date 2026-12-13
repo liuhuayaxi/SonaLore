@@ -27,6 +27,7 @@ from .standby import COURSE_CACHE_TTL
 from .smartclass import (STATE_DIR, SavedAccounts, SmartClassClient, SmartClassError, private_json,
                         LoginRequired, NJUPTSmartClassProvider, current_term, extract_audio, connection_error)
 from .course_download import stream_audio
+from .course_replay import archive_source_metadata
 from .replay_bridge import replay_bridge_router
 from .course_import_status import VGA_FALLBACK_WARNING, lesson_import_statuses, recording_inventory, slides_archived, video_ids
 from .ai_preferences import ai_preferences, PROVIDER_FIELDS
@@ -1061,6 +1062,10 @@ async def consume_stream(local, path, entry, **kwargs):
     return complete
 
 
+def save_course_source(path, manifest):
+    private_json(path, archive_source_metadata(manifest))
+
+
 async def import_stream(local, group, config, entry, run_options: dict | None = None):
     """The decoder blocks only on durable upload, while the main server runs ASR."""
     headers = {"X-SonaLore-Client": "smartclass"}
@@ -1107,9 +1112,11 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
         update_import_phase(entry, "download", 1, "正在获取回放音轨地址")
         async with platform_lock:
             sources = await asyncio.to_thread(client.audio_sources, group)
+    # Only this download uses the provider's current media URLs and request headers.
+    archived_sources = archive_source_metadata(sources)
     response = await local.post(WORKBENCH + "/api/course-streams", json={
         "key": group["id"], "duration": group["duration"], "config": config,
-        "sources": [{k: v for k, v in source.items() if k != "url"} for source in sources],
+        "sources": archived_sources,
     }, headers=headers)
     if response.status_code == 404:
         raise SmartClassError("请重启语音工作台以启用分段下载转写")
@@ -1171,9 +1178,9 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
                          for s in previous.get("sources", []) if s.get("duration_seconds")}
             completed.update({(str(s["video_id"]), str(s["segment_id"])): s
                               for s in previous.get("completed_sources", [])})
-            private_json(source_path, {**previous, **source_meta,
+            save_course_source(source_path, {**previous, **source_meta,
                 "title": group["title"], "periods": group.get("periods", []),
-                "sources": [{k:v for k,v in source.items() if k != "url"} for source in sources],
+                "sources": archived_sources,
                 "completed_sources": list(completed.values()),
             })
             def progress(part, seconds, duration):
@@ -1212,7 +1219,7 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
                     completed = {(str(s["video_id"]), str(s["segment_id"])): s
                                  for s in existing.get("completed_sources", [])}
                     completed.update({(str(s["video_id"]), str(s["segment_id"])): s for s in manifest})
-                    private_json(source_path, {**existing, "completed_sources": list(completed.values())})
+                    save_course_source(source_path, {**existing, "completed_sources": list(completed.values())})
                     r = await local.post(WORKBENCH + f"/api/course-streams/{ident}/finish", json={"count": next_index}, headers=headers)
                     r.raise_for_status()
                     finished_input = True
@@ -1402,7 +1409,7 @@ async def import_vga(group, complete, category, entry):
     entry['vga'] = saved
     complete_import_phase(entry, 'vga', detail)
     try:
-        private_json(path, {**manifest, 'vga': saved})
+        save_course_source(path, {**manifest, 'vga': saved})
     except OSError:
         logging.warning('Cannot save SmartClass VGA checkpoint for %s', group['id'])
     save_imports()
@@ -1690,7 +1697,8 @@ async def import_group(group: dict, run_options: dict | None = None):
                     update_import_phase(entry, "download", value, detail)
                     status["message"] = f"{group['title']}：{entry['message']}"
                 manifest = await asyncio.to_thread(extract_audio, sources, audio_path, progress, stop_event)
-                private_json(manifest_path, {**fallback_meta, "title": group["title"], "periods": group.get("periods", []), "sources": manifest})
+                save_course_source(manifest_path, {**fallback_meta, "title": group["title"],
+                                                  "periods": group.get("periods", []), "sources": manifest})
             complete_import_phase(entry, "download", "回放音频已获取并合并")
             update_import_phase(entry, "asr", 1, "音频已就绪，正在启动本地转写")
             entry.update(message="音频拼接完成，正在文件转写")
@@ -1719,7 +1727,7 @@ async def import_group(group: dict, run_options: dict | None = None):
             entry["message"] = "转写已归档，AI 精修在后台继续"
         if manifest_path.exists():
             target = Path(complete["directory"]) / "课程来源.json"
-            private_json(target, {**read_json(target, {}), **read_json(manifest_path, {})})
+            save_course_source(target, {**read_json(target, {}), **read_json(manifest_path, {})})
         if vga_enabled:
             await import_vga(group, complete, category, entry)
         entry.update(state="running", message="转写已归档，AI 精修在后台继续" if correction_deferred else "音频与转写已归档")

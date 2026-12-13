@@ -152,7 +152,8 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                 {"from": 0.2, "to": 1.2, "content": "第一页是期末考试重点"},
                 {"from": 16.0, "to": 18.0, "content": "第二段视频讲解卷积定理"},
             ],
-            source_metadata={"bvid": "BV1xx411c7mD", "cid": 123456, "page": 1},
+            source_metadata={"bvid": "BV1xx411c7mD", "cid": 123456, "page": 1,
+                             "tracks": [{"Headers": {"aUtHoRiZaTiOn": "private-test-value"}}]},
         )
         result = await pipeline.run(spec)
         self.assertTrue(result.asset_id)
@@ -178,6 +179,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source_json["provider_id"], "bilibili")
         self.assertEqual(source_json["bvid"], "BV1xx411c7mD")
         self.assertEqual(source_json["vga_asset_id"], result.asset_id)
+        self.assertFalse("private-test-value" in json.dumps(source_json))
 
     async def test_generate_direct_video_note_updates_record_and_markdown(self):
         store = CourseFiles(self.settings)
@@ -293,6 +295,50 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record.metadata["summary_job"]["status"], "completed")
             self.assertIn("核心公式", record.metadata["ai_note_summary"]["summary"])
             push.assert_called_once()
+
+    async def test_bilibili_download_uses_current_login_but_archives_no_headers(self):
+        from sonalore_app import smartclass_service as service
+        from sonalore_app.providers.bilibili import BilibiliProvider
+        from tests.test_bilibili_provider import _make_mock_bilibili_transport
+
+        self.prepare_workbench()
+        api = self.enterContext(httpx.Client(transport=_make_mock_bilibili_transport()))
+        provider = BilibiliProvider(state_dir=self.private_root, http_client=api)
+        groups = provider.resolve_query("BV1ys411472E", category="信号与系统")
+        self.enterContext(patch.multiple(service, imports={}, STATE_DIR=self.private_root,
+                                         stop_event=threading.Event()))
+        self.enterContext(patch.object(service, "get_provider", return_value=provider))
+        video = self.video.read_bytes()
+        downloaded = []
+
+        def media(request):
+            downloaded.append(request.headers.get("Cookie", ""))
+            return httpx.Response(206, content=video,
+                                  headers={"content-range": f"bytes 0-{len(video)-1}/{len(video)}"})
+
+        client, async_client = httpx.Client, httpx.AsyncClient
+        self.enterContext(patch.object(httpx, "Client", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(media), **kw)))
+        summary = httpx.MockTransport(lambda _: httpx.Response(200, json={"accepted": True}))
+        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: async_client(
+            transport=summary, **kw)))
+        for group, generate in zip(groups, (True, False)):
+            provider.authenticate({"sessdata": f"fixture-{group.id}"}, save=False)
+            downloaded.clear()
+            await service.import_group(group.to_dict(), {
+                "import_mode": "video_direct_no_asr", "generate_summary": generate,
+            })
+            self.assertTrue(downloaded)
+            self.assertTrue(all(f"SESSDATA=fixture-{group.id}" in value and "buvid3=" in value
+                                for value in downloaded))
+            directory = Path(service.imports[group.id]["directory"])
+            source = (directory / "课程来源.json").read_text(encoding="utf-8")
+            session = (directory / "session.json").read_text(encoding="utf-8")
+            track = json.loads(source)["sources"][0]
+            self.assertEqual(track["video_id"], "BV1ys411472E")
+            self.assertEqual(track["segment_id"], str(group.videos[0]["cid"]))
+            self.assertFalse(any(marker in source + session for marker in ("SESSDATA", "buvid3", "fixture-")))
+            self.assertNotIn("headers", track.keys())
 
     async def test_direct_course_video_ocr_and_retry_only_unconfirmed_note(self):
         from sonalore_app import course_tasks, storage, smartclass_service as service

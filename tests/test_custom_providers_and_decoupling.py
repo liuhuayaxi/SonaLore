@@ -479,7 +479,7 @@ class SmartClassProviderDecouplingTestCase(unittest.IsolatedAsyncioTestCase):
                 "name": "自定义音视频源",
                 "resolver_type": "direct_media",
                 "default_import_mode": "audio_asr_plus_vga",
-                "headers": {"Referer": "https://custom.example.org/"},
+                "headers": {"Referer": "https://custom.example.org/", "aUtHoRiZaTiOn": "test-only"},
             }
         )
         self.assertEqual(custom_info["id"], "custom_stream_src")
@@ -491,6 +491,7 @@ class SmartClassProviderDecouplingTestCase(unittest.IsolatedAsyncioTestCase):
             category="数字信号处理",
         )[0].to_dict()
         lesson["duration"] = 120.0
+        provider.authenticate({"cookie": "SESSDATA=audio-fixture"}, save=False)
 
         rec_dir = self.tmp_path / "rec_dsp_01"
         rec_dir.mkdir(parents=True, exist_ok=True)
@@ -587,6 +588,11 @@ class SmartClassProviderDecouplingTestCase(unittest.IsolatedAsyncioTestCase):
                 # Verify 课程来源.json persisted provider_id and source_meta
                 source_json = json.loads((rec_dir / "课程来源.json").read_text(encoding="utf-8"))
                 self.assertEqual(source_json["provider_id"], "custom_stream_src")
+                self.assertTrue("Cookie" in streamed_sources[0]["headers"])
+                self.assertTrue("aUtHoRiZaTiOn" in streamed_sources[0]["headers"])
+                for payload in (stream_requests[0], source_json):
+                    self.assertFalse("headers" in payload["sources"][0])
+                    self.assertFalse("SESSDATA" in json.dumps(payload))
                 self.assertEqual(
                     source_json["origin_url"],
                     "https://custom.example.org/media/dsp_lecture01.mp4",
