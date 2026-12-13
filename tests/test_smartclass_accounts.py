@@ -83,7 +83,7 @@ class AccountSwitchTests(unittest.IsolatedAsyncioTestCase):
         service.status['identity'] = {'name': 'A'}
         service.course_rows['old'] = {}
         started, release = asyncio.Event(), asyncio.Event()
-        async def slow_groups(_):
+        async def slow_groups(_, provider_id):
             started.set(); await release.wait()
             return []
         with patch.object(service, 'PENDING_DELAY', 0), patch.object(service, 'load_course_groups', slow_groups):

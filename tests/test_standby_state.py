@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,6 +67,44 @@ class StandbyStateTests(unittest.TestCase):
 
 
 class ConditionalReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_course_responses_expire_before_standby_consumes_the_request(self):
+        from sonalore_app.paths import PRIVATE_ROOT
+        from sonalore_app.standby import cached_response
+
+        cache = PRIVATE_ROOT / 'services/http-cache'
+        generated = '2026-12-08T12:00:00+08:00'
+        start = datetime.fromisoformat(generated).timestamp()
+
+        async def application(scope, receive, send):
+            await send({'type': 'http.response.start', 'status': 200,
+                        'headers': [(b'content-type', b'application/json')]})
+            await send({'type': 'http.response.body', 'body': json.dumps({'generated_at': generated}).encode()})
+
+        async def send(message):
+            pass
+
+        activity = standby.Activity(application)
+        for url in ['/course/api/pending?days=3', '/course/api/lessons?course=demo']:
+            for suffix in ['', '&refresh=true']:
+                path, query = (url + suffix).split('?')
+                with patch('time.time', return_value=start + 90):
+                    await activity({'type': 'http', 'method': 'GET', 'path': path,
+                                    'query_string': query.encode()}, None, send)
+                self.assertIn(url + suffix, activity.urls)
+            with patch('time.time', return_value=start + 100):
+                self.assertIsNotNone(cached_response(cache, url))
+                self.assertIsNone(cached_response(cache, url + '&refresh=true'))
+            with patch('time.time', return_value=start + 120):
+                self.assertEqual(cached_response(cache, url) is None, 'pending' in url)
+            with patch('time.time', return_value=start + 210):
+                self.assertIsNone(cached_response(cache, url))
+
+        midnight = datetime.fromisoformat('2026-12-09T00:00:00+08:00').timestamp()
+        with patch('time.time', return_value=midnight - 10):
+            standby.save_response(url, 200, [], b'{}')
+        with patch('time.time', return_value=midnight):
+            self.assertIsNone(cached_response(cache, url))
+
     async def test_browser_304_from_prior_runtime_is_warmed_before_sleep(self):
         async def application(scope,receive,send):
             await send({'type':'http.response.start','status':304,'headers':[(b'etag',b'prior-version')]})

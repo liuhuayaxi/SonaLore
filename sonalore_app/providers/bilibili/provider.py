@@ -1,10 +1,14 @@
 """Bilibili course video provider plugin (direct video/slide extraction + optional CC subtitles)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import datetime
 import json
+import logging
 from pathlib import Path
 import re
+from threading import Lock
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -31,6 +35,11 @@ BILIBILI_USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 )
+
+
+class _AccessLimited(ProviderError):
+    def __init__(self):
+        super().__init__("B 站暂时限制了访问（HTTP 412），请稍后重试，或在浏览器中打开视频检查访问状态。")
 
 
 class BilibiliProvider(CourseProvider):
@@ -71,6 +80,9 @@ class BilibiliProvider(CourseProvider):
         self._transport = transport
         self._creds_path = self.state_dir / "credentials.json"
         self._sessdata: str | None = None
+        self._visitor_lock = Lock()
+        self._buvid3 = ""
+        self._visitor_expires = 0
 
     # ---- Cookie / Session Management ----
 
@@ -101,15 +113,48 @@ class BilibiliProvider(CourseProvider):
                 return item.split("=", 1)[1].strip()
         return val
 
-    def build_headers(self, *, include_cookie: bool = True) -> dict[str, str]:
+    def _client(self):
+        if self._http_client is not None:
+            return nullcontext(self._http_client)
+        return httpx.Client(timeout=20.0, transport=self._transport)
+
+    def _visitor_id(self) -> str:
+        # Keep only the site's anonymous visitor cookie for this provider instance.
+        with self._visitor_lock:
+            if time.time() < self._visitor_expires:
+                return self._buvid3
+            self._buvid3 = ""
+            self._visitor_expires = time.time() + 60
+            try:
+                with self._client() as client, client.stream(
+                    "GET", BILIBILI_REFERER, headers={"User-Agent": BILIBILI_USER_AGENT},
+                    timeout=8.0, follow_redirects=False,
+                ) as response:
+                    if response.status_code == 412:
+                        raise _AccessLimited()
+                    for cookie in response.cookies.jar:
+                        if cookie.name == "buvid3" and cookie.value and not cookie.is_expired():
+                            self._buvid3 = cookie.value
+                            self._visitor_expires = cookie.expires or float("inf")
+                            break
+            except httpx.HTTPError:
+                # A homepage outage need not prevent the API from working.
+                pass
+            return self._buvid3
+
+    def build_headers(self, *, include_cookie: bool = True, include_login: bool = True) -> dict[str, str]:
         headers = {
             "Referer": BILIBILI_REFERER,
             "User-Agent": BILIBILI_USER_AGENT,
         }
         if include_cookie:
-            sessdata = self._load_sessdata()
+            visitor = self._visitor_id()
+            cookies = [f"buvid3={visitor}"] if visitor else []
+            sessdata = self._load_sessdata() if include_login else ""
             if sessdata:
-                headers["Cookie"] = f"SESSDATA={sessdata}"
+                cookies.append(f"SESSDATA={sessdata}")
+            if cookies:
+                headers["Cookie"] = "; ".join(cookies)
         return headers
 
     def get_auth_status(self) -> AuthStatus:
@@ -173,33 +218,30 @@ class BilibiliProvider(CourseProvider):
         url: str,
         *,
         params: dict[str, Any] | None = None,
-        include_cookie: bool = True,
+        include_login: bool = True,
     ) -> Any:
-        headers = self.build_headers(include_cookie=include_cookie)
-        if self._http_client is not None:
-            resp = self._http_client.get(url, params=params, headers=headers, follow_redirects=True)
-            resp.raise_for_status()
-            return resp.json()
-        with httpx.Client(
-            timeout=20.0,
-            follow_redirects=True,
-            transport=self._transport,
-        ) as client:
-            resp = client.get(url, params=params, headers=headers)
+        headers = self._download_headers(url, include_login=include_login)
+        with self._client() as client:
+            resp = client.get(url, params=params, headers=headers, follow_redirects=True)
+            if resp.status_code == 412:
+                raise _AccessLimited()
             resp.raise_for_status()
             return resp.json()
 
+    def _download_headers(self, url: str, *, include_login: bool = True) -> dict[str, str]:
+        target = urlparse(url)
+        host = target.hostname or ""
+        trusted = target.scheme == "https" and host.endswith(
+            (".bilibili.com", ".bilivideo.com", ".bilivideo.cn", ".hdslb.com")
+        )
+        return self.build_headers(include_cookie=trusted, include_login=include_login)
+
     def _resolve_shortlink(self, short_url: str) -> str:
         headers = self.build_headers(include_cookie=False)
-        if self._http_client is not None:
-            resp = self._http_client.get(short_url, headers=headers, follow_redirects=True)
-            return str(resp.url)
-        with httpx.Client(
-            timeout=15.0,
-            follow_redirects=True,
-            transport=self._transport,
-        ) as client:
-            resp = client.get(short_url, headers=headers)
+        with self._client() as client:
+            resp = client.get(short_url, headers=headers, timeout=15.0, follow_redirects=True)
+            if resp.status_code == 412:
+                raise _AccessLimited()
             return str(resp.url)
 
     # ---- URL / BV Parsing ----
@@ -421,6 +463,8 @@ class BilibiliProvider(CourseProvider):
                         sub_list = [c for c in candidates if isinstance(c, dict) and c.get("subtitle_url")]
                         if sub_list:
                             break
+            except _AccessLimited:
+                return None
             except Exception:
                 continue
 
@@ -442,7 +486,7 @@ class BilibiliProvider(CourseProvider):
             sub_url = f"https:{sub_url}"
 
         try:
-            sub_json = self._request_json(sub_url, include_cookie=False)
+            sub_json = self._request_json(sub_url, include_login=False)
         except Exception:
             return None
 
@@ -476,7 +520,7 @@ class BilibiliProvider(CourseProvider):
     def _pick_best_dash_video(videos: list[dict[str, Any]]) -> dict[str, Any] | None:
         valid = [
             v for v in videos
-            if isinstance(v, dict) and (v.get("baseUrl") or v.get("base_url"))
+            if isinstance(v, dict) and str(v.get("baseUrl") or v.get("base_url") or "").strip()
         ]
         if not valid:
             return None
@@ -534,8 +578,8 @@ class BilibiliProvider(CourseProvider):
             "https://api.bilibili.com/x/player/wbi/playurl",
             "https://api.bilibili.com/x/player/playurl",
         )
-        play_data: dict[str, Any] | None = None
-        last_error: str = ""
+        failure = f"获取 Bilibili 视频流地址失败 ({bvid} cid={cid})"
+        last_error = failure
 
         for endpoint in playurl_endpoints:
             try:
@@ -550,30 +594,48 @@ class BilibiliProvider(CourseProvider):
                         "qn": 80,
                     },
                 )
-                if isinstance(payload, dict) and payload.get("code") == 0 and isinstance(payload.get("data"), dict):
-                    play_data = payload["data"]
-                    break
-                if isinstance(payload, dict):
-                    last_error = str(payload.get("message") or payload.get("code") or "")
-            except Exception as exc:
-                last_error = str(exc)
+            except _AccessLimited:
+                raise
+            except (httpx.HTTPError, ValueError):
+                last_error = f"{failure}：播放接口请求失败，请稍后重试"
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("code") != 0:
+                reason = payload.get("message") or payload.get("code") or "无可用流"
+                last_error = f"{failure}：{reason}"
+                continue
 
-        if not play_data:
-            raise ProviderError(f"获取 Bilibili 视频流地址失败 ({bvid} cid={cid}): {last_error or '无可用流'}")
+            # A successful response can contain metadata without any playable video.
+            play_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            dash = play_data.get("dash") if isinstance(play_data.get("dash"), dict) else {}
+            videos = dash.get("video")
+            best_video = self._pick_best_dash_video(videos) if isinstance(videos, list) else None
+            direct = play_data.get("durl") if isinstance(play_data.get("durl"), list) else []
+            durl_list = [
+                item for item in direct
+                if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].strip()
+            ]
+            if best_video or durl_list:
+                break
+            last_error = f"未能从 Bilibili 响应中解析出视频流 ({bvid} cid={cid})"
+            logging.getLogger(__name__).warning(
+                "Bilibili playurl code=0 without video: endpoint=%s cid=%d page=%d mode=%s",
+                urlparse(endpoint).path, cid, page, effective_mode,
+            )
+        else:
+            raise ProviderError(last_error)
 
         if duration <= 0.0:
             timelength_ms = play_data.get("timelength")
             if isinstance(timelength_ms, (int, float)) and timelength_ms > 0:
                 duration = round(float(timelength_ms) / 1000.0, 2)
 
-        stream_headers = self.build_headers(include_cookie=True)
         video_segments: list[MediaTrackSpec | dict[str, Any]] = []
         audio_segments: list[MediaTrackSpec | dict[str, Any]] = []
         need_audio = effective_mode not in ("video_direct_no_asr", "slides_only")
 
-        dash = play_data.get("dash") if isinstance(play_data.get("dash"), dict) else None
         if dash:
-            best_video = self._pick_best_dash_video(dash.get("video") or [])
             if best_video:
                 video_url = str(best_video.get("baseUrl") or best_video.get("base_url") or "").strip()
                 video_segments.append(
@@ -583,7 +645,7 @@ class BilibiliProvider(CourseProvider):
                         segment_id=str(cid),
                         duration=duration,
                         title=title,
-                        headers=dict(stream_headers),
+                        headers=self._download_headers(video_url),
                         kind="vga",
                         extra={
                             "bvid": bvid,
@@ -607,7 +669,7 @@ class BilibiliProvider(CourseProvider):
                             segment_id=str(cid),
                             duration=duration,
                             title=title,
-                            headers=dict(stream_headers),
+                            headers=self._download_headers(audio_url),
                             kind="audio",
                             extra={
                                 "bvid": bvid,
@@ -622,10 +684,7 @@ class BilibiliProvider(CourseProvider):
                     )
 
         if not video_segments:
-            durl_list = play_data.get("durl") if isinstance(play_data.get("durl"), list) else []
             for durl_item in durl_list:
-                if not isinstance(durl_item, dict) or not durl_item.get("url"):
-                    continue
                 direct_url = str(durl_item["url"]).strip()
                 seg_dur = float(durl_item.get("length") or 0.0) / 1000.0 if durl_item.get("length") else duration
                 spec_extra = {
@@ -644,7 +703,7 @@ class BilibiliProvider(CourseProvider):
                         segment_id=str(cid),
                         duration=seg_dur,
                         title=title,
-                        headers=dict(stream_headers),
+                        headers=self._download_headers(direct_url),
                         kind="vga",
                         extra=dict(spec_extra),
                     )
@@ -657,14 +716,11 @@ class BilibiliProvider(CourseProvider):
                             segment_id=str(cid),
                             duration=seg_dur,
                             title=title,
-                            headers=dict(stream_headers),
+                            headers=self._download_headers(direct_url),
                             kind="audio",
                             extra=dict(spec_extra),
                         )
                     )
-
-        if not video_segments:
-            raise ProviderError(f"未能从 Bilibili 响应中解析出视频流 ({bvid} cid={cid})")
 
         return LessonMediaManifest(
             provider_id="bilibili",

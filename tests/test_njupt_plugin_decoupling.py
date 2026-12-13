@@ -4,6 +4,7 @@ from __future__ import annotations
 from tests import isolation  # noqa: F401
 
 import asyncio
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import tempfile
@@ -12,11 +13,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
+import httpx
+
 from sonalore_app import course_dates, course_identity, course_import_status, course_replay, note_prompts
 from sonalore_app import smartclass, smartclass_pending, smartclass_service as service
 from sonalore_app.parallel_media import MediaStreamError
 from sonalore_app.providers import get_provider, list_providers, provider_registry
 from sonalore_app.providers.njupt_smartclass import NJUPTSmartClassProvider
+from sonalore_app.providers.template_university.provider import TemplateUniversityProvider
 from sonalore_app.video_pipeline import VideoContentResult
 
 
@@ -108,6 +112,69 @@ class NJUPTPluginDecouplingTests(unittest.TestCase):
             self.assertEqual(meta["started_at"], "2026-09-15T08:00:00+08:00")
 
 
+class CatalogIntegrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(
+            service, STATE_DIR=self.root, status={}, course_rows={}, group_rows={}, provider_courses={},
+            provider_groups={}, queue_state={"items": []}, pending_cache={}, imports={}, PENDING_DELAY=0,
+            platform_lock=asyncio.Lock(),
+        ))
+        self.enterContext(patch.object(service.app, "state",
+                                       SimpleNamespace(recording_store=SimpleNamespace(list_records=lambda: []))))
+        self.http = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=service.app), base_url="http://testserver",
+            headers={"Origin": "http://testserver", "X-SonaLore-Client": "smartclass"}))
+
+    async def test_resolved_video_cannot_pollute_school_pending_or_overwrite_catalog(self):
+        date = (datetime.now(smartclass_pending.TZ) - timedelta(days=1)).date().isoformat()
+        course = {"CourseName": "光学", "CourseID": 1, "ClassID": 2, "TeacherID": 3}
+        key = smartclass.course_key(course)
+        lesson = {"NewID": "optics", "StartTime": date + " 08:00", "StopTime": date + " 09:30"}
+        bili = {"course_key": key, "id": "bili", "title": "视频", "videos": [{"NewID": "bv1"}]}
+        self.enterContext(patch.object(service.client, "ensure_login", return_value={"name": "学生"}))
+        self.enterContext(patch.object(service.client, "courses", return_value=[course]))
+        videos = self.enterContext(patch.object(service.client, "videos", return_value=[lesson]))
+        self.enterContext(patch.object(get_provider("bilibili"), "resolve_query", return_value=[bili]))
+        ready = asyncio.Event()
+        self.enterContext(patch.object(service.app.state, "startup_catalog", ready, create=True))
+        first_read = asyncio.create_task(self.http.get("/api/pending?days=3"))
+        await asyncio.sleep(0)
+        self.assertFalse(first_read.done())
+        await service.load_courses(verify_session=True)
+        self.assertEqual((await first_read).status_code, 200)
+        response = await self.http.post("/api/resolve-url", json={"query": "BV1", "provider_id": "bilibili"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(service.course_rows[key]["CourseID"], 1)
+        pending = await self.http.get("/api/pending?days=3&refresh=true")
+        self.assertEqual(pending.status_code, 200, pending.text)
+        self.assertEqual([item["course_name"] for item in pending.json()["items"]], ["光学"])
+        self.assertEqual(videos.call_count, 2)
+        self.assertEqual(videos.call_args.args[0]["CourseID"], 1)
+        await service.load_courses()
+        self.assertIn("bili", service.groups_for("bilibili"))
+
+    async def test_catalog_plugin_login_status_lessons_and_refresh_without_school_client(self):
+        provider = TemplateUniversityProvider({"id": "campus", "kind": "catalog"}, self.root)
+        self.enterContext(patch.dict(provider_registry._providers, campus=provider))
+        self.enterContext(patch.object(service.client, "courses", side_effect=AssertionError))
+        self.enterContext(patch.object(service.client, "videos", side_effect=AssertionError))
+        response = await self.http.post("/api/connect", json={
+            "provider_id": "campus", "username": "student", "password": "fixture", "save": True})
+        self.assertEqual(response.status_code, 200, response.text)
+        refresh = await self.http.post("/api/refresh?provider_id=campus")
+        self.assertEqual(refresh.status_code, 200, refresh.text)
+        catalog = (await self.http.get("/api/status?provider_id=campus")).json()["courses"]
+        self.assertEqual(catalog[0]["CourseName"], "示例课程：计算机网络")
+        response = await self.http.get("/api/lessons", params={"course": catalog[0]["key"], "provider_id": "campus"})
+        self.assertEqual(response.status_code, 200, response.text)
+        lesson, = response.json()["groups"]
+        self.assertEqual(lesson["provider_id"], "campus")
+        self.assertEqual(lesson["import_status"]["state"], "new")
+        self.assertFalse(service.course_rows or service.group_rows)
+        self.assertEqual((await self.http.get("/api/pending?provider_id=campus")).status_code, 400)
+
+
 class DirectVideoServicePipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_import_group_direct_video_mode_skips_asr_and_runs_video_pipeline(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -154,6 +221,9 @@ class DirectVideoServicePipelineTests(unittest.IsolatedAsyncioTestCase):
             )
             bili_provider = get_provider("bilibili")
             with patch.object(service, "imports", {}), \
+                 patch.object(service.app, "state", SimpleNamespace(course_file_api=SimpleNamespace(
+                     store=SimpleNamespace(settings=SimpleNamespace(categories=[])),
+                     lock=None, start_conversion=AsyncMock(), wait_for_conversion=AsyncMock()))), \
                  patch.object(service, "save_imports"), \
                  patch.object(service, "stop_event", threading.Event()), \
                  patch.object(bili_provider, "resolve_media", return_value=fake_manifest) as resolve_mock, \

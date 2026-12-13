@@ -6,7 +6,9 @@ import copy
 def lesson_phases(entry, record=None):
     phases=copy.deepcopy(entry.get('phases') or {})
     phases.pop('verification', None)
-    if record is None:return phases
+    # A direct video record is archived before OCR and has no audio ASR stage.
+    if record is None or entry.get('import_mode') in {'video_direct_no_asr', 'slides_only'}:
+        return phases
     from .refinement import saved_progress
     stream=record.metadata.get('course_stream') or {}
     chunks=stream.get('chunks') or []
