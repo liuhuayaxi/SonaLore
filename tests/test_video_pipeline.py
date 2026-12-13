@@ -428,9 +428,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 await asyncio.gather(*list(api.tasks.values()))
 
-    async def test_custom_video_without_summary_and_slides_only(self):
-        from sonalore_app import smartclass_service as service
-
+    def prepare_new_course(self):
         with patch.object(AppSettings, "load"):
             settings = AppSettings()
         settings.storage_root = self.settings.storage_root
@@ -438,7 +436,12 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         settings.library_layout = self.settings.library_layout
         self.enterContext(patch.object(settings, "save"))
         self.settings = settings
-        self.prepare_workbench()
+        return self.prepare_workbench()
+
+    async def test_custom_video_without_summary_and_slides_only(self):
+        from sonalore_app import smartclass_service as service
+
+        self.prepare_new_course()
         self.enterContext(patch.multiple(service, imports={}, STATE_DIR=self.private_root,
                                          stop_event=threading.Event()))
         manifest = SimpleNamespace(video_segments=[{"source": str(self.video)}], subtitles=None, source_meta={})
@@ -450,8 +453,8 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             await service.import_group(group, {"import_mode": mode, "generate_summary": False})
             entry = service.imports[mode]
             self.assertEqual(entry["category"], "信号-系统-入门")
-            self.assertIn(entry["category"], settings.categories)
-            settings.save.assert_called_once()
+            self.assertIn(entry["category"], self.settings.categories)
+            self.settings.save.assert_called_once()
             self.assertEqual(entry["state"], "completed")
             self.assertEqual(entry["vga"]["pages"], 3)
             if mode == "slides_only":
@@ -462,6 +465,114 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                 rec = service.app.state.recording_store.find(entry["record_id"])
                 self.assertEqual(rec.metadata["review_material_ids"], [entry["vga"]["asset_id"]])
                 self.assertFalse(rec.metadata.get("summary_job"))
+
+    async def test_slides_upgrade_binds_archived_pdf_from_portable_category(self):
+        self.settings.library_layout = "legacy"
+        await self.check_slides_upgrade()
+
+    async def test_slides_upgrade_retries_binding_without_repeating_asr_or_extraction(self):
+        await self.check_slides_upgrade(fail_binding=True)
+
+    async def check_slides_upgrade(self, fail_binding=False):
+        from sonalore_app import course_tasks, storage, smartclass_service as service
+        from sonalore_app.course_stream import CourseStreamManager, course_stream_router
+
+        api = self.prepare_new_course()
+        records = service.app.state.recording_store
+        model = SimpleNamespace(active_jobs=0, cancel_unload=lambda: None, schedule_unload=lambda: None,
+                                transcribe=AsyncMock(return_value=("向量与线性组合", "Chinese", .1)))
+        manager = CourseStreamManager(model, records, self.settings, set())
+        self.addAsyncCleanup(manager.close)
+        self.enterContext(patch.dict(service.app.state._state, course_stream_manager=manager))
+        workbench = FastAPI()
+        workbench.include_router(course_stream_router(manager))
+
+        @workbench.get("/api/library")
+        def library():
+            return {"records": [record.list_item() for record in records.list_records()],
+                    "category_profiles": self.settings.category_profiles}
+
+        @workbench.get("/api/recordings/{ident}")
+        def recording(ident: str):
+            return {"session": records.find(ident).public()}
+
+        client = httpx.AsyncClient
+        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.ASGITransport(app=workbench), **kw)))
+        group = {"id": "lecture", "title": "向量", "provider_id": "bilibili", "duration": 3,
+                 "course_name": "【官方双语/合集】线性代数的本质 - 系列合集", "videos": [{"NewID": "p1"}]}
+        category = "【官方双语-合集】线性代数的本质 - 系列合集"
+        self.enterContext(patch.multiple(
+            service, imports={}, STATE_DIR=self.private_root / "smartclass", status={}, job=None,
+            options={"generate_summary": False, "ai_correction": False, "vga_extract": True},
+            queue_state={"items": []}, provider_groups={"bilibili": {"lecture": group}},
+            queue_wakeup=asyncio.Event(), stop_event=threading.Event(), import_completed_hooks=[]))
+        audio = {"video_id": "p1", "segment_id": 1, "duration": 3}
+        manifest = SimpleNamespace(video_segments=[{"source": str(self.video)}], audio_segments=[audio],
+                                   subtitles=None, source_meta={})
+        resolve = self.enterContext(patch.object(service.get_provider("bilibili"), "resolve_media", return_value=manifest))
+
+        def send_pcm(sources, on_chunk, *args):
+            on_chunk(bytes(3 * 16000 * 2), {"source": 1, "samples": 0})
+            return [{**audio, "duration_seconds": 3}]
+
+        self.enterContext(patch.object(service, "stream_audio", send_pcm))
+        selection = service.Selection(ids=["lecture"], provider_id="bilibili", import_mode="slides_only")
+        await service.start_import(selection)
+        await service.job
+        entry = service.imports["lecture"]
+        self.assertEqual(entry["state"], "completed", entry)
+        asset = entry["vga"]["asset_id"]
+        _, pdf = api.store.file(category, asset)
+        self.assertTrue(pdf.is_file())
+        self.video.unlink()
+        service.imports = service.read_json(service.STATE_DIR / "imports.json", {})
+        selection.import_mode = "audio_asr_plus_vga"
+        if fail_binding:
+            write = storage.atomic_json
+
+            def fail_save(path, data, **kwargs):
+                if Path(path).name == "session.json" and data.get("review_material_ids") == [asset]:
+                    raise OSError("cannot persist material binding")
+                return write(path, data, **kwargs)
+
+            with patch.object(storage, "atomic_json", fail_save):
+                await service.start_import(selection)
+                await service.job
+            entry = service.imports["lecture"]
+            self.assertEqual(entry["state"], "interrupted", entry)
+            self.assertEqual(entry["phases"]["vga"]["state"], "error")
+            state = (await service.import_statuses([group]))["lecture"]
+            self.assertEqual(state["state"], "interrupted")
+            self.assertIn("课件绑定失败", state["detail"])
+            self.assertFalse(state.get("vga_ready"))
+            with patch.object(course_tasks, "PRIVATE_ROOT", self.private_root), \
+                    patch.object(storage, "recording_store", records):
+                task, = course_tasks.course_tasks()
+                self.assertIn("retry", task["actions"])
+                self.assertIn("课件绑定失败", task["course_items"][0]["message"])
+            service.imports = service.read_json(service.STATE_DIR / "imports.json", {})
+            service.queue_state = service.read_json(service.STATE_DIR / "queue.json", {})
+            await service.resume_queue("lecture")
+        else:
+            await service.start_import(selection)
+        await service.job
+        entry = service.imports["lecture"]
+        self.assertEqual(entry["state"], "completed", entry)
+        record = records.find(entry["record_id"])
+        self.assertEqual(entry["category"], category)
+        self.assertEqual(record.metadata["category"], category)
+        self.assertEqual(record.metadata["review_material_ids"], [asset])
+        self.assertEqual(service.read_json(record.directory / "课程来源.json", {})["vga"]["asset_id"], asset)
+        self.assertEqual([item["id"] for item in api.store.list(category)], [asset])
+        self.assertTrue((await service.import_statuses([group]))["lecture"]["vga_ready"])
+        # A later user choice takes precedence over the saved slides receipt.
+        record.metadata.update(review_material_ids=[], review_material_selection={"source": "manual"})
+        record.save_metadata()
+        await service.import_vga(group, record.public(), category, entry)
+        self.assertEqual(records.find(record.id).metadata["review_material_ids"], [])
+        self.assertEqual(resolve.call_count, 2)
+        model.transcribe.assert_awaited_once()
 
     async def test_slides_archive_can_upgrade_to_transcription_after_restart(self):
         from sonalore_app import smartclass_service as service

@@ -32,7 +32,7 @@ from .replay_bridge import replay_bridge_router
 from .course_import_status import VGA_FALLBACK_WARNING, lesson_import_statuses, recording_inventory, slides_archived, video_ids
 from .ai_preferences import ai_preferences, PROVIDER_FIELDS
 from .api_protocol import api_mode, saved_provider
-from .smartclass_vga import extract_courseware
+from .smartclass_vga import CoursewareArchiveError, extract_courseware
 from . import smartclass_pending as pending_rules
 from .providers import IMPORT_MODES, ProviderError, get_provider, list_providers, provider_registry
 
@@ -299,7 +299,8 @@ async def reconcile_imports():
         return
     pending_items = [
         item for item in imports.values()
-        if item.get("record_id") and not (item.get("state") == "completed" and item.get("summary_generated"))
+        if item.get("record_id") and (item.get("vga") or {}).get("status") != "error"
+        and not (item.get("state") == "completed" and item.get("summary_generated"))
     ]
     if not pending_items:
         return
@@ -1020,6 +1021,14 @@ import_completed_hooks = []  # callables(entry) run after a lesson import comple
 
 
 def category_for(name, profiles):
+    from .video_pipeline import video_path_component
+
+    if name in profiles:
+        return name
+    name = video_path_component(name, "未分类")
+    if name in profiles:
+        return name
+
     def norm(text):
         text = re.sub(r"[（(].*?[）)]", "", text)
         return re.sub(r"(?:双语|[ABC])$", "", text).replace(" ", "")
@@ -1316,7 +1325,10 @@ async def import_vga(group, complete, category, entry):
     record = store.find(ident) if store else None
     path = Path(complete['directory']) / '课程来源.json'
     manifest = read_json(path, {})
-    asset = (manifest.get('vga') or {}).get('asset_id')
+    # Slides-only imports have no recording yet. Their PDF receipt lives in
+    # the lesson history until the first audio archive is created.
+    previous = entry.get('vga') or {}
+    asset = previous.get('asset_id') or (manifest.get('vga') or {}).get('asset_id')
     coverage_receipt = {}
     try:
         if stop_event.is_set():
@@ -1332,13 +1344,20 @@ async def import_vga(group, complete, category, entry):
         if ratio is not None:
             coverage_receipt['local_coverage'] = round(ratio, 4)
         covered = ratio is None or ratio >= VGA_MIN_LOCAL_COVERAGE
-        if not covered:
-            if asset and re.fullmatch(r'[a-f0-9]{32}', str(asset)):
-                try:
-                    from .course_files import CourseFiles
-                    CourseFiles(app_settings).file(category, asset, 'original')
-                except (ValueError, OSError):
+        prefer_slides = previous.get('from_slides') and not has_manual_material_selection(record)
+        if asset and (not covered or prefer_slides):
+            try:
+                from .course_files import CourseFiles
+                _, pdf = await asyncio.to_thread(CourseFiles(app_settings).file, category, asset, 'original')
+                if pdf.suffix.lower() != '.pdf':
                     asset = None
+            except (ValueError, FileNotFoundError):
+                asset = None
+            if stop_event.is_set():
+                raise SmartClassError('VGA 提取已暂停，可继续队列重试')
+        if asset and prefer_slides:
+            covered = False
+        if not covered:
             if not asset:
                 update_import_phase(entry, 'vga', 0, f'本地课件约覆盖 {ratio:.0%}，正在读取课堂投屏轨道')
                 save_imports()
@@ -1383,7 +1402,8 @@ async def import_vga(group, complete, category, entry):
                 raise SmartClassError('无法读取课堂转写')
             manager = getattr(app.state, 'course_stream_manager', None)
             stream = manager.jobs.get(ident) if manager else None
-            record = stream.record if stream else latest
+            task = getattr(stream, 'task', None)
+            record = stream.record if task and not task.done() else latest
             # A valid manual choice would have skipped extraction. Respect a
             # newer choice saved while coverage or extraction was running.
             protected = any(has_manual_material_selection(current) and (
@@ -1411,7 +1431,17 @@ async def import_vga(group, complete, category, entry):
     except Exception as exc:
         if stop_event.is_set():
             raise SmartClassError('VGA 提取已暂停，可继续队列重试') from exc
-        logging.warning('SmartClass VGA extraction failed for %s: %s', group['id'], type(exc).__name__)
+        logging.warning('SmartClass VGA import failed for %s: %s', group['id'], type(exc).__name__)
+        if asset or previous.get('from_slides') or isinstance(exc, CoursewareArchiveError):
+            # A saved transcript alone cannot complete a failed material handoff.
+            detail = '转写已归档，课件绑定失败；请检查课程资料库后在任务中心重试'
+            entry['vga'] = {**previous, 'status': 'error', 'error': detail}
+            if asset:
+                entry['vga']['asset_id'] = asset
+            entry.update(state='interrupted', message=detail)
+            update_import_phase(entry, 'vga', 0, detail, 'error')
+            save_imports()
+            raise SmartClassError(detail) from exc
         warnings = entry.setdefault('warnings', [])
         if VGA_FALLBACK_WARNING not in warnings:
             warnings.append(VGA_FALLBACK_WARNING)
@@ -1420,6 +1450,9 @@ async def import_vga(group, complete, category, entry):
     saved.update(coverage_receipt)
     if asset:
         saved['asset_id'] = asset
+        if previous.get('from_slides') and previous.get('asset_id') == asset:
+            saved['from_slides'] = True
+            saved['pages'] = previous.get('pages')
     entry['vga'] = saved
     complete_import_phase(entry, 'vga', detail)
     try:
@@ -1609,6 +1642,8 @@ async def import_group(group: dict, run_options: dict | None = None):
     vga_enabled = options.get('vga_extract', True)
     ident = group["id"]
     entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
+    if import_mode == "audio_asr_plus_vga" and slides_archived(entry):
+        entry["vga"]["from_slides"] = True
     if import_mode == "audio_asr_plus_vga" and entry.get("import_mode") == "video_direct_no_asr":
         # Keep the video record in the library. Only audio records can resume ASR.
         entry.pop("record_id", None)
@@ -1648,7 +1683,9 @@ async def import_group(group: dict, run_options: dict | None = None):
             entry.update(state="completed", message="课次已经归档，已跳过重复处理", progress=100)
             save_imports()
             return
-        category = category_for(group["course_name"], library.get("category_profiles", {}))
+        slide_category = entry.get("category") if (entry.get("vga") or {}).get("from_slides") else None
+        category = category_for(options.get("category") or slide_category or group["course_name"],
+                                library.get("category_profiles", {}))
         entry["category"] = category
         profile = library.get("category_profiles", {}).get(category, {})
         config = {"title": group["title"], "category": category, "language": "", "translation": "off",
@@ -1733,6 +1770,9 @@ async def import_group(group: dict, run_options: dict | None = None):
         saved_record = store.find(complete['id']) if store else None
         if saved_record is not None:
             from .refinement import saved_progress
+            # A resumed recording may already belong to a renamed course.
+            category = saved_record.metadata.get("category") or category
+            entry["category"] = config["category"] = category
             refinement = saved_progress(saved_record)
         if not correction_deferred and not refinement.get("remaining_segments"):
             complete_import_phase(entry, "correction", "首轮文字修正已保存")

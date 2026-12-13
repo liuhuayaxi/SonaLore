@@ -70,11 +70,12 @@ def lesson_import_statuses(groups, records, imports, queue_items):
     result = {}
     for group in groups:
         task = tasks.get(group['id'], {})
-        # Direct video creates a completed record before OCR and note submission.
-        # Until both steps finish, the queue owns the lesson's visible state.
-        direct_state = task.get('state') if task.get('import_mode') == 'video_direct_no_asr' else None
-        if direct_state == 'error':
-            direct_state = 'interrupted'
+        # A recording can finish before OCR, material binding or note submission.
+        vga = task.get('vga') or {}
+        pending_binding = vga.get('status') == 'error'
+        queue_state = task.get('state') if pending_binding or task.get('import_mode') == 'video_direct_no_asr' else None
+        if queue_state == 'error':
+            queue_state = 'interrupted'
         periods = []
         for video in group.get('videos') or [{'NewID': group['id']}]:
             ident = str(video['NewID'])
@@ -106,8 +107,8 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                     states.append('paused' if record.get('course_stream', {}).get('paused') else
                                   'running' if record.get('status') in {'processing', 'active'} else 'interrupted')
             state = 'completed' if archived else pending_state(states)
-            if direct_state in {'queued', 'running', 'paused', 'interrupted'}:
-                state = direct_state
+            if queue_state in {'queued', 'running', 'paused', 'interrupted'}:
+                state = queue_state
             periods.append({'video_id': ident, 'period': str(video.get('NodeName') or ''),
                             'state': state, 'label': LABELS[state]})
         completed = sum(period['state'] == 'completed' for period in periods)
@@ -123,7 +124,9 @@ def lesson_import_statuses(groups, records, imports, queue_items):
         if archived_entry := imports.get(group['id']):
             if state == 'completed' and archived_entry.get('summary_generated'):
                 result[group['id']]['detail'] += '；课堂笔记已完成'
-        if (imports.get(group['id'], {}).get('vga') or {}).get('status') == 'completed':
+        if pending_binding and state == 'interrupted':
+            result[group['id']]['detail'] += '；' + (vga.get('error') or '课件绑定失败')
+        if vga.get('status') == 'completed':
             result[group['id']]['vga_ready'] = True
             result[group['id']]['detail'] += '；VGA 课件 PDF 已归档'
         ids = set(video_ids(group))
