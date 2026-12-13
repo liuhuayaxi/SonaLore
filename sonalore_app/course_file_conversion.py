@@ -82,9 +82,9 @@ def _rmtree_best_effort(path: Path) -> None:
     def _on_error(func, failed_path, _exc_info):
         try:
             os.chmod(failed_path, 0o700)
-            func(failed_path)
         except OSError:
             pass
+        func(failed_path)
 
     for attempt in range(4):
         try:
