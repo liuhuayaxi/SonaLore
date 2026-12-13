@@ -17,6 +17,11 @@ from .settings import SAMPLE_RATE, normalize_asr_params
 np = lazy_module("numpy")
 
 
+def _load_timeout(backend: str) -> int:
+    # CUDA cold starts can exceed three minutes on memory-constrained Windows hosts.
+    return 900 if backend == "cuda" else 180
+
+
 def _load_mlx(model_path: str):
     from mlx_audio.stt import load
 
@@ -62,7 +67,7 @@ def model_worker_main(model_path: str, requests: Any, results: Any, backend: str
     try:
         print(f"Qwen 子进程正在加载 {model_path}…", flush=True)
         from .local_compute import metal_lease
-        with metal_lease(realtime=True, timeout=180):
+        with metal_lease(realtime=True, timeout=_load_timeout(backend)):
             generate, device, precision = (_load_cuda if backend == "cuda" else _load_mlx)(model_path)
         results.put({"type": "ready", "device": device, "precision": precision})
     except Exception as exc:
@@ -210,17 +215,31 @@ class ModelManager:
             name=f"sonalore-{self.backend}-worker",
         )
         self.worker.start()
-        try:
-            message = self.result_queue.get(timeout=180)
-        except queue.Empty as exc:
-            self._stop_worker_sync()
-            raise RuntimeError("模型子进程加载超时") from exc
+        message = self._wait_for_worker_load()
         if message.get("type") != "ready":
             self._stop_worker_sync()
             raise RuntimeError(str(message.get("message") or "模型子进程加载失败"))
         if message.get("device"):
             self.device = message["device"]
         self.precision = message.get("precision") or self.precision
+
+    def _wait_for_worker_load(self) -> dict[str, Any]:
+        # One deadline covers process startup, waiting for the compute lease and loading weights.
+        timeout = _load_timeout(self.backend)
+        deadline = time.monotonic() + timeout
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                return self.result_queue.get(timeout=min(5, remaining))
+            except queue.Empty:
+                if not self.worker.is_alive():
+                    exitcode = self.worker.exitcode
+                    self._stop_worker_sync()
+                    raise RuntimeError(f"模型子进程在加载时退出（退出码 {exitcode}），请检查可用内存和显存") from None
+        self._stop_worker_sync()
+        raise RuntimeError(
+            f"{self.backend.upper()} 模型子进程加载超时（{timeout} 秒，含等待计算资源的时间）。"
+            "冷启动读取模型可能较慢，请检查磁盘速度、可用内存和显存后重试"
+        )
 
     @property
     def dtype(self) -> str:
