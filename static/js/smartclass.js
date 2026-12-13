@@ -468,7 +468,8 @@ function renderCourseState(s) {
     $('correctionModel').value = correction.model || '';
     optionsLoaded = true;
   }
-  const importsVersion = JSON.stringify({imports: s.imports, queue: s.queue?.items || []});
+  const queueItems = s.queue?.items || [];
+  const importsVersion = queueItems.length ? JSON.stringify({imports: s.imports, queue: queueItems}) : JSON.stringify(s.imports);
   if (importsVersion !== importsSignature) {
     importsSignature = importsVersion;
     $('result').replaceChildren();
