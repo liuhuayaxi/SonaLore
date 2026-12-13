@@ -27,14 +27,12 @@ class FakeWebDAV:
         self.corrupt_size = False
         self.corrupt_body = False
         self.deny_read = False
-        self.redirect_read = False
+        self.redirect_read = ""
         self.expected_auth = "Basic " + base64.b64encode(b"alice@example.com:nutstore-app-secret-999").decode("ascii")
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         if req.url.host == "files.example.org":
-            assert req.method == "GET"
-            assert "Authorization" not in req.headers
-            return httpx.Response(200, content=self.files[unquote(req.url.path)]["data"])
+            raise AssertionError("unexpected cross-origin request")
         if req.headers.get("Authorization") != self.expected_auth:
             return httpx.Response(401)
         decoded_path = unquote(req.url.path)
@@ -55,9 +53,8 @@ class FakeWebDAV:
         if req.method == "GET":
             if self.deny_read:
                 return httpx.Response(403)
-            if self.redirect_read:
-                location = str(req.url.copy_with(host="files.example.org"))
-                return httpx.Response(302, headers={"Location": location})
+            if self.redirect_read and not req.url.query:
+                return httpx.Response(302, headers={"Location": self.redirect_read})
             return httpx.Response(200, content=self.files[decoded_path]["data"])
         if req.method == "PROPFIND":
             self.propfinds.append((decoded_path, req.headers.get("Depth")))
@@ -286,8 +283,8 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/dav/SonaLore备份/资料库/通信原理/讲义.pdf", fake.files)
         self.assertTrue(any(m.endswith("/SonaLore备份/资料库/通信原理/") for m in fake.mkcols))
 
-        # A WebDAV provider may serve downloads via a separate host.
-        fake.redirect_read = True
+        # The configured WebDAV server may redirect to a download URL on the same origin.
+        fake.redirect_read = "?download=1"
         job = await self.run_job()
         self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 0, 2), job)
         self.assertEqual(fake.puts, 2)
@@ -322,6 +319,12 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         puts = fake.puts
         job = await self.run_job()
         self.assertEqual((job["status"], job["failed"], job["skipped"]), ("partial", 2, 0), job)
+        self.assertEqual(fake.puts, puts)
+        fake.deny_read = False
+        fake.redirect_read = "https://files.example.org/download"
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["failed"]), ("partial", 2), job)
+        self.assertIn("其他来源", job["errors"][0]["message"])
         self.assertEqual(fake.puts, puts)
 
     async def test_s3_sigv4_headers_incremental_skip_and_secret_redaction(self):

@@ -33,27 +33,36 @@ def is_backup_link(path: Path) -> bool:
     return path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
 
 
-async def _verify_download(client, url, headers, item, expected_sha, check_stop, *, follow_redirects=False):
+async def _verify_download(client, url, headers, item, expected_sha, check_stop, *, same_origin_redirects=False):
     """Read back in bounded chunks when metadata cannot prove content equality."""
-    check_stop()
-    digest = hashlib.sha256()
-    size = 0
+    current = httpx.URL(url)
     try:
-        async with client.stream("GET", url, headers={**headers, "Accept-Encoding": "identity"},
-                                 follow_redirects=follow_redirects) as response:
-            if response.status_code == 404:
-                return False
-            if response.status_code != 200:
-                raise DriveError(f"无法读取远端文件进行校验（HTTP {response.status_code}），请检查读取权限")
-            async for chunk in response.aiter_bytes():
-                check_stop()
-                size += len(chunk)
-                if size > item["size"]:
+        for _ in range(6):
+            check_stop()
+            async with client.stream("GET", current, headers={**headers, "Accept-Encoding": "identity"},
+                                     follow_redirects=False) as response:
+                if same_origin_redirects and response.next_request is not None:
+                    target = response.next_request.url
+                    if target.scheme != current.scheme or target.netloc != current.netloc or target.userinfo:
+                        raise DriveError("WebDAV 下载跳转到其他来源，无法安全校验，请配置直连地址")
+                    current = target
+                    continue
+                if response.status_code == 404:
                     return False
-                digest.update(chunk)
+                if response.status_code != 200:
+                    raise DriveError(f"无法读取远端文件进行校验（HTTP {response.status_code}），请检查读取权限")
+                digest = hashlib.sha256()
+                size = 0
+                async for chunk in response.aiter_bytes():
+                    check_stop()
+                    size += len(chunk)
+                    if size > item["size"]:
+                        return False
+                    digest.update(chunk)
+                return size == item["size"] and digest.hexdigest() == expected_sha
     except httpx.HTTPError as exc:
         raise DriveError("读取远端文件进行校验时连接中断，请重试") from exc
-    return size == item["size"] and digest.hexdigest() == expected_sha
+    raise DriveError("WebDAV 下载跳转次数过多，无法校验")
 
 
 def _clean_relative_prefix(value: str, default: str = DEFAULT_ROOT_FOLDER) -> str:
@@ -455,9 +464,8 @@ class WebDAVTarget:
         remote = await self.stat_remote(item["relative"])
         if not remote or remote["size"] not in (None, item["size"]):
             return False
-        # WebDAV may redirect GET to a file host. HTTPX strips cross-origin Authorization.
         return await _verify_download(self.client, self._build_url(item["relative"]), self._headers(),
-                                      item, hashes["sha256"], self.check_stop, follow_redirects=True)
+                                      item, hashes["sha256"], self.check_stop, same_origin_redirects=True)
 
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         parent = str(PurePosixPath(item["relative"]).parent)
