@@ -91,7 +91,7 @@
           <p id="accountFeedback" role="status" class="muted" hidden></p>
           <div id="providerCookieSection" hidden>
             <p class="muted" id="providerCookieHint">公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。</p>
-            <label for="provider-sessdata-input">SESSDATA Cookie（可选，用于高清画质与 AI 字幕）<input id="provider-sessdata-input" name="sessdata" type="password" autocomplete="off" placeholder="粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）" class="ui-field"></label>
+            <label for="provider-sessdata-input"><span id="providerCookieLabel">SESSDATA Cookie（可选，用于高清画质与 AI 字幕）</span><input id="provider-sessdata-input" name="sessdata" type="password" autocomplete="off" placeholder="粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）" class="ui-field"></label>
             <div class="account-actions">
               <button id="saveProviderAuth" type="button" class="ui-button primary">保存 SESSDATA</button>
               <button id="clearProviderAuth" type="button" class="ui-button secondary">清除凭证</button>
@@ -110,7 +110,7 @@
 
         <div id="urlInputControls" class="provider-url-panel" hidden>
           <div class="fields">
-            <label for="provider-url-input">视频链接或 BV 号<input id="provider-url-input" class="ui-field" placeholder="输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）"></label>
+            <label for="provider-url-input"><span id="providerUrlLabel">视频链接或 BV 号</span><input id="provider-url-input" class="ui-field" placeholder="输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）"></label>
             <label for="provider-category-input">归属课程分类<input id="provider-category-input" class="ui-field" list="provider-category-list" placeholder="如：通信原理、信号与系统（默认按视频标题或未分类）"><datalist id="provider-category-list"></datalist></label>
           </div>
           <div class="provider-url-actions">

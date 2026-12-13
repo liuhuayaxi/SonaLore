@@ -614,6 +614,33 @@ class CustomSourceProvider(CourseProvider):
             return self._resolve_via_command(text, category=category)
         return self._resolve_direct_media(text, category=category)
 
+    @staticmethod
+    def _probe_media_duration(url_or_path: str, headers: dict[str, str] | None = None) -> float:
+        target = str(url_or_path or "").strip()
+        if not target:
+            return 0.0
+        parsed = urlparse(target)
+        if parsed.scheme not in ("", "http", "https", "file"):
+            return 0.0
+        if parsed.scheme in ("", "file"):
+            local_path = Path(unquote(parsed.path)) if parsed.scheme == "file" else Path(target)
+            if not local_path.is_file():
+                return 0.0
+            target = str(local_path)
+        try:
+            import av
+            options = {}
+            if parsed.scheme in ("http", "https"):
+                options["rw_timeout"] = "5000000"
+                if headers:
+                    options["headers"] = "\r\n".join(f"{k}: {v}" for k, v in headers.items()) + "\r\n"
+            with av.open(target, options=options or None, timeout=5.0) as container:
+                if container.duration and container.duration > 0:
+                    return round(min(7200.0, float(container.duration) / 1_000_000.0), 2)
+        except Exception:
+            return 0.0
+        return 0.0
+
     def _resolve_direct_media(self, query: str, *, category: str = "") -> list[LessonGroupItem]:
         if query.startswith("{") and query.endswith("}"):
             try:
@@ -663,12 +690,16 @@ class CustomSourceProvider(CourseProvider):
             except Exception:
                 pass
 
+        probed_duration = 0.0
+        if self._http_client is None and self._transport is None:
+            probed_duration = self._probe_media_duration(query, self.build_headers())
         return [
             self._build_lesson_group(
                 origin_query=query,
                 category=category,
                 title="",
                 video_url=query,
+                duration=probed_duration,
             )
         ]
 

@@ -241,6 +241,11 @@ def terminate_processes(roots, snapshot, grace_seconds=GRACE_SECONDS):
                 # alive() below still confirms that it is gone.
                 if not WINDOWS:
                     raise
+            except OSError as exc:
+                # On Windows, os.kill raises WinError 87 (ERROR_INVALID_PARAMETER)
+                # when the target PID has already exited between alive() and kill().
+                if not (WINDOWS and getattr(exc, 'winerror', None) == 87):
+                    raise
     # Signal immediately; neither API readiness nor running work is a veto.
     # On Windows SIGTERM is TerminateProcess, so ask the server's console first.
     if not (WINDOWS and any(request_console_break(pid) for pid in alive() & set(roots))):
@@ -267,11 +272,12 @@ class StartupCancelled(RuntimeError):
 
 
 def _launch_epoch():
-    epochs = [time.time()]
+    now = time.time()
     raw = os.getenv('SONALORE_START_EPOCH')
     if raw:
         with contextlib.suppress(ValueError):
-            epochs.append(float(raw))
+            return min(now, float(raw))
+    epochs = [now]
     if WINDOWS:
         with contextlib.suppress(Exception):
             import psutil

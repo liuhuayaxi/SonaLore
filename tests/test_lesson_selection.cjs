@@ -258,3 +258,43 @@ test('custom catalog provider sends provider_id on status, lessons and connect',
   await env.api.loadLessons();
   assert.ok(env.requests.some(r => r.url.includes('/api/lessons?') && r.url.includes('provider_id=demo_uni')));
 });
+
+test('custom url_input provider replaces NJUPT status copy and Bilibili auth copy, and renders failed queue items', async () => {
+  const status = {
+    state: 'error',
+    message: '请先配置并保存本机南邮账号',
+    authenticated: false,
+    identity: null,
+    courses: [],
+    imports: [],
+    options: {},
+    queue: {
+      paused: false,
+      remaining: 1,
+      items: [{id: 'bad-1', title: '自定义课程 P1', state: 'interrupted', message: '未配置总结模型'}],
+    },
+  };
+  const env = environment();
+  env.status = () => status;
+  env.api.mergeProviders([
+    {id: 'njupt_smartclass', name: '南邮智慧教室', short_label: '南邮', kind: 'catalog'},
+    {id: 'bilibili', name: 'Bilibili 课程视频', short_label: 'Bilibili', kind: 'url_input'},
+    {
+      id: 'custom_mp4',
+      name: '自建 MP4 直链',
+      short_label: '自建直链',
+      kind: 'url_input',
+      auth_fields: [{key: 'sessdata', label: 'Cookie (可选)', placeholder: '粘贴站点 Cookie'}],
+      url_input: {placeholder: '输入视频直链 (.mp4)', button_label: '解析视频'},
+    },
+  ]);
+  env.api.renderCourseState(status);
+  env.api.selectProvider('custom_mp4', {preserveLessons: true});
+  assert.doesNotMatch(env.element('state').textContent, /南邮/);
+  assert.equal(env.element('saveProviderAuth').textContent, '保存凭证');
+  assert.equal(env.element('providerCookieLabel').textContent, 'Cookie (可选)');
+  assert.equal(env.element('providerUrlLabel').textContent, '视频链接或本地路径');
+  assert.ok(env.element('result').children.length >= 1);
+  assert.notEqual(env.element('result').children[0].textContent, '暂无运行任务');
+  assert.ok(env.element('result').querySelectorAll('p').some(p => p.textContent.includes('未配置总结模型')));
+});

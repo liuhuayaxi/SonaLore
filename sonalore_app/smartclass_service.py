@@ -147,7 +147,12 @@ def select_account_queue(username, legacy_owner):
 def queue_view():
     return {"paused": queue_state.get("paused", False),
             "remaining": sum(i.get("state") != "completed" for i in queue_state["items"]),
-            "items": [{"id": i["group"]["id"], "title": i["group"]["title"], "state": i["state"]} for i in queue_state["items"]]}
+            "items": [{
+                "id": i["group"]["id"],
+                "title": i["group"]["title"],
+                "state": i["state"],
+                "message": (imports.get(i["group"]["id"]) or {}).get("message", ""),
+            } for i in queue_state["items"]]}
 
 for item in imports.values():
     # The note PDF page-review phase was removed; older receipts may list it.
@@ -1303,7 +1308,7 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
                 entry,
                 "asr",
                 100 if state.get('asr_complete') or state["status"] == "completed" else asr_percent,
-                '语音转写已保存 · '+str(state['segments'])+' 段' if state.get('asr_complete') else f"{state['asr_seconds']/60:.1f}/{expected/60:.1f} 分钟",
+                '语音转写已保存 · '+str(state['segments'])+' 段' if state.get('asr_complete') else (f"{state['asr_seconds']/60:.1f} 分钟" if expected <= 0 else f"{state['asr_seconds']/60:.1f}/{expected/60:.1f} 分钟"),
                 "completed" if state.get('asr_complete') or state["status"] == "completed" else "running",
             )
             if "correction" in entry.get("phases", {}):
@@ -1910,7 +1915,12 @@ async def run_queue(*, retry_interrupted=True):
                     pass
         except (Exception, asyncio.CancelledError) as exc:
             item["state"] = "paused" if queue_state.get("paused") else "interrupted"
-            message = str(exc) if isinstance(exc, SmartClassError) else "网络或本机服务中断，已保存进度，可继续"
+            if isinstance(exc, HTTPException) and isinstance(exc.detail, str) and exc.detail.strip():
+                message = exc.detail.strip()
+            elif isinstance(exc, (SmartClassError, ProviderError, ValueError)) and str(exc).strip():
+                message = str(exc).strip()
+            else:
+                message = "网络或本机服务中断，已保存进度，可继续"
             import_entry = imports.setdefault(group["id"], {"id": group["id"], "title": group["title"]})
             phase_state = "paused" if queue_state.get("paused") else "error"
             for phase in import_entry.get("phases", {}).values():
@@ -1966,7 +1976,23 @@ async def run_queue(*, retry_interrupted=True):
             stop_event.set()
             await asyncio.gather(*active, return_exceptions=True)
     remaining = queue_view()["remaining"]
-    status.update(state="connected", message=f"还有 {remaining} 项已保存，可点击继续队列" if remaining else "回放导入已结束，后续笔记进度见任务中心")
+    if remaining:
+        failed_msg = next(
+            (
+                f"{item['title']}：{item['message']}"
+                for item in queue_view()["items"]
+                if item.get("state") == "interrupted" and item.get("message")
+            ),
+            "",
+        )
+        summary_msg = (
+            f"还有 {remaining} 项已保存，可点击继续队列（{failed_msg}）"
+            if failed_msg
+            else f"还有 {remaining} 项已保存，可点击继续队列"
+        )
+        status.update(state="connected", message=summary_msg)
+    else:
+        status.update(state="connected", message="回放导入已结束，后续笔记进度见任务中心")
 
 
 @app.post("/api/import")
@@ -2095,6 +2121,14 @@ async def resume_queue(lesson_id: str = ""):
                         and not stop_event.is_set() and not queue_state.get("paused"))
     if not append_to_runner:
         check_idle()
+    if not lesson_id:
+        # Place paused/queued items ahead of previously interrupted items so a
+        # repeatedly failing first lesson does not block later lessons on resume.
+        completed_items = [i for i in queue_state["items"] if i["state"] == "completed"]
+        fresh_items = [i for i in queue_state["items"] if i["state"] not in {"completed", "interrupted"}]
+        interrupted_items = [i for i in queue_state["items"] if i["state"] == "interrupted"]
+        queue_state["items"] = completed_items + fresh_items + interrupted_items
+        items = fresh_items + interrupted_items
     for item in items:
         if item["state"] != "completed":
             item["state"] = "queued"
@@ -2107,10 +2141,17 @@ async def resume_queue(lesson_id: str = ""):
     save_queue()
     stop_event.clear()
     status.update(state="running", message="正在继续已保存队列")
+    needs_njupt_login = any(
+        ((item.get("options") or {}).get("provider_id")
+         or (item.get("group") or {}).get("provider_id")
+         or "njupt_smartclass") == "njupt_smartclass"
+        for item in queue_state["items"]
+        if item.get("state") != "completed"
+    )
     async def resume_saved():
         # A service restart clears memory, not the saved account. Restore it
         # here as well as on startup, without asking the user to log in again.
-        if not status.get("identity") or not status.get("authenticated", True):
+        if needs_njupt_login and (not status.get("identity") or not status.get("authenticated", True)):
             status.update(session_check="checking", message="正在使用已保存账号恢复课程连接…")
             try:
                 async with platform_lock:

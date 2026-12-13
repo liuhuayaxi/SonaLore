@@ -343,9 +343,11 @@ class CourseStreamJob:
                     ))
                     try:
                         text, language, latency = await asyncio.shield(inference)
-                        if metrics.get('provider') in {'local', 'remote'}:
+                        if metrics.get('provider') in {'local', 'remote', 'openai_api', 'custom_api'}:
+                            prev_fallback = bool((self.state.get('asr_execution') or {}).get('fallback'))
                             self.state['asr_execution'] = {'provider': metrics['provider'], 'state': 'observed',
-                                                         'fallback': bool(metrics.get('fallback')), 'updated_at': time.time()}
+                                                         'fallback': prev_fallback or bool(metrics.get('fallback')),
+                                                         'updated_at': time.time()}
                         if has_repetitive_tail(text):
                             if seconds > 35:
                                 raise ValueError("检测到重复输出")
@@ -528,7 +530,7 @@ class CourseStreamManager:
             duration = float(data.get("duration", 0))
         except (TypeError, ValueError):
             raise HTTPException(400, "课次时长无效")
-        if not key or len(key) > 100 or not 0 < duration <= 7200:
+        if not key or len(key) > 100 or not 0 <= duration <= 7200:
             raise HTTPException(400, "课次标识或时长无效")
         supplied = data.get("sources") or []
         if not isinstance(supplied, list) or len(supplied) > 500 or any(

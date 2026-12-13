@@ -97,7 +97,7 @@ class SchedulingTests(unittest.IsolatedAsyncioTestCase):
         first.cancel()
         metrics = {}
         second = asyncio.create_task(manager.transcribe(audio, None, '', priority=0, metrics=metrics))
-        await asyncio.sleep(.03)
+        await asyncio.sleep(.06)
         self.assertEqual(len(calls), 1)
         release.set()
         await asyncio.gather(first, return_exceptions=True)

@@ -4171,10 +4171,24 @@ async def batch_transcription_stream(
                             event_task.cancel()
                             await asyncio.gather(event_task, return_exceptions=True)
                 raw, language, seconds = inference_task.result()
-                record.metadata['inference']['metrics'].update(
-                    dtype=getattr(model_manager, 'dtype', 'bfloat16'),
-                    device=getattr(model_manager, 'device', 'Apple Silicon MLX'),
+                inf = record.metadata['inference']
+                if metrics.get('provider'):
+                    inf['provider'] = metrics['provider']
+                if metrics.get('fallback'):
+                    inf['fallback'] = True
+                    if metrics.get('primary_provider'):
+                        inf['primary_provider'] = metrics['primary_provider']
+                    if metrics.get('fallback_error'):
+                        inf['fallback_reason'] = metrics['fallback_error']
+                        inf['fallback_error'] = metrics['fallback_error']
+                if metrics.get('config_snapshot'):
+                    inf['config_snapshot'] = metrics['config_snapshot']
+                inf['metrics'].update(
+                    model=metrics.get('model') or inf['metrics'].get('model'),
+                    dtype=metrics.get('dtype') or getattr(model_manager, 'dtype', 'bfloat16'),
+                    device=metrics.get('device') or getattr(model_manager, 'device', 'Apple Silicon MLX'),
                 )
+                record.metadata['inference_attempts'][-1]['actual'] = inf
                 if has_repetitive_tail(raw):
                     if block_duration > 35:
                         raise RuntimeError("检测到异常重复输出")
