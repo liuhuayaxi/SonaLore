@@ -29,6 +29,32 @@ class DriveError(Exception):
     pass
 
 
+def is_backup_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
+
+
+async def _verify_download(client, url, headers, item, expected_sha, check_stop):
+    """Read back in bounded chunks when metadata cannot prove content equality."""
+    check_stop()
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        async with client.stream("GET", url, headers={**headers, "Accept-Encoding": "identity"}) as response:
+            if response.status_code == 404:
+                return False
+            if response.status_code != 200:
+                raise DriveError(f"无法读取远端文件进行校验（HTTP {response.status_code}），请检查读取权限")
+            async for chunk in response.aiter_bytes():
+                check_stop()
+                size += len(chunk)
+                if size > item["size"]:
+                    return False
+                digest.update(chunk)
+    except httpx.HTTPError as exc:
+        raise DriveError("读取远端文件进行校验时连接中断，请重试") from exc
+    return size == item["size"] and digest.hexdigest() == expected_sha
+
+
 def _clean_relative_prefix(value: str, default: str = DEFAULT_ROOT_FOLDER) -> str:
     cleaned = (value or "").strip().strip("/")
     if not cleaned:
@@ -132,8 +158,8 @@ def validate_local_dir_config(
     target_path = Path(target_str)
     if not target_path.is_absolute():
         raise DriveError("本地备份目录必须为绝对路径")
-    if target_path.is_symlink():
-        raise DriveError("本地备份目录不能为符号链接")
+    if is_backup_link(target_path):
+        raise DriveError("本地备份目录不能为符号链接或目录联接")
     if target_path.exists() and not target_path.is_dir():
         raise DriveError("本地备份目标路径已存在且不是目录")
     target_resolved = target_path.resolve(strict=False)
@@ -421,10 +447,15 @@ class WebDAVTarget:
         )
         if match:
             return {"exists": True, "size": int(match.group(1))}
-        length = response.headers.get("Content-Length")
-        if response.status_code == 200 and length and length.isdigit():
-            return {"exists": True, "size": int(length)}
+        # PROPFIND Content-Length describes the XML response, not the file.
         return {"exists": True, "size": None}
+
+    async def matches(self, item: dict, hashes: dict) -> bool:
+        remote = await self.stat_remote(item["relative"])
+        if not remote or remote["size"] not in (None, item["size"]):
+            return False
+        return await _verify_download(self.client, self._build_url(item["relative"]), self._headers(),
+                                      item, hashes["sha256"], self.check_stop)
 
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         parent = str(PurePosixPath(item["relative"]).parent)
@@ -442,9 +473,8 @@ class WebDAVTarget:
                 "Content-Type": content_type,
             },
         )
-        remote = await self.stat_remote(item["relative"])
-        if not remote or (remote.get("size") is not None and remote["size"] != item["size"]):
-            raise DriveError("WebDAV 远端文件大小或状态校验不一致，未标记成功，请重试")
+        if not await self.matches(item, hashes):
+            raise DriveError("WebDAV 远端文件大小或内容校验不一致，未标记成功，请重试")
         return True
 
     async def test_connection(self) -> None:
@@ -504,6 +534,12 @@ class S3Target:
             url += "?" + query
         return url
 
+    def _signed_headers(self, method, url, payload_hash, headers=None):
+        return sign_s3_request(
+            method, url, headers=headers, payload_hash=payload_hash,
+            access_key_id=self.access_key_id, secret_access_key=self.secret_access_key, region=self.region,
+        )
+
     async def _signed_request(
         self,
         method: str,
@@ -515,15 +551,7 @@ class S3Target:
         accepted=(200,),
     ) -> httpx.Response:
         self.check_stop()
-        signed_headers = sign_s3_request(
-            method,
-            url,
-            headers=headers,
-            payload_hash=payload_hash,
-            access_key_id=self.access_key_id,
-            secret_access_key=self.secret_access_key,
-            region=self.region,
-        )
+        signed_headers = self._signed_headers(method, url, payload_hash, headers)
         try:
             response = await self.client.request(method, url, headers=signed_headers, content=content)
         except httpx.HTTPError as exc:
@@ -548,6 +576,17 @@ class S3Target:
             "etag": etag,
         }
 
+    async def matches(self, item: dict, hashes: dict) -> bool:
+        remote = await self.stat_remote(item["relative"])
+        if not remote or remote["size"] not in (None, item["size"]):
+            return False
+        # Multipart uploads and some encrypted objects have opaque ETags.
+        if remote["etag"] and remote["etag"].lower() == hashes.get("md5"):
+            return True
+        url = self._build_url(item["relative"])
+        headers = self._signed_headers("GET", url, hashlib.sha256(b"").hexdigest())
+        return await _verify_download(self.client, url, headers, item, hashes["sha256"], self.check_stop)
+
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         url = self._build_url(item["relative"])
         data = await file_worker(snapshot_path.read_bytes)
@@ -563,14 +602,8 @@ class S3Target:
                 "Content-Type": content_type,
             },
         )
-        remote = await self.stat_remote(item["relative"])
-        if not remote:
-            raise DriveError("S3 上传后未找到远端对象，未标记成功，请重试")
-        if remote.get("size") is not None and remote["size"] != item["size"]:
-            raise DriveError("S3 远端文件大小不一致，未标记成功，请重试")
-        etag = remote.get("etag", "")
-        if etag and "-" not in etag and etag.lower() != hashes["md5"].lower():
-            raise DriveError("S3 远端 ETag 校验不一致，未标记成功，请重试")
+        if not await self.matches(item, hashes):
+            raise DriveError("S3 远端文件大小或内容校验不一致，未标记成功，请重试")
         return True
 
     async def test_connection(self) -> None:
@@ -602,29 +635,33 @@ class LocalDirTarget:
 
     def _dest_path(self, relative: str) -> Path:
         posix = _validate_relative_item_path(relative)
-        if self.target_dir.is_symlink():
-            raise DriveError("本地备份目标目录不能为符号链接，已拒绝写入")
-        dest = self.target_dir.joinpath(*posix.parts)
+        if is_backup_link(self.target_dir):
+            raise DriveError("本地备份目标目录不能为符号链接或目录联接，已拒绝写入")
         current = self.target_dir
         for part in posix.parts:
             current = current / part
-            if current.is_symlink():
-                raise DriveError("本地备份目标路径中发现符号链接，已拒绝写入")
-        return dest
+            if is_backup_link(current):
+                raise DriveError("本地备份目标路径中发现符号链接或目录联接，已拒绝写入")
+        return current
 
-    async def stat_remote(self, relative: str, **_kwargs) -> dict | None:
-        def _stat():
-            dest = self._dest_path(relative)
-            if not dest.exists() or dest.is_symlink() or not dest.is_file():
-                return None
-            return {"exists": True, "size": dest.stat().st_size}
+    async def matches(self, item: dict, hashes: dict) -> bool:
+        def verify():
+            dest = self._dest_path(item["relative"])
+            if not dest.is_file() or dest.stat().st_size != item["size"]:
+                return False
+            digest = hashlib.sha256()
+            with dest.open("rb") as stream:
+                while chunk := stream.read(COPY_CHUNK):
+                    self.check_stop()
+                    digest.update(chunk)
+            return digest.hexdigest() == hashes["sha256"]
 
-        return await file_worker(_stat)
+        return await file_worker(verify)
 
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         self.check_stop()
 
-        def _copy_and_verify():
+        def _copy():
             validate_local_dir_config(
                 {"target_dir": str(self.target_dir)},
                 storage_root=self.storage_root,
@@ -650,18 +687,11 @@ class LocalDirTarget:
                 tmp_path.unlink(missing_ok=True)
                 raise
 
-            verify_sha = hashlib.sha256()
-            size = 0
-            with dest.open("rb") as verify_f:
-                while chunk := verify_f.read(COPY_CHUNK):
-                    size += len(chunk)
-                    verify_sha.update(chunk)
-            if size != item["size"] or verify_sha.hexdigest() != hashes["sha256"]:
+        try:
+            await file_worker(_copy)
+            if not await self.matches(item, hashes):
                 raise DriveError("本地备份目标文件校验失败，未标记成功")
             return True
-
-        try:
-            return await file_worker(_copy_and_verify)
         except OSError as exc:
             raise DriveError("本地备份目录无法写入，请检查磁盘连接与写入权限") from exc
 
