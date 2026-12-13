@@ -76,6 +76,45 @@ function environment(groups = [group('a'), group('b')]) {
   return env;
 }
 
+test('startup waits for the enabled providers before displaying source tabs', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../static/smartclass.html'), 'utf8');
+  assert.doesNotMatch(html, /id="provider-tab-/);
+  const env = environment(), response = deferred();
+  const status = env.status();
+  env.status = () => response.promise;
+  const loading = env.api.checkSession();
+  const tabs = env.element('providerSwitcher');
+  assert.equal(tabs.children.length, 0);
+  response.resolve({...status, state:'error', message:'请先配置并保存本机南邮账号',
+    service:'courses', providers:[{id:'bilibili', kind:'url_input'}]});
+  await loading;
+  assert.deepEqual(tabs.children.map(btn => btn.dataset.providerId), ['bilibili']);
+  assert.equal(env.element('state').textContent, '');
+});
+
+test('provider switches and polling scope school login feedback while keeping queue progress', async () => {
+  const env = environment();
+  const status = {...env.status(), state:'error', session_check:'error', message:'请先配置并保存本机南邮账号',
+    providers:[{id:'njupt_smartclass', kind:'catalog'}, {id:'bilibili', kind:'url_input'}]};
+  env.status = () => status;
+  await env.api.refresh();
+  const state = env.element('state');
+  assert.equal(state.textContent, status.message);
+  env.element('providerSwitcher').children[1].onclick();
+  assert.equal(state.textContent, '');
+  await env.api.refresh();
+  assert.equal(state.textContent, '');
+  env.status = () => ({...status, state:'running', message:'正在提取课件',
+    authenticated:true, identity:{name:'学校用户'}});
+  await env.api.refresh();
+  assert.equal(state.textContent, '正在提取课件');
+  assert.equal(env.element('identity').textContent, '');
+  env.status = () => status;
+  await env.api.refresh();
+  env.element('providerSwitcher').children[0].onclick();
+  assert.equal(state.textContent, status.message);
+});
+
 test('startup uses the status provider list before checking the login session', async () => {
   const env = environment();
   const status = env.status();
@@ -87,6 +126,8 @@ test('startup uses the status provider list before checking the login session', 
 
   const legacy = environment();
   await legacy.api.checkSession();
+  assert.deepEqual(legacy.element('providerSwitcher').children.map(btn => btn.dataset.providerId),
+    ['njupt_smartclass', 'bilibili']);
   assert.equal(legacy.requests.some(r => r.url === '/api/providers'), false);
   assert.equal(legacy.requests.find(r => r.url === '/api/ensure-session').body.provider_id, 'njupt_smartclass');
 });

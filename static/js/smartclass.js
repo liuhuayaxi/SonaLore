@@ -399,6 +399,9 @@ function renderCourseState(s) {
     } else {
       applyProviderUI();
     }
+  } else if (!providersLoaded) {
+    // Older status responses omit the provider list.
+    renderProviderSwitcher();
   }
   if (isUrlInputProvider()) $('pendingPanel').hidden = true;
   busy = ['connecting','syncing'].includes(s.state);
@@ -518,6 +521,12 @@ function renderCourseState(s) {
 }
 let editingAccount = false, loginTarget = '', accountVersion = '';
 function renderAccounts(s = {}) {
+  // Login and catalog status belong to the school session. Queue progress is shared.
+  const school = activeProviderId === 'njupt_smartclass';
+  const schoolStatus = ['idle', 'connecting', 'syncing', 'error'].includes(s.state);
+  if (!refreshFailed) $('state').textContent = !school && schoolStatus ? '' : s.message || '';
+  $('identity').textContent = school && s.identity?.name && s.authenticated
+    ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
   if (!activeProviderId) {
     for (const id of ['savedAccountControls', 'login', 'providerCookieSection', 'connectedAccount', 'accountFeedback']) $(id).hidden = true;
     return;
@@ -537,7 +546,7 @@ function renderAccounts(s = {}) {
   }
   $('accountLabel').textContent = '统一身份认证';
   $('providerCookieSection').hidden = true;
-  const accounts = activeProviderId === 'njupt_smartclass' ? (s.saved_accounts || []) : [];
+  const accounts = school ? (s.saved_accounts || []) : [];
   const list = $('savedAccount');
   const version = JSON.stringify([accounts, s.active_account, s.preferred_account]);
   if (version !== accountVersion) {
@@ -554,11 +563,11 @@ function renderAccounts(s = {}) {
   $('savedAccountControls').hidden = !accounts.length;
   $('login').hidden = !!accounts.length && !editingAccount;
   $('cancelAccount').hidden = !accounts.length;
-  const connected = activeProviderId === 'njupt_smartclass' && s.authenticated && s.identity;
+  const connected = school && s.authenticated && s.identity;
   $('connectedAccount').hidden = !connected;
   $('connectedAccount').textContent = connected ? '已连接 · ' + (s.identity.name || s.active_account) : '';
   const working = ['connecting','syncing','running'].includes(s.state) || s.session_check === 'checking';
-  const error = !!loginTarget && s.state === 'error';
+  const error = school && !!loginTarget && s.state === 'error';
   const feedback = error ? s.message : s.state === 'running' ? '正在入库，完成或暂停后可切换账号。' :
     s.state === 'connecting' ? '正在验证账号…' : s.state === 'syncing' ? '正在同步课程…' : '';
   $('accountFeedback').textContent = feedback;
@@ -632,9 +641,6 @@ $('resolveProviderUrl').onclick = () => { void resolveProviderUrl(); };
 $('provider-url-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); void resolveProviderUrl(); }
 });
-for (const provider of DEFAULT_PROVIDERS) {
-  $('provider-tab-' + provider.id).onclick = () => selectProvider(provider.id);
-}
 async function refresh() {
   if (refreshInFlight) { refreshQueued = true; return refreshInFlight; }
   window.clearTimeout(refreshTimer);
@@ -652,8 +658,6 @@ async function refresh() {
       const signature = JSON.stringify([provider, course, s]);
       if (signature === statusSignature) return;
       statusSignature = signature;
-      $('state').textContent = s.message;
-      $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
       renderAccounts(s);
       if (!isUrlInputProvider() && window.courseStatus && window.courseStatus.active_account !== s.active_account) {
         clearLessons();
