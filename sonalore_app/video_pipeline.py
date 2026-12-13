@@ -21,6 +21,7 @@ from typing import Any, Callable
 import uuid
 
 from .course_files import CourseFiles
+from .course_replay import archive_source_metadata
 from .durable import atomic_json
 from .parallel_media import MediaStreamError, parallel_media
 from .paths import PRIVATE_ROOT
@@ -266,7 +267,7 @@ def create_or_update_direct_video_record(
             "vga_asset_id": asset_id,
             **spec.source_metadata,
         }
-        atomic_json(record.directory / "课程来源.json", source_manifest)
+        atomic_json(record.directory / "课程来源.json", archive_source_metadata(source_manifest))
         record.save_all()
         return record
 
@@ -331,7 +332,7 @@ def create_or_update_direct_video_record(
         "vga_asset_id": asset_id,
         **spec.source_metadata,
     }
-    atomic_json(directory / "课程来源.json", source_manifest)
+    atomic_json(directory / "课程来源.json", archive_source_metadata(source_manifest))
     record.save_all()
     if recording_store is not None and hasattr(recording_store, "refresh"):
         try:
