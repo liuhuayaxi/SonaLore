@@ -52,11 +52,11 @@ function environment(groups = [group('a'), group('b')]) {
   ], course_revision: null, options: {}, imports: [], lesson_course: element('courses').value});
   const env = {element, requests, lessonResponse: async () => ({groups}),
     importResponse: async () => ({added: ['a']}), status};
-  const context = {URL, URLSearchParams, Date, clearTimeout() {},
+  const context = {URL, URLSearchParams, Date, Event, clearTimeout() {},
     Option: function(text, value) { const node = new Element('option'); node.textContent = text; node.value = value; return node; },
     location: {origin: 'http://127.0.0.1:8765', search: ''},
     document: {getElementById: element, createElement: tag => new Element(tag), addEventListener() {}},
-    window: {addEventListener() {}, setTimeout() { return 1; }, clearTimeout() {}},
+    window: {addEventListener() {}, dispatchEvent() {}, setTimeout() { return 1; }, clearTimeout() {}},
     async fetch(url, init) {
       requests.push({url, body: init?.body ? JSON.parse(init.body) : null});
       const data = url.startsWith('/api/lessons?') ? await env.lessonResponse(url)
@@ -75,6 +75,21 @@ function environment(groups = [group('a'), group('b')]) {
   env.ids = () => Array.from(env.api.ids());
   return env;
 }
+
+test('startup uses the status provider list before checking the login session', async () => {
+  const env = environment();
+  const status = env.status();
+  env.status = () => ({...status, service:'courses', providers:[{id:'bilibili', kind:'url_input'}]});
+  await env.api.checkSession();
+  assert.deepEqual(env.requests.map(r => r.url), ['/api/status?course=course-a']);
+  assert.equal(env.element('urlInputControls').hidden, false);
+  assert.equal(env.element('import-mode-select').value, 'video_direct_no_asr');
+
+  const legacy = environment();
+  await legacy.api.checkSession();
+  assert.equal(legacy.requests.some(r => r.url === '/api/providers'), false);
+  assert.equal(legacy.requests.find(r => r.url === '/api/ensure-session').body.provider_id, 'njupt_smartclass');
+});
 
 test('provider endpoint and status polling honor disabled sources, order and an empty registry', async () => {
   const env = environment();
