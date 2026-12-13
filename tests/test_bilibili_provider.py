@@ -105,6 +105,11 @@ def _make_mock_bilibili_transport(state: dict[str, Any] | None = None) -> httpx.
             )
 
         if path in ("/x/player/wbi/playurl", "/x/player/playurl"):
+            if path in recorded.get("empty_play_paths", ()):
+                return httpx.Response(200, json={"code": 0, "data": {
+                    "timelength": 950000, "dash": {"video": [{"id": 80}], "audio": []},
+                    "durl": [{"length": 950000}],
+                }})
             if recorded.get("use_durl_only"):
                 return httpx.Response(
                     200,

@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import nullcontext
 from datetime import datetime
 import json
+import logging
 from pathlib import Path
 import re
 from threading import Lock
@@ -519,7 +520,7 @@ class BilibiliProvider(CourseProvider):
     def _pick_best_dash_video(videos: list[dict[str, Any]]) -> dict[str, Any] | None:
         valid = [
             v for v in videos
-            if isinstance(v, dict) and (v.get("baseUrl") or v.get("base_url"))
+            if isinstance(v, dict) and str(v.get("baseUrl") or v.get("base_url") or "").strip()
         ]
         if not valid:
             return None
@@ -577,8 +578,8 @@ class BilibiliProvider(CourseProvider):
             "https://api.bilibili.com/x/player/wbi/playurl",
             "https://api.bilibili.com/x/player/playurl",
         )
-        play_data: dict[str, Any] | None = None
-        last_error: str = ""
+        failure = f"获取 Bilibili 视频流地址失败 ({bvid} cid={cid})"
+        last_error = failure
 
         for endpoint in playurl_endpoints:
             try:
@@ -593,18 +594,37 @@ class BilibiliProvider(CourseProvider):
                         "qn": 80,
                     },
                 )
-                if isinstance(payload, dict) and payload.get("code") == 0 and isinstance(payload.get("data"), dict):
-                    play_data = payload["data"]
-                    break
-                if isinstance(payload, dict):
-                    last_error = str(payload.get("message") or payload.get("code") or "")
             except _AccessLimited:
                 raise
-            except Exception as exc:
-                last_error = str(exc)
+            except (httpx.HTTPError, ValueError):
+                last_error = f"{failure}：播放接口请求失败，请稍后重试"
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if payload.get("code") != 0:
+                reason = payload.get("message") or payload.get("code") or "无可用流"
+                last_error = f"{failure}：{reason}"
+                continue
 
-        if not play_data:
-            raise ProviderError(f"获取 Bilibili 视频流地址失败 ({bvid} cid={cid}): {last_error or '无可用流'}")
+            # A successful response can contain metadata without any playable video.
+            play_data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+            dash = play_data.get("dash") if isinstance(play_data.get("dash"), dict) else {}
+            videos = dash.get("video")
+            best_video = self._pick_best_dash_video(videos) if isinstance(videos, list) else None
+            direct = play_data.get("durl") if isinstance(play_data.get("durl"), list) else []
+            durl_list = [
+                item for item in direct
+                if isinstance(item, dict) and isinstance(item.get("url"), str) and item["url"].strip()
+            ]
+            if best_video or durl_list:
+                break
+            last_error = f"未能从 Bilibili 响应中解析出视频流 ({bvid} cid={cid})"
+            logging.getLogger(__name__).warning(
+                "Bilibili playurl code=0 without video: endpoint=%s cid=%d page=%d mode=%s",
+                urlparse(endpoint).path, cid, page, effective_mode,
+            )
+        else:
+            raise ProviderError(last_error)
 
         if duration <= 0.0:
             timelength_ms = play_data.get("timelength")
@@ -615,9 +635,7 @@ class BilibiliProvider(CourseProvider):
         audio_segments: list[MediaTrackSpec | dict[str, Any]] = []
         need_audio = effective_mode not in ("video_direct_no_asr", "slides_only")
 
-        dash = play_data.get("dash") if isinstance(play_data.get("dash"), dict) else None
         if dash:
-            best_video = self._pick_best_dash_video(dash.get("video") or [])
             if best_video:
                 video_url = str(best_video.get("baseUrl") or best_video.get("base_url") or "").strip()
                 video_segments.append(
@@ -666,10 +684,7 @@ class BilibiliProvider(CourseProvider):
                     )
 
         if not video_segments:
-            durl_list = play_data.get("durl") if isinstance(play_data.get("durl"), list) else []
             for durl_item in durl_list:
-                if not isinstance(durl_item, dict) or not durl_item.get("url"):
-                    continue
                 direct_url = str(durl_item["url"]).strip()
                 seg_dur = float(durl_item.get("length") or 0.0) / 1000.0 if durl_item.get("length") else duration
                 spec_extra = {
@@ -706,9 +721,6 @@ class BilibiliProvider(CourseProvider):
                             extra=dict(spec_extra),
                         )
                     )
-
-        if not video_segments:
-            raise ProviderError(f"未能从 Bilibili 响应中解析出视频流 ({bvid} cid={cid})")
 
         return LessonMediaManifest(
             provider_id="bilibili",

@@ -2,79 +2,50 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../static/js/smartclass.js'), 'utf8')
-  .replace(/\r\n/g, '\n')
-  .replace(/\ncheckSession\(\);\nscheduledRefresh\(\);\s*$/, `
-globalThis.selection = {loadLessons, renderLessons, renderCourseState, checkSession, refresh, loadProviders,
-  groups(value) { currentGroups = value; renderLessons(); },
-  ids() { return [...selectedLessonIds]; }};`);
+const {environment, group, deferred, submitVideoSlides} = require('./fixtures/course_page.cjs');
 
-class Element {
-  constructor(tag = 'div') {
-    this.tag = tag; this.children = []; this.dataset = {}; this.style = {};
-    this.value = ''; this.checked = false; this.disabled = false; this.className = '';
-  }
-  set textContent(value) { this.text = value; this.children = []; }
-  get textContent() { return this.text || ''; }
-  replaceChildren(...children) { this.text = ''; this.children = children; }
-  append(...children) { this.children.push(...children); }
-  add(child) { this.append(child); }
-  addEventListener(event, callback) { this[event] = callback; }
-  querySelectorAll(selector) {
-    const matches = node => selector.startsWith('.')
-      ? node.className.split(' ').includes(selector.slice(1)) : node.tag === selector;
-    return this.children.flatMap(child => [
-      ...(matches(child) ? [child] : []), ...child.querySelectorAll(selector),
-    ]);
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-}
+test('first Bilibili import updates the open lesson when the queue finishes', async () => {
+  const course = 'bilibili:BV1ys411472E';
+  const groups = ['p1', 'p2'].map(id => ({id, bvid:'BV1ys411472E', course_key:course,
+    course_name:'测试课程', selected:true, import_status:{state:'running', label:'入库中'}}));
+  const env = await submitVideoSlides({groups});
+  const badge = env.element('lessons').querySelectorAll('.lesson-badge')[1];
+  assert.equal(badge.textContent, '入库中');
+  const status = env.status();
+  env.status = () => ({...status, state:'connected', lesson_course:course,
+    lesson_statuses:{p2:{state:'slides_only', label:'课件已归档'}}});
+  await env.timer.callback();
+  assert.equal(badge.textContent, '课件已归档');
+  assert.equal(env.requests.filter(r => r.url === '/api/resolve-url').length, 1);
+});
 
-const group = (id, single = false) => ({id, course_name: '测试课程', date: '2026-10-14',
-  start: '2026-10-14 08:00', stop: '2026-10-14 09:35', duration: 5640,
-  periods: single ? [1] : [1, 2], videos: (single ? [1] : [1, 2]).map(n => ({NewID: `${id}-${n}`}))});
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  return {promise, resolve, reject};
-};
-
-function environment(groups = [group('a'), group('b')]) {
-  const elements = new Map(), requests = [];
-  const element = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id);
-  };
-  const status = () => ({state: 'running', courses: [
-    {key: 'course-a', CourseName: '课程 A', TeacherName: '教师', VideoTotal: 4},
-    {key: 'course-b', CourseName: '课程 B', TeacherName: '教师', VideoTotal: 2},
-  ], course_revision: null, options: {}, imports: [], lesson_course: element('courses').value});
-  const env = {element, requests, lessonResponse: async () => ({groups}),
-    importResponse: async () => ({added: ['a']}), status};
-  const context = {URL, URLSearchParams, Date, Event, clearTimeout() {},
-    Option: function(text, value) { const node = new Element('option'); node.textContent = text; node.value = value; return node; },
-    location: {origin: 'http://127.0.0.1:8765', search: ''},
-    document: {getElementById: element, createElement: tag => new Element(tag), addEventListener() {}},
-    window: {addEventListener() {}, dispatchEvent() {}, setTimeout() { return 1; }, clearTimeout() {}},
-    async fetch(url, init) {
-      requests.push({url, body: init?.body ? JSON.parse(init.body) : null});
-      const data = url.startsWith('/api/lessons?') ? await env.lessonResponse(url)
-        : url === '/api/import' ? await env.importResponse()
-        : url === '/api/providers' ? env.providers
-        : url.startsWith('/api/status') ? env.status() : {saved: true};
-      return {ok: true, json: async () => data};
-    },
-  };
-  vm.createContext(context); vm.runInContext(source, context);
-  env.api = context.selection;
-  element('courses').value = 'course-a';
-  env.api.groups(groups);
-  env.input = id => element('lessons').querySelectorAll('input').find(input => input.value === id);
-  env.choose = (id, checked = true) => { const input = env.input(id); input.checked = checked; input.onchange(); };
-  env.ids = () => Array.from(env.api.ids());
-  return env;
-}
+test('Bilibili polling updates the same lesson through interruption, resume and slide completion', async () => {
+  const course = 'bilibili:BV1ys411472E';
+  const groups = ['p1', 'p2'].map(id => ({id, bvid:'BV1ys411472E', course_key:course,
+    course_name:'测试课程', selected:true}));
+  const env = await submitVideoSlides({groups});
+  assert.equal(env.requests.at(-1).url, '/api/status?course=bilibili%3ABV1ys411472E&provider_id=bilibili');
+  const detail = '未能从 Bilibili 响应中解析出视频流';
+  const status = env.status();
+  env.status = () => ({...status, lesson_course:course,
+    lesson_statuses:{p2:{state:'interrupted', label:'待继续', detail}}});
+  await env.timer.callback();
+  const row = env.element('lessons').querySelectorAll('.lesson')[1];
+  assert.equal(row.querySelector('.lesson-import-detail').textContent, detail);
+  assert.equal(row.querySelector('.lesson-import-detail').hidden, false);
+  env.status = () => ({...status, state:'running', lesson_course:course,
+    lesson_statuses:{p2:{state:'running', label:'入库中'}}});
+  await env.element('resumeQueue').onclick();
+  assert.equal(row.querySelector('.lesson-badge').textContent, '入库中');
+  assert.equal(env.timer.delay, 2000);
+  env.status = () => ({...status, state:'connected', lesson_course:course,
+    lesson_statuses:{p2:{state:'slides_only', label:'课件已归档', vga_ready:true, detail:'VGA 课件 PDF 已归档'}}});
+  await env.timer.callback();
+  assert.equal(row.querySelector('.lesson-badge').textContent, '课件已归档');
+  assert.equal(row.querySelector('.lesson-import-detail').textContent, 'VGA 课件 PDF 已归档');
+  assert.equal(env.requests.filter(r => r.url === '/api/resolve-url').length, 1);
+  assert.equal(env.element('lessons').querySelectorAll('.lesson')[1], row);
+});
 
 test('startup waits for the enabled providers before displaying source tabs', async () => {
   const html = fs.readFileSync(path.join(__dirname, '../static/smartclass.html'), 'utf8');
