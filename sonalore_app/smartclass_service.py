@@ -1066,6 +1066,22 @@ def save_course_source(path, manifest):
     private_json(path, archive_source_metadata(manifest))
 
 
+async def poll_course_stream(local, ident):
+    """Retry only the read-only status request when an idle connection disappears."""
+    url = WORKBENCH + f"/api/course-streams/{ident}"
+    for attempt in range(4):
+        if stop_event.is_set():
+            raise SmartClassError("任务已停止；重新勾选课次可从已下载位置继续")
+        try:
+            response = await local.get(url, timeout=httpx.Timeout(30, connect=5))
+            response.raise_for_status()
+            return response.json()
+        except httpx.TransportError:
+            if attempt == 3:
+                raise
+            await asyncio.sleep(0.1 * 2 ** attempt)
+
+
 async def import_stream(local, group, config, entry, run_options: dict | None = None):
     """The decoder blocks only on durable upload, while the main server runs ASR."""
     headers = {"X-SonaLore-Client": "smartclass"}
@@ -1223,9 +1239,7 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
                     r = await local.post(WORKBENCH + f"/api/course-streams/{ident}/finish", json={"count": next_index}, headers=headers)
                     r.raise_for_status()
                     finished_input = True
-            r = await local.get(WORKBENCH + f"/api/course-streams/{ident}")
-            r.raise_for_status()
-            state = r.json()
+            state = await poll_course_stream(local, ident)
             expected = max(1, float(state.get("expected_seconds") or group["duration"]))
             download_percent = min(100, 100 * state["download_seconds"] / expected)
             asr_percent = min(100, 100 * state["asr_seconds"] / expected)
@@ -1613,7 +1627,9 @@ async def import_group(group: dict, run_options: dict | None = None):
     audio_path = directory / "joined.flac"
     manifest_path = directory / "source.json"
     filename = f"smartclass_{ident}.flac"
-    async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=15), trust_env=False) as local:
+    # Retire idle connections before both the 5 s ASR poll and uvicorn's 5 s keep-alive.
+    async with httpx.AsyncClient(timeout=httpx.Timeout(300, connect=15), trust_env=False,
+                                 limits=httpx.Limits(keepalive_expiry=3)) as local:
         library_response = await local.get(WORKBENCH + "/api/library")
         if library_response.status_code != 200:
             raise SmartClassError("语音工作台未启动，请先启动 SonaLore")
