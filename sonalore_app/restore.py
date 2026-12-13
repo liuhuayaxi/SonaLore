@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 from pathlib import Path, PureWindowsPath
 import shutil
@@ -19,18 +20,38 @@ MAX_MANIFEST = 64 * 1024**2
 MAX_ENTRIES = 250_000
 MAX_DOCUMENT = 256 * 1024**2
 BUFFER = 1024**2
+LIBRARY_EXCLUSIONS = (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm",
+                      ".knowledge.db-journal", portable.CATALOG)
 # Device state, executable paths, outstanding tasks and accounts are never activated by a ZIP.
 PREFERENCES = {"ai-settings.json", "knowledge-settings.json", "intelligence-settings.json",
                "ideashell-preferences.json", "mineru-settings.json", "asr-settings.json",
                "ai-provider-secrets.json", "intelligence-secrets.json", "asr-secrets.json"}
 
 
+def _reserved_name(name):
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(name)
+    return PureWindowsPath(name).is_reserved()  # Python 3.12
+
+
 def parts(name):
     names = name.split("/")
     if (len(names) > 96 or any(not n or n in (".", "..") or n.rstrip(" .") != n
             or any(c in n for c in '\\:<>"|?*') or any(ord(c) < 32 for c in n)
-            or PureWindowsPath(n).is_reserved() for n in names)):
+            or _reserved_name(n) or len(n.encode("utf-16-le")) > 255 * 2 for n in names)):
         raise ValueError("备份含有不安全或不兼容的文件路径")
+    return names
+
+
+def archive_parts(name, seen):
+    """Apply the same portable path and collision rules before packing and restoring."""
+    names = parts(name)
+    key = unicodedata.normalize("NFC", name).casefold()
+    if key in seen:
+        raise ValueError("备份包含重复路径（含大小写或 Unicode 等价名称）")
+    if names[0] == "资料库" and len(names) > 1 and names[1].casefold() in LIBRARY_EXCLUSIONS:
+        raise ValueError("备份中不应包含运行索引或嵌套迁移包")
+    seen.add(key)
     return names
 
 
@@ -55,13 +76,11 @@ def manifest(archive):
     seen, actual = set(), set()
     for entry in entries:
         name = entry.filename.removesuffix("/")
-        key = unicodedata.normalize("NFC", name).casefold()
-        names = parts(name)
+        names = archive_parts(name, seen)
         mode = stat.S_IFMT(entry.external_attr >> 16)
-        if (entry.orig_filename != entry.filename or key in seen or entry.flag_bits & 1
+        if (entry.orig_filename != entry.filename or entry.flag_bits & 1
                 or mode not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG)):
-            raise ValueError("压缩包包含重复路径、链接、加密项或特殊文件")
-        seen.add(key)
+            raise ValueError("压缩包包含链接、加密项或特殊文件")
         if name in (MANIFEST, "恢复说明.txt") and not entry.is_dir():
             continue
         if names[0] not in ("资料库", "配置", "其他资料"):
@@ -123,8 +142,7 @@ def note_catalog(raw, library):
 def destination(root, name, preferences):
     group, *tail = parts(name)
     if group == "资料库":
-        if tail and tail[0].casefold() in {".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm",
-                                           portable.CATALOG, ".knowledge.db-journal"}:
+        if tail and tail[0].casefold() in LIBRARY_EXCLUSIONS:
             raise ValueError("备份中不应包含运行索引或嵌套迁移包")
         return root.joinpath("library", *tail)
     if group == "其他资料":
