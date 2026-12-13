@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .request_security import http_request_allowed, service_header
 
@@ -21,6 +21,32 @@ TYPES = {'.html':'text/html; charset=utf-8', '.js':'text/javascript', '.mjs':'te
          '.css':'text/css', '.json':'application/json', '.png':'image/png', '.webp':'image/webp',
          '.svg':'image/svg+xml', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf',
          '.wasm':'application/wasm', '.ico':'image/x-icon'}
+
+
+COURSE_CACHE_TTL = 120
+COURSE_LISTS = {'/course/api/pending', '/course/api/lessons'}
+
+
+def cached_response(cache, url):
+    """A miss must leave the request on the socket for the restored server."""
+    parsed = urlsplit(url)
+    course_list = unquote(parsed.path) in COURSE_LISTS
+    if course_list and 'refresh' in parse_qs(parsed.query, keep_blank_values=True):
+        return None
+    key = hashlib.sha256(url.encode()).hexdigest()
+    try:
+        entry = json.loads((cache / (key + '.json')).read_text())
+        if course_list:
+            created = float(entry['generated_at'])
+            now = time.time()
+            # The pending window rolls over at midnight in China (UTC+8).
+            if not 0 <= now - created < COURSE_CACHE_TTL:
+                return None
+            if (created + 8 * 3600) // 86400 != (now + 8 * 3600) // 86400:
+                return None
+        return key, entry
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def mode(path, value):
@@ -186,9 +212,12 @@ def run(args):
                                                  testing=bool(os.getenv('SONALORE_DATA_DIR')) and os.getenv('SONALORE_PACKAGED') != '1')
                     control=(bool(os.getenv('SONALORE_INSTANCE')) and path.startswith('/api/service/') and method=='POST'
                              and service_header(headers, 'control')==os.getenv('SONALORE_INSTANCE'))
+                    cached = None
+                    if allowed and method in {'GET', 'HEAD'} and url in metadata['urls']:
+                        cached = cached_response(cache, url)
                     handled=(not allowed or control or
                              (method in {'GET','HEAD'} and (path=='/api/library/events' or
-                              path.startswith('/static/') or url in metadata['urls'])))
+                              path.startswith('/static/') or cached is not None)))
                     if handled:
                         # A TCP close with unread request bytes can reset the
                         # connection and discard an otherwise valid response.
@@ -217,8 +246,8 @@ def run(args):
                             stat=file.stat();etag=f'W/"{stat.st_size}-{stat.st_mtime_ns}"'
                             status=304 if headers.get('if-none-match') == etag else 200
                             reply(connection,status,[('Content-Type',TYPES.get(file.suffix,'application/octet-stream')),('ETag',etag)],file=file,head=method=='HEAD')
-                    elif method in {'GET','HEAD'} and url in metadata['urls']:
-                        key=hashlib.sha256(url.encode()).hexdigest();entry=json.loads((cache/(key+'.json')).read_text())
+                    elif cached is not None:
+                        key, entry = cached
                         fields=entry['headers'];etag=next((v for k,v in fields if k.lower()=='etag'),None)
                         status=304 if etag and headers.get('if-none-match')==etag else entry['status']
                         if path=='/api/health':reply(connection,200,fields,health_body(cache/(key+'.body')),head=method=='HEAD')

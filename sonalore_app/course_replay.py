@@ -5,6 +5,25 @@ import re
 from urllib.parse import urlencode
 
 
+_DOWNLOAD_FIELDS = {
+    'url', 'headers', 'http-headers', 'request-headers', 'cookie', 'cookies', 'set-cookie',
+    'authorization', 'proxy-authorization', 'x-api-key', 'x-auth-token', 'sessdata', 'buvid3',
+}
+
+
+def archive_source_metadata(value):
+    """Copy replay metadata without transient download URLs or provider request headers."""
+    if isinstance(value, dict):
+        return {
+            key: archive_source_metadata(item)
+            for key, item in value.items()
+            if str(key).strip().lower().replace('_', '-') not in _DOWNLOAD_FIELDS
+        }
+    if isinstance(value, (list, tuple)):
+        return [archive_source_metadata(item) for item in value]
+    return value
+
+
 def _seconds(value):
     try:
         number = float(value)

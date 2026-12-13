@@ -2,78 +2,137 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
-const source = fs.readFileSync(path.join(__dirname, '../static/js/smartclass.js'), 'utf8')
-  .replace(/\r\n/g, '\n')
-  .replace(/\ncheckSession\(\);\nscheduledRefresh\(\);\s*$/, `
-globalThis.selection = {loadLessons, renderLessons, renderCourseState, checkSession, refresh,
-  groups(value) { currentGroups = value; renderLessons(); },
-  ids() { return [...selectedLessonIds]; }};`);
+const {environment, group, deferred, submitVideoSlides} = require('./fixtures/course_page.cjs');
 
-class Element {
-  constructor(tag = 'div') {
-    this.tag = tag; this.children = []; this.dataset = {}; this.style = {};
-    this.value = ''; this.checked = false; this.disabled = false; this.className = '';
-  }
-  set textContent(value) { this.text = value; this.children = []; }
-  get textContent() { return this.text || ''; }
-  replaceChildren(...children) { this.text = ''; this.children = children; }
-  append(...children) { this.children.push(...children); }
-  add(child) { this.append(child); }
-  addEventListener(event, callback) { this[event] = callback; }
-  querySelectorAll(selector) {
-    const matches = node => selector.startsWith('.')
-      ? node.className.split(' ').includes(selector.slice(1)) : node.tag === selector;
-    return this.children.flatMap(child => [
-      ...(matches(child) ? [child] : []), ...child.querySelectorAll(selector),
-    ]);
-  }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
-}
+test('first Bilibili import updates the open lesson when the queue finishes', async () => {
+  const course = 'bilibili:BV1ys411472E';
+  const groups = ['p1', 'p2'].map(id => ({id, bvid:'BV1ys411472E', course_key:course,
+    course_name:'测试课程', selected:true, import_status:{state:'running', label:'入库中'}}));
+  const env = await submitVideoSlides({groups});
+  const badge = env.element('lessons').querySelectorAll('.lesson-badge')[1];
+  assert.equal(badge.textContent, '入库中');
+  const status = env.status();
+  env.status = () => ({...status, state:'connected', lesson_course:course,
+    lesson_statuses:{p2:{state:'slides_only', label:'课件已归档'}}});
+  await env.timer.callback();
+  assert.equal(badge.textContent, '课件已归档');
+  assert.equal(env.requests.filter(r => r.url === '/api/resolve-url').length, 1);
+});
 
-const group = (id, single = false) => ({id, course_name: '测试课程', date: '2026-10-14',
-  start: '2026-10-14 08:00', stop: '2026-10-14 09:35', duration: 5640,
-  periods: single ? [1] : [1, 2], videos: (single ? [1] : [1, 2]).map(n => ({NewID: `${id}-${n}`}))});
-const deferred = () => {
-  let resolve, reject;
-  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  return {promise, resolve, reject};
-};
+test('Bilibili polling updates the same lesson through interruption, resume and slide completion', async () => {
+  const course = 'bilibili:BV1ys411472E';
+  const groups = ['p1', 'p2'].map(id => ({id, bvid:'BV1ys411472E', course_key:course,
+    course_name:'测试课程', selected:true}));
+  const env = await submitVideoSlides({groups});
+  assert.equal(env.requests.at(-1).url, '/api/status?course=bilibili%3ABV1ys411472E&provider_id=bilibili');
+  const detail = '未能从 Bilibili 响应中解析出视频流';
+  const status = env.status();
+  env.status = () => ({...status, lesson_course:course,
+    lesson_statuses:{p2:{state:'interrupted', label:'待继续', detail}}});
+  await env.timer.callback();
+  const row = env.element('lessons').querySelectorAll('.lesson')[1];
+  assert.equal(row.querySelector('.lesson-import-detail').textContent, detail);
+  assert.equal(row.querySelector('.lesson-import-detail').hidden, false);
+  env.status = () => ({...status, state:'running', lesson_course:course,
+    lesson_statuses:{p2:{state:'running', label:'入库中'}}});
+  await env.element('resumeQueue').onclick();
+  assert.equal(row.querySelector('.lesson-badge').textContent, '入库中');
+  assert.equal(env.timer.delay, 2000);
+  env.status = () => ({...status, state:'connected', lesson_course:course,
+    lesson_statuses:{p2:{state:'slides_only', label:'课件已归档', vga_ready:true, detail:'VGA 课件 PDF 已归档'}}});
+  await env.timer.callback();
+  assert.equal(row.querySelector('.lesson-badge').textContent, '课件已归档');
+  assert.equal(row.querySelector('.lesson-import-detail').textContent, 'VGA 课件 PDF 已归档');
+  assert.equal(env.requests.filter(r => r.url === '/api/resolve-url').length, 1);
+  assert.equal(env.element('lessons').querySelectorAll('.lesson')[1], row);
+});
 
-function environment(groups = [group('a'), group('b')]) {
-  const elements = new Map(), requests = [];
-  const element = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id);
-  };
-  const status = () => ({state: 'running', courses: [
-    {key: 'course-a', CourseName: '课程 A', TeacherName: '教师', VideoTotal: 4},
-    {key: 'course-b', CourseName: '课程 B', TeacherName: '教师', VideoTotal: 2},
-  ], course_revision: null, options: {}, imports: [], lesson_course: element('courses').value});
-  const env = {element, requests, lessonResponse: async () => ({groups}),
-    importResponse: async () => ({added: ['a']}), status};
-  const context = {URL, URLSearchParams, Date, clearTimeout() {},
-    Option: function(text, value) { const node = new Element('option'); node.textContent = text; node.value = value; return node; },
-    location: {origin: 'http://127.0.0.1:8765', search: ''},
-    document: {getElementById: element, createElement: tag => new Element(tag), addEventListener() {}},
-    window: {addEventListener() {}, setTimeout() { return 1; }, clearTimeout() {}},
-    async fetch(url, init) {
-      requests.push({url, body: init?.body ? JSON.parse(init.body) : null});
-      const data = url.startsWith('/api/lessons?') ? await env.lessonResponse(url)
-        : url === '/api/import' ? await env.importResponse()
-        : url.startsWith('/api/status') ? env.status() : {saved: true};
-      return {ok: true, json: async () => data};
-    },
-  };
-  vm.createContext(context); vm.runInContext(source, context);
-  env.api = context.selection;
-  element('courses').value = 'course-a';
-  env.api.groups(groups);
-  env.input = id => element('lessons').querySelectorAll('input').find(input => input.value === id);
-  env.choose = (id, checked = true) => { const input = env.input(id); input.checked = checked; input.onchange(); };
-  env.ids = () => Array.from(env.api.ids());
-  return env;
-}
+test('startup waits for the enabled providers before displaying source tabs', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../static/smartclass.html'), 'utf8');
+  assert.doesNotMatch(html, /id="provider-tab-/);
+  const env = environment(), response = deferred();
+  const status = env.status();
+  env.status = () => response.promise;
+  const loading = env.api.checkSession();
+  const tabs = env.element('providerSwitcher');
+  assert.equal(tabs.children.length, 0);
+  response.resolve({...status, state:'error', message:'请先配置并保存本机南邮账号',
+    service:'courses', providers:[{id:'bilibili', kind:'url_input'}]});
+  await loading;
+  assert.deepEqual(tabs.children.map(btn => btn.dataset.providerId), ['bilibili']);
+  assert.equal(env.element('state').textContent, '');
+});
+
+test('provider switches and polling scope school login feedback while keeping queue progress', async () => {
+  const env = environment();
+  const status = {...env.status(), state:'error', session_check:'error', message:'请先配置并保存本机南邮账号',
+    providers:[{id:'njupt_smartclass', kind:'catalog'}, {id:'bilibili', kind:'url_input'}]};
+  env.status = () => status;
+  await env.api.refresh();
+  const state = env.element('state');
+  assert.equal(state.textContent, status.message);
+  env.element('providerSwitcher').children[1].onclick();
+  assert.equal(state.textContent, '');
+  await env.api.refresh();
+  assert.equal(state.textContent, '');
+  env.status = () => ({...status, state:'running', message:'正在提取课件',
+    authenticated:true, identity:{name:'学校用户'}});
+  await env.api.refresh();
+  assert.equal(state.textContent, '正在提取课件');
+  assert.equal(env.element('identity').textContent, '');
+  env.status = () => status;
+  await env.api.refresh();
+  env.element('providerSwitcher').children[0].onclick();
+  assert.equal(state.textContent, status.message);
+});
+
+test('startup uses the status provider list before checking the login session', async () => {
+  const env = environment();
+  const status = env.status();
+  env.status = () => ({...status, service:'courses', providers:[{id:'bilibili', kind:'url_input'}]});
+  await env.api.checkSession();
+  assert.deepEqual(env.requests.map(r => r.url), ['/api/status?course=course-a']);
+  assert.equal(env.element('urlInputControls').hidden, false);
+  assert.equal(env.element('import-mode-select').value, 'video_direct_no_asr');
+
+  const legacy = environment();
+  await legacy.api.checkSession();
+  assert.deepEqual(legacy.element('providerSwitcher').children.map(btn => btn.dataset.providerId),
+    ['njupt_smartclass', 'bilibili']);
+  assert.equal(legacy.requests.some(r => r.url === '/api/providers'), false);
+  assert.equal(legacy.requests.find(r => r.url === '/api/ensure-session').body.provider_id, 'njupt_smartclass');
+});
+
+test('provider endpoint and status polling honor disabled sources, order and an empty registry', async () => {
+  const env = environment();
+  const tabs = () => env.element('providerSwitcher').children.map(btn => btn.dataset.providerId);
+  const school = {id:'njupt_smartclass', kind:'catalog'};
+  const video = {id:'bilibili', kind:'url_input'};
+  const custom = {id:'custom', kind:'url_input'};
+  env.providers = {providers:[school]};
+  await env.api.loadProviders();
+  assert.deepEqual(tabs(), [school.id]);
+  env.api.renderCourseState({...env.status(), providers:[custom, video, school]});
+  assert.deepEqual(tabs(), ['custom', 'bilibili', 'njupt_smartclass']);
+  env.api.renderCourseState({...env.status(), providers:[custom, video]});
+  assert.equal(env.element('catalogCourseControls').hidden, true);
+  assert.equal(env.element('urlInputControls').hidden, false);
+  env.providers = {providers:[]};
+  await env.api.loadProviders();
+  assert.deepEqual(tabs(), []);
+  assert.equal(env.element('urlInputControls').hidden, true);
+  assert.equal(env.element('catalogCourseControls').hidden, true);
+  assert.equal(env.element('import').disabled, true);
+});
+
+test('manual lesson refresh bypasses standby and retains the selected catalog provider', async () => {
+  const env = environment();
+  env.providers = {providers: [{id: 'campus', kind: 'catalog'}]};
+  await env.api.loadProviders();
+  env.element('courses').value = 'course-a';
+  await env.element('loadLessons').onclick();
+  assert.equal(env.requests.at(-1).url, '/api/lessons?course=course-a&refresh=true&provider_id=campus');
+});
 
 test('checking a lesson updates the count and polling keeps the same checkbox and choice', () => {
   const env = environment();

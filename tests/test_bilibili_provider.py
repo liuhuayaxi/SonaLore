@@ -4,8 +4,10 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock, patch
 
 import httpx
+from fastapi.testclient import TestClient
 
 import tests.isolation  # noqa: F401
 from sonalore_app.providers import ProviderRegistry, get_provider, list_providers
@@ -23,6 +25,11 @@ def _make_mock_bilibili_transport(state: dict[str, Any] | None = None) -> httpx.
         url_str = str(request.url)
         host = request.url.host or ""
         path = request.url.path or ""
+
+        if host == "www.bilibili.com" and path == "/":
+            return httpx.Response(200, headers={"Set-Cookie": "buvid3=test-visitor; Domain=.bilibili.com; Path=/; Secure"})
+        if path == recorded.get("refused_path"):
+            return httpx.Response(412)
 
         if host == "b23.tv":
             return httpx.Response(
@@ -98,6 +105,11 @@ def _make_mock_bilibili_transport(state: dict[str, Any] | None = None) -> httpx.
             )
 
         if path in ("/x/player/wbi/playurl", "/x/player/playurl"):
+            if path in recorded.get("empty_play_paths", ()):
+                return httpx.Response(200, json={"code": 0, "data": {
+                    "timelength": 950000, "dash": {"video": [{"id": 80}], "audio": []},
+                    "durl": [{"length": 950000}],
+                }})
             if recorded.get("use_durl_only"):
                 return httpx.Response(
                     200,
@@ -277,6 +289,40 @@ class BilibiliProviderTestCase(unittest.TestCase):
         )
         self.assertEqual(manifest.audio_segments, [])
 
+    def test_guest_resolve_route_and_media_share_site_visitor_cookie(self) -> None:
+        from sonalore_app import smartclass_service as service
+
+        with patch.object(service, "get_provider", return_value=self.provider), \
+                patch.object(service, "provider_groups", {}), \
+                patch.dict(service.app.state._state, recording_store=Mock(list_records=lambda: [])), \
+                TestClient(service.app, base_url="http://127.0.0.1:8765") as client:
+            headers = {"Origin": "http://127.0.0.1:8765", "X-SonaLore-Client": "smartclass"}
+            data = {"provider_id": "bilibili", "query": "BV1ys411472E"}
+            result = client.post("/api/resolve-url", json=data, headers=headers)
+            self.assertEqual(result.status_code, 200)
+            group = result.json()["groups"][0]
+            manifest = self.provider.resolve_media(group, mode="audio_asr_plus_vga")
+            requests = self.mock_state["requests"]
+            self.assertEqual([r.url.path for r in requests], [
+                "/", "/x/web-interface/view", "/x/player/wbi/v2",
+                "/bfs/ai_subtitle/test_1002.json", "/x/player/wbi/playurl",
+            ])
+            for request in requests[1:]:
+                self.assertTrue(request.headers.get("Cookie") == "buvid3=test-visitor")
+            for track in manifest.video_segments + manifest.audio_segments:
+                self.assertTrue(track.headers.get("Cookie") == "buvid3=test-visitor")
+            self.assertFalse(self.provider.get_auth_status().authenticated)
+
+            self.mock_state["refused_path"] = "/x/web-interface/view"
+            refused = client.post("/api/resolve-url", json=data, headers=headers)
+            self.assertEqual(refused.status_code, 400)
+            self.assertIn("412", refused.json()["detail"])
+            self.assertIn("稍后重试", refused.json()["detail"])
+            self.assertNotIn("Precondition Failed", refused.json()["detail"])
+            self.mock_state["refused_path"] = "/x/player/wbi/playurl"
+            with self.assertRaisesRegex(ProviderError, "稍后重试"):
+                self.provider.resolve_media(group)
+
     def test_optional_sessdata_cookie_lifecycle(self) -> None:
         status0 = self.provider.get_auth_status()
         self.assertFalse(status0.authenticated)
@@ -288,10 +334,16 @@ class BilibiliProviderTestCase(unittest.TestCase):
         reloaded = BilibiliProvider(state_dir=self.state_dir, transport=self.transport)
         status1 = reloaded.get_auth_status()
         self.assertTrue(status1.authenticated)
-        self.assertEqual(reloaded.build_headers()["Cookie"], "SESSDATA=demo_sess_123")
+        self.assertTrue(set(reloaded.build_headers()["Cookie"].split("; ")) ==
+                        {"SESSDATA=demo_sess_123", "buvid3=test-visitor"})
+        manifest = reloaded.resolve_media(reloaded.resolve_query("BV1xx411c7mD")[0])
+        self.assertTrue("SESSDATA=" in manifest.video_segments[0].headers["Cookie"])
+        subtitle = next(r for r in self.mock_state["requests"] if r.url.host == "aisubtitle.hdslb.com")
+        self.assertTrue(subtitle.headers.get("Cookie") == "buvid3=test-visitor")
 
         reloaded.forget_account()
         self.assertFalse(reloaded.get_auth_status().authenticated)
+        self.assertTrue(reloaded.build_headers()["Cookie"] == "buvid3=test-visitor")
 
     def test_build_replay_target_constructs_bilibili_timestamp_url(self) -> None:
         target = self.provider.build_replay_target(

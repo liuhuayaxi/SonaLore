@@ -115,7 +115,7 @@ class EndpointTests(unittest.TestCase):
         service.group_rows.clear()
         service.course_rows['k1'] = {'key': 'k1', 'CourseName': 'x'}
         self.addCleanup(service.course_rows.pop, 'k1', None)
-        async def load(course):
+        async def load(course, provider_id):
             service.group_rows['g1'] = group('g1')
         with patch.object(service, 'load_course_groups', side_effect=load) as loader, \
                 patch.dict(service.status, {'identity': {'name': 'n'}}), patch.object(service, 'job', None):

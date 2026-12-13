@@ -2,7 +2,9 @@
 from tests import isolation  # noqa: F401
 import asyncio
 import multiprocessing
+from multiprocessing.queues import Queue
 import os
+import queue
 import signal
 import time
 import unittest
@@ -10,6 +12,19 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from sonalore_app.model_runtime import ModelManager
+
+
+def synthetic_cuda_worker(path, requests, results, backend):
+    from sonalore_app.local_compute import metal_lease
+    from sonalore_app.model_runtime import model_worker_main
+
+    def load_cuda(_):
+        lease.assert_called_once_with(realtime=True, timeout=900)
+        return None, "test CUDA", "FP16"
+
+    with patch("sonalore_app.local_compute.metal_lease", wraps=metal_lease) as lease, \
+            patch("sonalore_app.model_runtime._load_cuda", load_cuda):
+        model_worker_main(path, requests, results, backend)
 
 
 def ignore_termination(ready):
@@ -41,6 +56,19 @@ def process_double(*, stop_works=False, terminate_works=False, kill_works=True):
 
 
 class ModelProcessTests(unittest.TestCase):
+    def test_child_exit_does_not_wait_out_the_cuda_load_timeout(self):
+        manager, worker, state = process_double()
+        manager.backend = "cuda"
+        state["alive"] = False
+        worker.exitcode = 1
+        result = manager.result_queue
+        result.get.side_effect = queue.Empty
+        with self.assertRaisesRegex(RuntimeError, "退出码 1"):
+            manager._wait_for_worker_load()
+        result.get.assert_called_once()
+        result.close.assert_called_once()
+        self.assertIsNone(manager.worker)
+
     def test_graceful_exit_does_not_send_signals(self):
         manager, worker, state = process_double(stop_works=True)
         manager._stop_worker_sync()
@@ -111,6 +139,60 @@ class ModelProcessTests(unittest.TestCase):
 
 
 class UnloadStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cuda_cold_start_past_three_minutes_uses_real_worker_and_lease(self):
+        manager = ModelManager(Path.cwd())
+        manager.backend = "cuda"
+        self.addAsyncCleanup(manager.close)
+        elapsed = 0
+        receive = Queue.get
+
+        def delayed_get(channel, *args, **kwargs):
+            # Advance only the parent's cold-start clock, then receive the real
+            # subprocess result. No GPU or three-minute sleep is needed.
+            nonlocal elapsed
+            if channel is manager.result_queue and elapsed < 200:
+                elapsed += min(kwargs["timeout"], 200 - elapsed)
+                raise queue.Empty
+            return receive(channel, *args, **kwargs)
+
+        with patch("sonalore_app.model_runtime.model_worker_main", synthetic_cuda_worker), \
+                patch("sonalore_app.model_runtime.time") as clock, patch.object(Queue, "get", delayed_get):
+            clock.monotonic.side_effect = lambda: elapsed
+            await manager.load(force_local=True)
+        self.assertEqual(manager.status, "ready", manager.detail)
+        self.assertEqual(manager.load_seconds, 200)
+        self.assertEqual(manager.device, "test CUDA")
+        self.assertTrue(manager.worker.is_alive())
+
+    async def test_load_timeout_reports_backend_limit_and_reaps_worker(self):
+        for backend, limit in (("cuda", 900), ("mlx", 180)):
+            with self.subTest(backend=backend):
+                manager = ModelManager(Path.cwd())
+                manager.backend = backend
+                _, worker, state = process_double(terminate_works=True)
+                result = Mock()
+                elapsed = 0
+
+                def no_result(timeout):
+                    nonlocal elapsed
+                    elapsed += timeout
+                    raise queue.Empty
+
+                result.get.side_effect = no_result
+                with patch("sonalore_app.model_runtime.mp.get_context") as context, \
+                        patch("sonalore_app.model_runtime.time") as clock:
+                    context.return_value.Queue.side_effect = [Mock(), result]
+                    context.return_value.Process.return_value = worker
+                    clock.monotonic.side_effect = lambda: elapsed
+                    await manager.load(force_local=True)
+                self.assertEqual(manager.status, "error")
+                self.assertEqual(elapsed, limit)
+                self.assertIn(backend.upper(), manager.detail)
+                self.assertIn(f"{limit} 秒", manager.detail)
+                self.assertIn("内存", manager.detail)
+                self.assertFalse(state["alive"])
+                self.assertIsNone(manager.worker)
+
     async def test_failed_unload_does_not_claim_gpu_memory_was_released(self):
         manager, worker, _ = process_double(kill_works=False)
         with self.assertRaises(RuntimeError):

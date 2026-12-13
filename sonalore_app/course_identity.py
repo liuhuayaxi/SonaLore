@@ -40,6 +40,10 @@ def match_record(records, key, sources):
     wanted = source_keys(sources)
     matches = []
     for record in records:
+        # A video archive has replay identifiers but no audio to resume or append.
+        material = record.metadata.get('material_only_note') or {}
+        if material.get('asr_status') == 'skipped_direct_video' and not record.metadata.get('course_stream'):
+            continue
         old = source_keys(record_sources(record))
         exact = _matches_source_filename(str(record.metadata.get('source_filename') or ''), key)
         alias = key in record.metadata.get('course_stream', {}).get('keys', [])
