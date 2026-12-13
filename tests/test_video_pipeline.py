@@ -341,6 +341,39 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             resolve.assert_called_once()
             self.convert.assert_awaited_once()
 
+    async def test_cancel_local_video_releases_slot_during_shared_ocr(self):
+        api = self.prepare_workbench()
+        started, release = asyncio.Event(), asyncio.Event()
+        convert = self.convert.side_effect
+
+        async def blocked(*args, **kwargs):
+            started.set()
+            await release.wait()
+            return await convert(*args, **kwargs)
+
+        self.convert.side_effect = blocked
+        routes = FastAPI()
+        routes.include_router(api.router)
+        path = "/api/course-files/from-vga"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=routes), base_url="http://test",
+                headers={"X-SonaLore-Client": "course-files", "Origin": "http://test"}) as client:
+            result = await client.post(path, json={"category": "信号与系统", "video_path": str(self.video),
+                                                   "extraction_mode": "direct_note"})
+            ident = result.json()["id"]
+            task = api.tasks[("信号与系统", "vga:" + ident)]
+            try:
+                await asyncio.wait_for(started.wait(), 10)
+                await client.post(f"{path}/{ident}/cancel")
+                done, _ = await asyncio.wait({task}, timeout=2)
+                self.assertIn(task, done)
+                job = (await client.get(f"{path}/{ident}")).json()
+                self.assertEqual(job["status"], "cancelled")
+                self.assertFalse(job.get("note_submitted"))
+                self.assertFalse(api.tasks[("信号与系统", job["asset_id"])].done())
+            finally:
+                release.set()
+                await asyncio.gather(*list(api.tasks.values()))
+
     async def test_custom_video_without_summary_and_slides_only(self):
         from sonalore_app import smartclass_service as service
 
