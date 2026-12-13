@@ -416,8 +416,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             separate, dup2 = store.import_file("信号与系统", diff_size_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
             self.assertFalse(dup2)
             self.assertNotEqual(separate["id"], done["asset_id"])
-            matching = [it for it in store.list("信号与系统") if it["name"] == "重复课件测试(VGA课件).pdf"]
-            self.assertEqual(len(matching), 2)
+            self.assertEqual(len(store.list("信号与系统")), 2)
 
 
 if __name__ == "__main__":

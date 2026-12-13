@@ -108,6 +108,44 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(runtime_info(binary)['compatible'])
             self.assertFalse(runtime_info(None)['compatible'])
 
+    def test_windows_trampoline_exe_and_uv_tool_venv_version_and_python_discovery(self):
+        from sonalore_app.mineru_settings import find_mineru_python
+        from sonalore_app import course_file_conversion
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            trampoline = root / '.local/bin/mineru-kit.exe'
+            trampoline.parent.mkdir(parents=True)
+            # PE-like non-UTF8 bytes must never raise UnicodeDecodeError
+            trampoline.write_bytes(b'MZ\x90\x00\xff\xfe\x00\x00')
+            uv_tool_dir = root / 'uv_tools'
+            venv_python = uv_tool_dir / 'mineru/Scripts/python.exe'
+            venv_python.parent.mkdir(parents=True)
+            venv_python.write_bytes(b'MZ\x90\x00')
+            (uv_tool_dir / 'mineru/Lib/site-packages/mineru-4.0.10.dist-info').mkdir(parents=True)
+            with patch.dict('os.environ', {'UV_TOOL_DIR': str(uv_tool_dir)}):
+                self.assertEqual(find_mineru_python(trampoline), venv_python)
+                info = runtime_info(trampoline)
+                self.assertEqual(info['version'], '4.0.10')
+                self.assertTrue(info['compatible'])
+            # CLI --version fallback when dist-info is absent
+            fake_proc = type('Proc', (), {'returncode': 0, 'stdout': 'MinerU version: 4.0.10\n', 'stderr': ''})()
+            with patch.dict('os.environ', {'UV_TOOL_DIR': str(root / 'empty')}), \
+                 patch('sonalore_app.mineru_settings._uv_tool_mineru_roots', return_value=[]), \
+                 patch('sonalore_app.mineru_settings.subprocess.run', return_value=fake_proc):
+                info2 = runtime_info(trampoline)
+                self.assertEqual(info2['version'], '4.0.10')
+                self.assertTrue(info2['compatible'])
+            # Windows LibreOffice discovery checks ProgramFiles\LibreOffice\program\soffice.exe
+            pf = root / 'ProgramFiles'
+            soffice = pf / 'LibreOffice/program/soffice.exe'
+            soffice.parent.mkdir(parents=True)
+            soffice.write_bytes(b'MZ')
+            soffice.chmod(0o755)
+            with patch.object(course_file_conversion, 'WINDOWS', True), \
+                 patch.dict('os.environ', {'ProgramFiles': str(pf), 'SONALORE_SOFFICE': ''}), \
+                 patch.object(course_file_conversion.shutil, 'which', return_value=None):
+                self.assertEqual(course_file_conversion.office_binary(), str(soffice))
+
 
 class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_job_and_retry_keep_frozen_profile(self):

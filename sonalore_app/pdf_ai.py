@@ -12,7 +12,7 @@ import contextlib
 from pathlib import Path
 from typing import Callable, Iterable
 from .platform_support import process_group_options, signal_process_group
-from .mineru_settings import mineru_settings, normalize_mineru_settings, runtime_info
+from .mineru_settings import find_mineru_python, mineru_settings, normalize_mineru_settings, runtime_info
 from .conversion_control import check_stopped
 
 
@@ -198,12 +198,11 @@ def convert_pdf_to_ai(
             info = runtime_info(mineru)
             if not info["compatible"]:
                 raise RuntimeError(f"需要 MinerU 4.x，当前为 {info['version'] or '未知版本'}")
-            first_line = mineru.read_text(encoding="utf-8").splitlines()[0]
-            runtime_python = first_line.removeprefix("#!").strip()
-            if not Path(runtime_python).is_file():
+            runtime_python = find_mineru_python(mineru)
+            if runtime_python is None or not runtime_python.is_file():
                 raise RuntimeError("MinerU 启动脚本没有有效的 Python 解释器")
             mineru_output_log = _run_mineru(
-                [runtime_python, str(builder_script.parent / "run_mineru4.py"),
+                [str(runtime_python), str(builder_script.parent / "run_mineru4.py"),
                  str(source), "-o", str(mineru_output), "--settings", str(settings_path)],
                 work / "mineru.log", report, stop,
             )
