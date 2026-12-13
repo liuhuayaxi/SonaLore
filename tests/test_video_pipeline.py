@@ -93,6 +93,14 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                 with parallel_media("https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/test.m4s", stop):
                     pass
 
+    def test_media_412_reports_access_failure_before_decoder_fallback(self):
+        transport = httpx.MockTransport(lambda _: httpx.Response(412))
+        real_client = httpx.Client
+        with patch.object(httpx, "Client", side_effect=lambda **kw: real_client(transport=transport, **kw)):
+            with self.assertRaisesRegex(MediaStreamError, "412.*稍后重试"):
+                with parallel_media("https://cdn.bilivideo.com/lesson.m4s", threading.Event()):
+                    self.fail("请求受限时不应再交给解码器")
+
     async def test_apply_emphasis_with_in_memory_bili_subtitles_and_no_video(self):
         img_path = self.root / "slide.png"
         fixture("slide").save(img_path)
