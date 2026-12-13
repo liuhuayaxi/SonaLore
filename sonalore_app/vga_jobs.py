@@ -243,7 +243,7 @@ class VGAJobs:
                         raise ValueError('课件已保存，MinerU 转换服务不可用')
                     job.update(progress=98, stage='课件已保存，等待 MinerU 识别')
                     self.save()
-                    await self.start_conversion(job['category'], job['asset_id'])
+                    await self.start_conversion(job['category'], job['asset_id'], stop=stop)
                     job['conversion_triggered'] = True
                     if stop.is_set():
                         job.update(status='cancelled', stage='已取消后续步骤，课件已保存')

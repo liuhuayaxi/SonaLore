@@ -575,14 +575,19 @@ class CourseFileAPI:
         if origin and origin.rstrip("/") != str(request.base_url).rstrip("/"):
             raise HTTPException(403, "请从当前本机工作台页面操作")
 
-    async def convert_video_slides(self, category, asset_id):
+    async def convert_video_slides(self, category, asset_id, *, stop=None):
         """Explicit OCR joins the normal conversion queue even when auto-scan is off."""
         await self.start_conversion(category, asset_id)
-        await self.wait_for_conversion(category, asset_id)
+        await self.wait_for_conversion(category, asset_id, stop=stop)
 
-    async def wait_for_conversion(self, category, asset_id):
+    async def wait_for_conversion(self, category, asset_id, *, stop=None):
         task = self.tasks.get((category, asset_id))
         if task:
+            # Other consumers may still need the same library conversion.
+            while stop is not None and not task.done():
+                if stop.is_set():
+                    return
+                await asyncio.wait({task}, timeout=0.2)
             try:
                 await asyncio.shield(task)
             except asyncio.CancelledError:

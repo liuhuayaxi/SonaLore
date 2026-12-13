@@ -1526,11 +1526,13 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
             save_imports()
             try:
                 if resume:
-                    await files.convert_video_slides(category, asset_id)
+                    await files.convert_video_slides(category, asset_id, stop=stop_event)
                 else:
-                    await files.wait_for_conversion(category, asset_id)
+                    await files.wait_for_conversion(category, asset_id, stop=stop_event)
             except (ValueError, OSError) as exc:
                 raise SmartClassError("课件与课堂记录已保存，MinerU 识别未完成，可继续重试") from exc
+            if stop_event.is_set():
+                raise SmartClassError("已暂停等待课件识别，课件与课堂记录已保存")
             vga["ocr"] = "completed"
     complete_import_phase(entry, "vga", f"已提取 {vga.get('pages', 0)} 页视频课件 PDF")
     if direct and options.get("generate_summary", True):
