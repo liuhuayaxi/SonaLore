@@ -222,7 +222,8 @@ class DirectVideoServicePipelineTests(unittest.IsolatedAsyncioTestCase):
             bili_provider = get_provider("bilibili")
             with patch.object(service, "imports", {}), \
                  patch.object(service.app, "state", SimpleNamespace(course_file_api=SimpleNamespace(
-                     store=None, lock=None, start_conversion=AsyncMock(), wait_for_conversion=AsyncMock()))), \
+                     store=SimpleNamespace(settings=SimpleNamespace(categories=[])),
+                     lock=None, start_conversion=AsyncMock(), wait_for_conversion=AsyncMock()))), \
                  patch.object(service, "save_imports"), \
                  patch.object(service, "stop_event", threading.Event()), \
                  patch.object(bili_provider, "resolve_media", return_value=fake_manifest) as resolve_mock, \

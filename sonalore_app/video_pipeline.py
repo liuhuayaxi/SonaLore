@@ -14,6 +14,7 @@ from datetime import datetime
 import json
 import logging
 from pathlib import Path
+import re
 import tempfile
 from threading import Event
 from typing import Any, Callable
@@ -28,6 +29,14 @@ from .library_layout import shared
 
 EXTRACTION_MODES = ("slides_pdf_only", "slides_ocr_pdf", "direct_note")
 TRANSCRIPT_MODES = ("none", "subtitles", "asr")
+
+
+def video_path_component(value: str, fallback: str) -> str:
+    """Keep provider titles portable when they become folder or PDF names."""
+    name = safe_component(re.sub(r'[\\<>"|?*]', '-', value), fallback)
+    if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]', name.split('.')[0].rstrip(), re.I):
+        return '_' + name[:79]
+    return name
 
 
 @dataclass
@@ -276,7 +285,7 @@ def create_or_update_direct_video_record(
             {"id": session_id, "started_at": started.isoformat(), "recorded_at": recorded_at},
         )
     else:
-        directory = storage_root / clean_category / f"{safe_component(clean_title, '视频课堂')}__{session_id}"
+        directory = storage_root / clean_category / f"{video_path_component(clean_title, '视频课堂')}__{session_id}"
 
     directory.mkdir(parents=True, exist_ok=True)
     metadata: dict[str, Any] = {
@@ -483,7 +492,7 @@ class VideoContentPipeline:
             if stop.is_set():
                 raise MediaStreamError("已取消，未导入课件")
 
-            clean_name = safe_component(spec.title, "录屏")
+            clean_name = video_path_component(spec.title, "录屏")
             if not clean_name.endswith("(VGA课件).pdf"):
                 if clean_name.lower().endswith(".pdf"):
                     clean_name = clean_name[:-4] + "(VGA课件).pdf"
@@ -492,6 +501,13 @@ class VideoContentPipeline:
 
             async def _import():
                 notify(95, "正在保存课件到课程资料库")
+                settings = self.store.settings
+                if spec.category not in settings.categories:
+                    root = Path(settings.storage_root).resolve()
+                    folder = root / spec.category
+                    if folder.is_symlink() or folder.resolve() != folder or folder.parent != root:
+                        raise ValueError("课程目录必须在资料库内")
+                    settings.add_category(spec.category)
                 item, duplicate = self.store.import_file(spec.category, output_pdf, clean_name, "课件")
                 return item, duplicate
 

@@ -16,7 +16,7 @@ import httpx
 
 from sonalore_app.course_files import CourseFiles
 from sonalore_app.parallel_media import BLOCK_BYTES, MediaStreamError, PROBE_BYTES, parallel_media
-from sonalore_app.storage import RecordingRecord, RecordingStore
+from sonalore_app.storage import AppSettings, RecordingRecord, RecordingStore
 from sonalore_app.vga_emphasis import apply_emphasis
 from sonalore_app.vga_filter import filter_slides
 from sonalore_app.vga_slides import Slide
@@ -321,6 +321,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record.metadata["review_material_ids"], [entry["vga"]["asset_id"]])
             self.assertEqual(entry["vga"]["pages"], 3)
             self.assertEqual(entry["vga"]["ocr"], "completed")
+            self.assertEqual((await service.import_statuses([group]))["p1"]["state"], "interrupted")
             with patch.object(course_tasks, "PRIVATE_ROOT", self.private_root), \
                     patch.object(storage, "recording_store", service.app.state.recording_store):
                 task, = course_tasks.course_tasks()
@@ -334,6 +335,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                 await service.resume_queue("p1")
                 await service.job
                 self.assertEqual(item["state"], state, entry)
+                self.assertEqual((await service.import_statuses([group]))["p1"]["state"], state)
             self.assertEqual(entry["record_id"], ident)
             self.assertEqual([req.url.path for req in requests], [f"/api/recordings/{ident}/summary-jobs"] * 3)
             resolve.assert_called_once()
@@ -342,6 +344,13 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_custom_video_without_summary_and_slides_only(self):
         from sonalore_app import smartclass_service as service
 
+        with patch.object(AppSettings, "load"):
+            settings = AppSettings()
+        settings.storage_root = self.settings.storage_root
+        settings.add_known_root(settings.storage_root)
+        settings.library_layout = self.settings.library_layout
+        self.enterContext(patch.object(settings, "save"))
+        self.settings = settings
         self.prepare_workbench()
         self.enterContext(patch.multiple(service, imports={}, STATE_DIR=self.private_root,
                                          stop_event=threading.Event()))
@@ -349,9 +358,13 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         provider = SimpleNamespace(resolve_media=lambda group, mode: manifest)
         self.enterContext(patch.object(service, "get_provider", return_value=provider))
         for mode in ("slides_only", "video_direct_no_asr"):
-            group = {"id": mode, "title": mode, "provider_id": "custom", "course_name": "信号与系统"}
+            group = {"id": mode, "title": "例题 | 什么是信号?", "provider_id": "custom",
+                     "course_name": "信号:系统*入门"}
             await service.import_group(group, {"import_mode": mode, "generate_summary": False})
             entry = service.imports[mode]
+            self.assertEqual(entry["category"], "信号-系统-入门")
+            self.assertIn(entry["category"], settings.categories)
+            settings.save.assert_called_once()
             self.assertEqual(entry["state"], "completed")
             self.assertEqual(entry["vga"]["pages"], 3)
             if mode == "slides_only":
