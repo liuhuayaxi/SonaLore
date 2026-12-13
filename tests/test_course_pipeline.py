@@ -3,10 +3,12 @@ from tests import isolation
 import asyncio
 import json
 import threading
+import time
 import unittest
 import tempfile
 from pathlib import Path
 from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
 import httpx
@@ -26,6 +28,72 @@ async def until(predicate):
 
 
 class PipelineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workbench_poll_recovers_from_idle_connection_close(self):
+        calls = []
+        state = {'id': 'saved', 'directory': '/unused', 'next_index': 1,
+                 'status': 'processing', 'download_complete': True, 'download_seconds': 100,
+                 'asr_seconds': 0, 'corrected_segments': 0, 'segments': 0, 'ai_errors': 0}
+
+        class Workbench(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def reply(self, payload, status=200):
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.last_reply = time.monotonic()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                calls.append(self.path)
+                self.reply(state)
+
+            def do_GET(self):
+                calls.append(self.path)
+                if self.path.endswith('/broken'):
+                    self.close_connection = True
+                elif self.path.endswith('/unavailable'):
+                    self.reply({}, 503)
+                elif not hasattr(self, 'last_reply'):
+                    self.reply({**state, 'status': 'completed', 'asr_seconds': 100})
+                elif calls.count(self.path) > 1 and time.monotonic() - self.last_reply >= 1:
+                    # Close the idle connection as the next poll arrives, before
+                    # sending headers. A timer alone might close it before reuse.
+                    self.close_connection = True
+                else:
+                    self.reply(state)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Workbench)
+        thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.enterContext(isolation.allow_test_server(server))
+        self.enterContext(patch.object(service, 'WORKBENCH', f'http://127.0.0.1:{server.server_port}'))
+        self.enterContext(patch.object(service.client, 'audio_sources', return_value=[]))
+        entry = {'id': 'A'}
+        service.begin_import_progress(entry, {})
+        # Force reuse even with the production client's shorter idle lifetime.
+        async with httpx.AsyncClient(trust_env=False, limits=httpx.Limits(keepalive_expiry=30)) as local:
+            async with asyncio.timeout(15):
+                result = await service.import_stream(local, {**self.groups['A'], 'duration': 100}, {}, entry)
+            self.assertEqual(result['status'], 'completed')
+            self.assertEqual(entry['phases']['asr']['state'], 'completed')
+            self.assertEqual(calls, ['/api/course-streams'] + ['/api/course-streams/saved'] * 3)
+
+            with self.assertRaises(httpx.TransportError):
+                await service.poll_course_stream(local, 'broken')
+            self.assertEqual(calls.count('/api/course-streams/broken'), 4)
+            with self.assertRaises(httpx.HTTPStatusError):
+                await service.poll_course_stream(local, 'unavailable')
+            self.assertEqual(calls.count('/api/course-streams/unavailable'), 1)
+
     async def test_vga_pause_keeps_queue_resumable_without_fallback(self):
         with tempfile.TemporaryDirectory() as raw:
             record = SimpleNamespace(metadata={}, save_metadata=Mock())
