@@ -388,11 +388,14 @@ function lastCourseKey() {
 }
 function renderCourseState(s) {
   if (Array.isArray(s.providers)) {
+    const firstLoad = !providersLoaded;
     mergeProviders(s.providers);
     providersLoaded = true;
     if (!availableProviders.some(p => p.id === activeProviderId)) {
       selectProvider(activeProviderId);
       s = {...s, courses: []};
+    } else if (firstLoad) {
+      selectProvider(activeProviderId);
     } else {
       applyProviderUI();
     }
@@ -644,7 +647,7 @@ async function refresh() {
       if (!r.ok) throw Error('无法读取课程状态');
       if (provider !== activeProviderId || course !== $('courses').value) { refreshQueued = true; return; }
       refreshFailed = false;
-      if (s.service === 'courses' && !Array.isArray(s.providers) && !providersLoaded && !providersLoading) void loadProviders();
+      if (s.service === 'courses' && !Array.isArray(s.providers) && !providersLoaded && !providersLoading) await loadProviders();
       if (continuePendingReplay(s)) return;
       const signature = JSON.stringify([provider, course, s]);
       if (signature === statusSignature) return;
@@ -681,7 +684,7 @@ async function checkSession() {
   sessionCheckInFlight = true;
   lastSessionCheck = Date.now();
   try {
-    if (!providersLoaded && !pendingReplayURL()) await loadProviders();
+    if (!providersLoaded && !pendingReplayURL()) await refresh();
     if (!activeProviderId || (isUrlInputProvider() && !pendingReplayURL())) return;
     await post('/api/ensure-session', {provider_id:activeProviderId, replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
