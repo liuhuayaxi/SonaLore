@@ -116,7 +116,7 @@ class EndpointTests(unittest.TestCase):
         service.group_rows.clear()
         service.course_rows['k1'] = {'key': 'k1', 'CourseName': 'x'}
         self.addCleanup(service.course_rows.pop, 'k1', None)
-        async def load(course):
+        async def load(course, provider_id):
             service.group_rows['g1'] = group('g1')
         with patch.object(service, 'load_course_groups', side_effect=load) as loader, \
                 patch.dict(service.status, {'identity': {'name': 'n'}}), patch.object(service, 'job', None):
@@ -187,21 +187,23 @@ class EndpointTests(unittest.TestCase):
 
         njupt_course = {'key': 'njupt-k1', 'CourseName': '信号与系统', 'CourseID': '1', 'TeacherID': '2', 'ClassID': '3', 'provider_id': 'njupt_smartclass'}
         fake_store = types.SimpleNamespace(list_records=lambda: [])
+        orig_get_provider = service.get_provider
         with patch.object(service.app.state, 'recording_store', fake_store, create=True), \
              patch.object(service, 'course_rows', {'njupt-k1': njupt_course}), \
-             patch.object(service, 'provider_course_rows', {}), \
+             patch.object(service, 'provider_courses', {}), \
+             patch.object(service, 'provider_groups', {}), \
              patch.object(service, 'group_rows', {}), \
              patch.object(service, 'pending_cache', {}), \
-             patch.object(service, 'get_provider', side_effect=lambda pid: _FakeBiliProvider() if pid == 'bilibili' else None), \
+             patch.object(service, 'get_provider', side_effect=lambda pid: _FakeBiliProvider() if pid == 'bilibili' else orig_get_provider(pid)), \
              patch.dict(service.status, {'identity': {'name': 'n'}, 'account_revision': 1}), \
              patch.object(service, 'load_course_groups', AsyncMock(return_value=[])) as loader:
             resolved = asyncio.run(service.resolve_provider_url(service.ResolveUrlRequest(provider_id='bilibili', query='BV1xx')))
             self.assertEqual(len(resolved['groups']), 1)
             self.assertNotIn('bilibili:BV1xx', service.course_rows)
-            self.assertIn('bilibili:BV1xx', service.provider_course_rows.get('bilibili', {}))
+            self.assertIn('bili-g1', service.provider_groups.get('bilibili', {}))
             res = asyncio.run(service.pending(3, refresh=True))
             self.assertIn('items', res)
-            loader.assert_awaited_once_with('njupt-k1')
+            loader.assert_awaited_once_with('njupt-k1', 'njupt_smartclass')
 
     def test_generic_catalog_provider_courses_and_lessons_without_njupt_client(self):
         class _FakeCatalogProvider:
@@ -210,21 +212,24 @@ class EndpointTests(unittest.TestCase):
             kind = 'catalog'
             capabilities = {'supports_pending': False}
 
+            def ensure_session(self):
+                return {'name': 'demo'}
+
             def list_courses(self, term=None):
-                return [{'key': 'demo:c1', 'name': '离散数学', 'teacher': '王老师', 'lesson_count': 1}]
+                return [{'key': 'demo:c1', 'course_name': '离散数学', 'teacher': '王老师', 'video_total': 1}]
 
             def list_lessons(self, course_key):
                 return [{'id': 'demo-l1', 'course_key': course_key, 'title': '第一讲', 'videos': [{'NewID': 'v1', 'NodeName': '1'}]}]
 
         fake_store = types.SimpleNamespace(list_records=lambda: [])
         with patch.object(service.app.state, 'recording_store', fake_store, create=True), \
-             patch.object(service, 'provider_course_rows', {}), \
+             patch.object(service, 'provider_courses', {}), \
+             patch.object(service, 'provider_groups', {}), \
              patch.object(service, 'group_rows', {}), \
              patch.object(service, 'get_provider', side_effect=lambda pid: _FakeCatalogProvider() if pid == 'demo_uni' else None), \
              patch.object(service.client, 'videos', side_effect=AssertionError('NJUPT client should not be called')):
-            courses_res = asyncio.run(service.list_provider_courses(provider_id='demo_uni'))
-            self.assertEqual(len(courses_res['courses']), 1)
-            self.assertEqual(courses_res['courses'][0]['CourseName'], '离散数学')
+            asyncio.run(service.load_courses(provider_id='demo_uni'))
+            self.assertEqual(service.provider_courses['demo_uni']['demo:c1']['CourseName'], '离散数学')
             lessons_res = asyncio.run(service.lessons('demo:c1', provider_id='demo_uni'))
             self.assertEqual(len(lessons_res['groups']), 1)
             self.assertEqual(lessons_res['groups'][0]['id'], 'demo-l1')

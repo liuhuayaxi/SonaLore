@@ -3,10 +3,12 @@ from tests import isolation
 import asyncio
 import json
 import threading
+import time
 import unittest
 import tempfile
 from pathlib import Path
 from contextlib import ExitStack
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, Mock, patch
 from types import SimpleNamespace
 import httpx
@@ -26,6 +28,72 @@ async def until(predicate):
 
 
 class PipelineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_workbench_poll_recovers_from_idle_connection_close(self):
+        calls = []
+        state = {'id': 'saved', 'directory': '/unused', 'next_index': 1,
+                 'status': 'processing', 'download_complete': True, 'download_seconds': 100,
+                 'asr_seconds': 0, 'corrected_segments': 0, 'segments': 0, 'ai_errors': 0}
+
+        class Workbench(BaseHTTPRequestHandler):
+            protocol_version = 'HTTP/1.1'
+
+            def log_message(self, *args):
+                pass
+
+            def reply(self, payload, status=200):
+                data = json.dumps(payload).encode()
+                self.send_response(status)
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.last_reply = time.monotonic()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers.get('Content-Length', 0)))
+                calls.append(self.path)
+                self.reply(state)
+
+            def do_GET(self):
+                calls.append(self.path)
+                if self.path.endswith('/broken'):
+                    self.close_connection = True
+                elif self.path.endswith('/unavailable'):
+                    self.reply({}, 503)
+                elif not hasattr(self, 'last_reply'):
+                    self.reply({**state, 'status': 'completed', 'asr_seconds': 100})
+                elif calls.count(self.path) > 1 and time.monotonic() - self.last_reply >= 1:
+                    # Close the idle connection as the next poll arrives, before
+                    # sending headers. A timer alone might close it before reuse.
+                    self.close_connection = True
+                else:
+                    self.reply(state)
+
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Workbench)
+        thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        self.enterContext(isolation.allow_test_server(server))
+        self.enterContext(patch.object(service, 'WORKBENCH', f'http://127.0.0.1:{server.server_port}'))
+        self.enterContext(patch.object(service.client, 'audio_sources', return_value=[]))
+        entry = {'id': 'A'}
+        service.begin_import_progress(entry, {})
+        # Force reuse even with the production client's shorter idle lifetime.
+        async with httpx.AsyncClient(trust_env=False, limits=httpx.Limits(keepalive_expiry=30)) as local:
+            async with asyncio.timeout(15):
+                result = await service.import_stream(local, {**self.groups['A'], 'duration': 100}, {}, entry)
+            self.assertEqual(result['status'], 'completed')
+            self.assertEqual(entry['phases']['asr']['state'], 'completed')
+            self.assertEqual(calls, ['/api/course-streams'] + ['/api/course-streams/saved'] * 3)
+
+            with self.assertRaises(httpx.TransportError):
+                await service.poll_course_stream(local, 'broken')
+            self.assertEqual(calls.count('/api/course-streams/broken'), 4)
+            with self.assertRaises(httpx.HTTPStatusError):
+                await service.poll_course_stream(local, 'unavailable')
+            self.assertEqual(calls.count('/api/course-streams/unavailable'), 1)
+
     async def test_vga_pause_keeps_queue_resumable_without_fallback(self):
         with tempfile.TemporaryDirectory() as raw:
             record = SimpleNamespace(metadata={}, save_metadata=Mock())
@@ -63,7 +131,8 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 stale = SimpleNamespace(metadata={'correction': 'running'})
                 fresh = SimpleNamespace(metadata={'correction': 'completed'}, save_metadata=Mock())
                 store = SimpleNamespace(find=Mock(side_effect=[stale, fresh]))
-                manager = SimpleNamespace(jobs={'lesson': SimpleNamespace(record=fresh)} if active else {})
+                stream = SimpleNamespace(record=fresh, task=SimpleNamespace(done=lambda: False))
+                manager = SimpleNamespace(jobs={'lesson': stream} if active else {})
                 entry = {'warnings': ['VGA 提取不可用，已回退到本地资料库课件', '其他警告']}
                 with patch.object(service.app.state, 'recording_store', store, create=True), \
                      patch.object(service.app.state, 'course_stream_manager', manager, create=True), \
@@ -101,15 +170,19 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 for first, second in zip(slides[:count], slides[count:]):
                     self.assertAlmostEqual(second.start_sec - first.start_sec, 13.5)
                     self.assertAlmostEqual(second.end_sec - first.end_sec, 13.5)
-                record = SimpleNamespace(directory=root, metadata={'title': '课堂'}, segments=[{'start': 0, 'end': 1, 'raw': '重点'}])
+                record = SimpleNamespace(directory=root, metadata={'title': '课堂/一'}, segments=[{'start': 0, 'end': 1, 'raw': '重点'}])
                 def emphasis(result, video, **kwargs):
                     self.assertEqual(json.loads(kwargs['transcript'].read_text())['segments'], record.segments)
                     return result
+                settings = SimpleNamespace(storage_root=root, categories=['课程'], library_layout='legacy')
                 with patch('sonalore_app.vga_emphasis.apply_emphasis', AsyncMock(side_effect=emphasis)), \
-                     patch.object(CourseFiles, 'import_file', return_value=({'id': 'asset'}, False)) as imported:
+                     patch('sonalore_app.storage.app_settings', settings):
                     asset = await smartclass_vga.extract_courseware(sources, record, '课程', threading.Event())
-                    self.assertEqual(asset, 'asset')
-                    self.assertEqual(imported.call_args.args[-1], '课件')
+                    item, pdf = CourseFiles(settings).file('课程', asset)
+                    self.assertEqual(pdf.name, '课堂-一(VGA课件).pdf')
+                    self.assertEqual(item['kind'], '课件')
+                    with self.assertRaises(smartclass_vga.CoursewareArchiveError):
+                        await smartclass_vga.extract_courseware(sources, record, '不存在', threading.Event())
                 self.assertFalse(list(root.glob('.smartclass-vga-*')))
 
     async def test_vga_option_persists_and_snapshots(self):
@@ -125,30 +198,40 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 await service.set_options(SimpleNamespace(json=AsyncMock(return_value={'vga_extract': 'true'})))
 
     async def test_vga_binding_precedes_notes_and_resume_reuses_asset(self):
+        from sonalore_app.course_files import CourseFiles
+
         for enabled, failure in ((True, False), (True, True), (False, False)):
             with self.subTest(enabled=enabled, failure=failure), tempfile.TemporaryDirectory() as raw:
                 service.imports.clear()  # Each subtest has its own empty recording library.
                 group = {'id': 'A', 'title': 'A', 'videos': [{'NewID': 'A'}], 'course_name': '测试',
                          'duration': 600, 'start': '2026-10-15 13:45', 'stop': '2026-10-15 15:20', 'periods': []}
                 record = SimpleNamespace(metadata={}, segments=[], directory=Path(raw), save_metadata=Mock())
+                settings = SimpleNamespace(storage_root=Path(raw), categories=['测试'], library_layout='legacy')
+                asset = None
                 complete = {'id': 'lesson', 'status': 'completed', 'directory': raw}
                 def handler(request):
                     if request.url.path == '/api/library':
                         return httpx.Response(200, json={'records': [], 'category_profiles': {}})
                     if request.url.path.endswith('/summary-jobs'):
-                        self.assertEqual(record.metadata.get('review_material_ids'), ['asset'] if enabled and not failure else None)
+                        self.assertEqual(record.metadata.get('review_material_ids'), [asset] if enabled and not failure else None)
                         return httpx.Response(200, json={'accepted': True})
                     self.fail(str(request.url))
                 local = httpx.AsyncClient(transport=httpx.MockTransport(handler))
                 async def extract(*args):
+                    nonlocal asset
                     self.assertEqual(service.imports['A']['state'], 'running')
                     shown = await service.get_status()
                     self.assertEqual(shown['imports'][0]['message'], '正在从 VGA 提取课堂课件')
                     if failure:
                         raise ValueError('failed')
-                    return 'asset'
+                    pdf = Path(raw) / 'test.pdf'
+                    pdf.write_bytes(b'%PDF-test')
+                    item, _ = CourseFiles(settings).import_file('测试', pdf, 'A(VGA课件).pdf', '课件')
+                    asset = item['id']
+                    return asset
                 extractor = AsyncMock(side_effect=extract)
                 with patch.object(service.httpx, 'AsyncClient', return_value=local), \
+                     patch('sonalore_app.storage.app_settings', settings), \
                      patch.object(service, 'import_stream', AsyncMock(return_value=complete)), \
                      patch.object(service.app.state, 'recording_store', SimpleNamespace(find=lambda _: record), create=True), \
                      patch.object(service.client, 'vga_sources', return_value=[{'url': 'screen'}]) as sources, \
@@ -473,6 +556,32 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
             await reconcile_imports()
         self.assertEqual(service.imports['A']['state'], 'completed')
         self.assertTrue(service.imports['A']['summary_generated'])
+
+    async def test_slides_interruption_logs_stack_without_request_data(self):
+        group = {**self.groups['A'], 'provider_id': 'bilibili', 'course_name': '向量'}
+        item = {'group': group, 'state': 'queued', 'options': {'import_mode': 'slides_only'}}
+        service.queue_state['items'] = [item]
+
+        def fail_resolve(*args, **kwargs):
+            request = httpx.Request('GET', 'https://media.invalid/lecture?token=test-query',
+                                    headers={'Cookie': 'test-cookie', 'Authorization': 'Bearer test-auth'})
+            try:
+                raise ValueError(str(request.url))
+            except ValueError as exc:
+                raise httpx.ReadError(f'Cookie: {request.headers["cookie"]} Authorization: test-auth', request=request) from exc
+
+        files = SimpleNamespace(store=SimpleNamespace(settings=SimpleNamespace(categories=['向量'])))
+        with patch.dict(service.app.state._state, course_file_api=files), \
+                patch.object(service.get_provider('bilibili'), 'resolve_media', fail_resolve), \
+                self.assertLogs(service.__name__, level='WARNING') as logs:
+            await service.run_queue()
+        self.assertEqual(item['state'], 'interrupted')
+        self.assertIn('网络或本机服务中断', service.imports['A']['message'])
+        output = '\n'.join(logs.output)
+        self.assertIn('ReadError', output)
+        self.assertIn('extract_group_video', output)
+        self.assertRegex(output, r'test_course_pipeline\.py:\d+ in fail_resolve')
+        self.assertNotRegex(output, r'(?i)cookie|authorization|media\.invalid|test-query|test-auth')
 
     async def test_failed_task_does_not_retry_forever_and_can_be_appended_again(self):
         started, release = [], asyncio.Event()

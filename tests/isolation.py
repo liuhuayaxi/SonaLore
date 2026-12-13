@@ -1,5 +1,7 @@
 """All tests use disposable settings, credentials, libraries and OAuth tokens."""
 import atexit
+from contextlib import contextmanager
+from contextvars import ContextVar
 import os
 import sys
 import tempfile
@@ -60,20 +62,34 @@ _connect = socket.socket.connect
 _connect_ex = socket.socket.connect_ex
 _socketpair = socket.socketpair
 _pairing = threading.local()
+_test_server = ContextVar("test_server", default=None)
+
+
+@contextmanager
+def allow_test_server(server):
+    """Allow this task to connect only to its own ephemeral IPv4 loopback listener."""
+    address = server.socket.getsockname()
+    if address[0] != "127.0.0.1" or not address[1]:
+        raise ValueError("Expected a loopback test server")
+    token = _test_server.set(address)
+    try:
+        yield
+    finally:
+        _test_server.reset(token)
 
 def _blocked(sock):
     return sock.family in (socket.AF_INET, socket.AF_INET6) and not getattr(_pairing, "active", False)
 
-def _require_mocked_network(sock):
-    if _blocked(sock):
+def _require_mocked_network(sock, address):
+    if _blocked(sock) and address != _test_server.get():
         raise RuntimeError("Tests must mock network access; real accounts are isolated")
 
 def _isolated_connect(sock, address):
-    _require_mocked_network(sock)
+    _require_mocked_network(sock, address)
     return _connect(sock, address)
 
 def _isolated_connect_ex(sock, address):
-    _require_mocked_network(sock)
+    _require_mocked_network(sock, address)
     return _connect_ex(sock, address)
 
 def _isolated_socketpair(*args, **kwargs):
@@ -96,7 +112,7 @@ if sys.platform == "win32":
 
     def _isolated_proactor_connect(self, sock, address):
         # Proactor asyncio uses ConnectEx rather than socket.connect.
-        _require_mocked_network(sock)
+        _require_mocked_network(sock, address)
         return _proactor_connect(self, sock, address)
 
     IocpProactor.connect = _isolated_proactor_connect

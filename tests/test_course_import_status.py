@@ -130,8 +130,8 @@ class StatusRoutesTests(unittest.IsolatedAsyncioTestCase):
             }
         }
         status = lesson_import_statuses(groups, [], slides_imports, [])
-        self.assertEqual(status[gid]['state'], 'slides_ready')
-        self.assertEqual(status[gid]['label'], '仅课件已归档')
+        self.assertEqual(status[gid]['state'], 'slides_only')
+        self.assertEqual(status[gid]['label'], '课件已归档')
         self.assertTrue(status[gid].get('vga_ready'))
 
         deleted_recording_imports = {

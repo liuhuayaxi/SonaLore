@@ -14,12 +14,14 @@ from datetime import datetime
 import json
 import logging
 from pathlib import Path
+import re
 import tempfile
 from threading import Event
 from typing import Any, Callable
 import uuid
 
 from .course_files import CourseFiles
+from .course_replay import archive_source_metadata
 from .durable import atomic_json
 from .parallel_media import MediaStreamError, parallel_media
 from .paths import PRIVATE_ROOT
@@ -28,6 +30,14 @@ from .library_layout import shared
 
 EXTRACTION_MODES = ("slides_pdf_only", "slides_ocr_pdf", "direct_note")
 TRANSCRIPT_MODES = ("none", "subtitles", "asr")
+
+
+def video_path_component(value: str, fallback: str) -> str:
+    """Keep provider titles portable when they become folder or PDF names."""
+    name = safe_component(re.sub(r'[\\<>"|?*]', '-', value), fallback)
+    if re.fullmatch(r'CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]', name.split('.')[0].rstrip(), re.I):
+        return '_' + name[:79]
+    return name
 
 
 @dataclass
@@ -80,6 +90,7 @@ class VideoContentJobSpec:
     course_time: dict[str, str] | None = None
     source_metadata: dict[str, Any] = field(default_factory=dict)
     note_config: dict[str, Any] = field(default_factory=dict)
+    create_record: bool = False
 
     def __post_init__(self) -> None:
         if self.extraction_mode not in EXTRACTION_MODES:
@@ -256,7 +267,7 @@ def create_or_update_direct_video_record(
             "vga_asset_id": asset_id,
             **spec.source_metadata,
         }
-        atomic_json(record.directory / "课程来源.json", source_manifest)
+        atomic_json(record.directory / "课程来源.json", archive_source_metadata(source_manifest))
         record.save_all()
         return record
 
@@ -275,7 +286,7 @@ def create_or_update_direct_video_record(
             {"id": session_id, "started_at": started.isoformat(), "recorded_at": recorded_at},
         )
     else:
-        directory = storage_root / clean_category / f"{safe_component(clean_title, '视频课堂')}__{session_id}"
+        directory = storage_root / clean_category / f"{video_path_component(clean_title, '视频课堂')}__{session_id}"
 
     directory.mkdir(parents=True, exist_ok=True)
     metadata: dict[str, Any] = {
@@ -321,7 +332,7 @@ def create_or_update_direct_video_record(
         "vga_asset_id": asset_id,
         **spec.source_metadata,
     }
-    atomic_json(directory / "课程来源.json", source_manifest)
+    atomic_json(directory / "课程来源.json", archive_source_metadata(source_manifest))
     record.save_all()
     if recording_store is not None and hasattr(recording_store, "refresh"):
         try:
@@ -344,18 +355,10 @@ async def generate_direct_video_note(
         "_note_material_coverage": "selected_files",
         **(config or {}),
     }
-    blocks = [
-        {
-            "id": seg.get("id", idx),
-            "start": float(seg.get("start", 0.0)),
-            "end": float(seg.get("end", 0.0)),
-            "text": str(seg.get("corrected") or seg.get("raw") or ""),
-        }
-        for idx, seg in enumerate(record.segments, 1)
-        if str(seg.get("corrected") or seg.get("raw") or "").strip()
-    ]
-    note = await generate_fast(record, blocks, [], [asset_id], [], merged_config)
-    if not blocks:
+    if asset_id not in record.metadata.get("review_material_ids", []):
+        record.metadata.setdefault("review_material_ids", []).append(asset_id)
+    note = await generate_fast(record, merged_config)
+    if not record.segments:
         note["source"] = "course_material_only"
     record.metadata["ai_note_summary"] = note
     record.metadata["summary_job"] = {
@@ -490,7 +493,7 @@ class VideoContentPipeline:
             if stop.is_set():
                 raise MediaStreamError("已取消，未导入课件")
 
-            clean_name = safe_component(spec.title, "录屏")
+            clean_name = video_path_component(spec.title, "录屏")
             if not clean_name.endswith("(VGA课件).pdf"):
                 if clean_name.lower().endswith(".pdf"):
                     clean_name = clean_name[:-4] + "(VGA课件).pdf"
@@ -499,6 +502,13 @@ class VideoContentPipeline:
 
             async def _import():
                 notify(95, "正在保存课件到课程资料库")
+                settings = self.store.settings
+                if spec.category not in settings.categories:
+                    root = Path(settings.storage_root).resolve()
+                    folder = root / spec.category
+                    if folder.is_symlink() or folder.resolve() != folder or folder.parent != root:
+                        raise ValueError("课程目录必须在资料库内")
+                    settings.add_category(spec.category)
                 item, duplicate = self.store.import_file(
                     spec.category, output_pdf, clean_name, "课件", replace_same_name=True
                 )
@@ -524,7 +534,7 @@ class VideoContentPipeline:
                         await res
                     conversion_started = True
 
-            if spec.extraction_mode == "direct_note":
+            if spec.extraction_mode == "direct_note" or spec.create_record:
                 notify(98, "正在创建视频课程记录并准备图文笔记")
                 max_end = max(
                     (float(p.get("end_sec") or 0.0) for p in manifest.get("pages", [])),
@@ -540,6 +550,7 @@ class VideoContentPipeline:
                 record_id = record.id
                 record_dir = str(record.directory)
                 manifest["recording_id"] = record_id
+            if spec.extraction_mode == "direct_note":
                 if self.note_callback is not None:
                     res = self.note_callback(record, asset_id, spec)
                     if asyncio.iscoroutine(res):

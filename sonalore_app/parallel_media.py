@@ -45,6 +45,8 @@ def range_info(response):
 
 
 def read_block(response, start, end, total, stop, abort=None):
+    if response.status_code == 412:
+        raise _stream_error("视频服务器拒绝了分段请求（HTTP 412），请稍后重试")
     if response.status_code != 206 or range_info(response) != (start, end, total):
         raise _stream_error("视频服务器分段响应发生变化，已保存音频可继续")
     if response.headers.get("content-encoding", "identity") != "identity":
@@ -192,6 +194,8 @@ def parallel_media(url, stop, headers: dict[str, str] | None = None):
                       headers=req_headers,
                       limits=httpx.Limits(max_connections=DOWNLOAD_WORKERS + 1)) as client:
         with client.stream("GET", url_str, headers={"Range": f"bytes=0-{PROBE_BYTES - 1}"}) as response:
+            if response.status_code == 412:
+                raise _stream_error("视频服务器拒绝了访问（HTTP 412），请稍后重试")
             info = range_info(response)
             if response.status_code != 206 or not info:
                 # Close without consuming a full video when the server ignores Range.

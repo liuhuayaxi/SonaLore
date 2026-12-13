@@ -2,6 +2,9 @@
 import asyncio
 import os
 import time
+from urllib.parse import unquote
+
+from .standby import COURSE_LISTS
 
 SAFE_GETS = {'/api/health', '/api/config', '/api/library', '/api/session', '/api/tasks',
             '/api/ai-tasks', '/api/ai/settings', '/api/ai/secrets',
@@ -39,7 +42,10 @@ def cache_ttl(path):
 def refreshable(path):
     # A passive page must not make a fresh external model/OAuth/smartclass probe
     # just because the local workbench is preparing to release its runtime.
-    return cacheable(path) and cache_ttl(path) is None
+    return cacheable(path) and not (
+        path.endswith('/models')
+        or path == '/api/ideashell/status' or unquote(path) in COURSE_LISTS
+    )
 
 
 def save_response(url,status,headers,body):
@@ -56,13 +62,21 @@ def save_response(url,status,headers,body):
     if len(body)>2*1024*1024:return False
     directory=PRIVATE_ROOT/'services/http-cache';directory.mkdir(parents=True,exist_ok=True);directory.chmod(0o700)
     key=hashlib.sha256(url.encode()).hexdigest()
-    atomic_bytes(directory/(key+'.body'),body)
     fields=[(k,v) for k,v in headers if k.lower() not in {'content-encoding','transfer-encoding','set-cookie'}]
-    meta={'status':status,'headers':fields,'saved_at':time.time()}
-    ttl=cache_ttl(urlsplit(url).path)
-    if ttl is not None:
-        meta['ttl']=ttl
-    atomic_json(directory/(key+'.json'),meta)
+    entry = {'status': status, 'headers': fields}
+    path = unquote(url.partition('?')[0])
+    if path in COURSE_LISTS:
+        entry['generated_at'] = time.time()
+        if path == '/course/api/pending':
+            # A hit in the live service's own cache must not restart the TTL.
+            import json
+            from datetime import datetime
+            result = json.loads(body)
+            if not isinstance(result, dict) or not isinstance(result.get('generated_at'), str):
+                return False
+            entry['generated_at'] = datetime.fromisoformat(result['generated_at']).timestamp()
+    atomic_bytes(directory/(key+'.body'),body)
+    atomic_json(directory/(key+'.json'),entry)
     return True
 
 
@@ -96,11 +110,7 @@ class Activity:
         url=None
         if candidate:
             query = scope.get('query_string', b'').decode('ascii', errors='replace')
-            from urllib.parse import parse_qs
-            if any(v.lower() in {'1', 'true', 'yes'} for v in parse_qs(query).get('refresh', [])):
-                candidate = False
-            else:
-                url=scope.get('raw_path', path.encode()).decode('ascii', errors='replace') + ('?' + query if query else '')
+            url=scope.get('raw_path', path.encode()).decode('ascii', errors='replace') + ('?' + query if query else '')
         if not events and not warm:
             self.active += 1
 

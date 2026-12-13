@@ -54,10 +54,17 @@ try {
   if (initialProvider) activeProviderId = initialProvider;
 } catch (_) {}
 function getActiveProvider() {
-  return availableProviders.find(p => p.id === activeProviderId) || availableProviders[0] || DEFAULT_PROVIDERS[0];
+  return availableProviders.find(p => p.id === activeProviderId) || availableProviders[0];
+}
+function providerPath(path) {
+  if (!activeProviderId || activeProviderId === 'njupt_smartclass') return path;
+  return path + (path.includes('?') ? '&' : '?') + 'provider_id=' + encodeURIComponent(activeProviderId);
 }
 function isUrlInputProvider(provider = getActiveProvider()) {
   return provider?.kind === 'url_input';
+}
+function lessonCourseKey() {
+  return isUrlInputProvider() ? currentGroups[0]?.course_key || '' : $('courses').value;
 }
 function isNjuptGroup(g) {
   const pid = g?.provider_id || activeProviderId;
@@ -86,75 +93,30 @@ function renderProviderSwitcher() {
 }
 function applyProviderUI(provider = getActiveProvider()) {
   const urlMode = isUrlInputProvider(provider);
-  const isBilibili = provider.id === 'bilibili';
-  const authField = Array.isArray(provider.auth_fields) ? (provider.auth_fields[0] || {}) : {};
-  $('catalogCourseControls').hidden = urlMode;
+  $('catalogCourseControls').hidden = !provider || urlMode;
   $('urlInputControls').hidden = !urlMode;
-  $('allowSingleRow').hidden = urlMode;
-  $('discoveryHeading').textContent = urlMode ? (isBilibili ? '解析课程视频与分 P' : '解析课程视频链接') : '选择课程与课次';
+  $('allowSingleRow').hidden = !provider || urlMode;
+  $('discoveryHeading').textContent = !provider ? '请在设置中启用课程来源' : urlMode ? '解析课程视频与分 P' : '选择课程与课次';
+  if (!provider?.capabilities?.supports_pending) $('pendingPanel').hidden = true;
   if (urlMode) {
-    $('pendingPanel').hidden = true;
-    const urlLabel = $('providerUrlLabel');
-    if (urlLabel) urlLabel.textContent = provider.url_input?.label || (isBilibili ? '视频链接或 BV 号' : '视频链接或本地路径');
-    $('provider-url-input').placeholder = provider.url_input?.placeholder
-      || (isBilibili ? '输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）'
-                     : '输入视频直链 (.mp4/.m3u8)、JSON 清单地址或本地视频路径');
-    $('resolveProviderUrl').textContent = provider.url_input?.button_label || (isBilibili ? '解析视频与分 P' : '解析视频');
-    const cookieHint = $('providerCookieHint');
-    if (cookieHint) {
-      cookieHint.textContent = isBilibili
-        ? '公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。'
-        : '支持免登录直连解析；如站点需要登录态，可在下方填写访问 Cookie（可选）。';
-    }
-    const cookieLabel = $('providerCookieLabel');
-    if (cookieLabel) {
-      cookieLabel.textContent = isBilibili
-        ? 'SESSDATA Cookie（可选，用于高清画质与 AI 字幕）'
-        : (authField.label || '访问 Cookie（可选）');
-    }
-    $('provider-sessdata-input').placeholder = isBilibili
-      ? '粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）'
-      : (authField.placeholder || '粘贴站点 Cookie（如 SESSION=...; token=...）');
-    $('saveProviderAuth').textContent = isBilibili ? '保存 SESSDATA' : '保存凭证';
+    const urlCfg = provider.url_input || {};
+    if ($('providerUrlLabel')) $('providerUrlLabel').textContent = urlCfg.label || (provider.id === 'bilibili' ? '视频链接或 BV 号' : '课程 / 视频链接');
+    if (urlCfg.placeholder) $('provider-url-input').placeholder = urlCfg.placeholder;
+    else if (provider.id !== 'bilibili') $('provider-url-input').placeholder = '输入视频直链（MP4/M3U8）或页面链接';
+    if (urlCfg.button_label) $('resolveProviderUrl').textContent = urlCfg.button_label;
+    else $('resolveProviderUrl').textContent = provider.id === 'bilibili' ? '解析视频与分 P' : '解析视频链接';
   }
   renderProviderSwitcher();
-  if (window.courseStatus || urlMode) {
-    renderAccounts(window.courseStatus || {});
-    renderStatusBanner(window.courseStatus || {});
-  }
+  if (window.courseStatus || urlMode || !provider) renderAccounts(window.courseStatus || {});
   updateSelection();
 }
-function renderStatusBanner(s = {}) {
-  const provider = getActiveProvider();
-  if (isUrlInputProvider(provider)) {
-    $('identity').textContent = '';
-    if (s.state === 'running') {
-      $('state').textContent = s.message || '正在处理导入队列…';
-      return;
-    }
-    const rawMsg = String(s.message || '');
-    const isNjuptMsg = /南邮|统一身份认证/.test(rawMsg);
-    if (s.queue?.remaining) {
-      $('state').textContent = (!rawMsg || isNjuptMsg)
-        ? `队列中有 ${s.queue.remaining} 项待处理，可点击继续队列或在下方查看原因`
-        : rawMsg;
-      return;
-    }
-    const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
-    $('state').textContent = pAuth.message
-      || `${provider.name || provider.short_label || '当前来源'}已就绪，粘贴视频链接即可解析导入`;
-    return;
-  }
-  if (s.message) $('state').textContent = s.message;
-  $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
-}
 function selectProvider(providerId, opts = {}) {
-  const target = availableProviders.find(p => p.id === providerId)
-    || (!providersLoaded ? DEFAULT_PROVIDERS.find(p => p.id === providerId) : null)
-    || availableProviders[0];
+  const target = availableProviders.find(p => p.id === providerId) || availableProviders[0];
   if (!target) {
-    renderProviderSwitcher();
-    return null;
+    activeProviderId = '';
+    clearLessons();
+    applyProviderUI();
+    return;
   }
   const changed = target.id !== activeProviderId;
   activeProviderId = target.id;
@@ -169,6 +131,11 @@ function selectProvider(providerId, opts = {}) {
   updateImportModeHint();
   if (changed && !opts.preserveLessons) {
     clearLessons();
+    $('courses').value = '';
+    $('pendingPanel').hidden = true;
+    courseVersion = '';
+    statusSignature = '';
+    lastSessionCheck = 0;
     notice();
   }
   applyProviderUI(target);
@@ -180,28 +147,15 @@ function selectProvider(providerId, opts = {}) {
       globalThis.history.replaceState(null, '', u);
     }
   } catch (_) {}
-  if (changed && !isUrlInputProvider(target) && $('courses').value && !loadingCourse) {
-    void loadLessons();
+  if (changed && !opts.preserveLessons && !isUrlInputProvider(target) && !providersLoading) {
+    void checkSession();
   }
   return target;
 }
 const switchProvider = selectProvider;
 function mergeProviders(remoteList) {
   if (!Array.isArray(remoteList)) return availableProviders;
-  const defaultsById = new Map(DEFAULT_PROVIDERS.map(def => [def.id, def]));
-  const next = [];
-  const seen = new Set();
-  for (const item of remoteList) {
-    if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
-    seen.add(item.id);
-    const def = defaultsById.get(item.id) || {};
-    next.push({
-      ...def,
-      ...item,
-      capabilities: {...(def.capabilities || {}), ...(item.capabilities || {})},
-    });
-  }
-  availableProviders = next;
+  availableProviders = remoteList.filter(item => typeof item?.id === 'string' && item.id);
   return availableProviders;
 }
 async function loadProviders() {
@@ -211,15 +165,17 @@ async function loadProviders() {
     const r = await fetch('/api/providers', {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(10000)});
     if (r?.ok) {
       const data = await r.json().catch(() => null);
-      const list = Array.isArray(data) ? data : (Array.isArray(data?.providers) ? data.providers : null);
-      if (Array.isArray(list)) mergeProviders(list);
-      providersLoaded = true;
+      const list = Array.isArray(data) ? data : data?.providers;
+      if (Array.isArray(list)) {
+        mergeProviders(list);
+        providersLoaded = true;
+      }
     }
   } catch (_) {
     // Graceful fallback to DEFAULT_PROVIDERS when endpoint is not ready.
   } finally {
+    selectProvider(activeProviderId);
     providersLoading = false;
-    selectProvider(activeProviderId, {preserveLessons: true});
   }
   return availableProviders;
 }
@@ -406,7 +362,7 @@ async function resolveProviderUrl() {
     if (serial === loadSerial) { loadingCourse = ''; updateSelection(); }
   }
 }
-async function loadLessons() {
+async function loadLessons(forceRefresh = false) {
   const key = $('courses').value;
   if (!key) return;
   const serial = ++loadSerial;
@@ -415,9 +371,8 @@ async function loadLessons() {
   $('lessonsStatus').hidden = false;
   updateSelection(); notice();
   try {
-    const lp = new URLSearchParams({course: key});
-    if (activeProviderId && activeProviderId !== 'njupt_smartclass') lp.set('provider_id', activeProviderId);
-    const response = await fetch('/api/lessons?' + lp.toString(),
+    const path = '/api/lessons?course=' + encodeURIComponent(key) + (forceRefresh ? '&refresh=true' : '');
+    const response = await fetch(providerPath(path),
       {signal: globalThis.AbortSignal?.timeout?.(35000)});
     const result = await response.json();
     if (serial !== loadSerial) return;
@@ -435,22 +390,35 @@ async function loadLessons() {
   }
 }
 function lastCourseKey() {
-  return 'smartclass.lastCourse.' + (window.courseStatus?.active_account || '');
+  const prefix = activeProviderId === 'njupt_smartclass' ? '' : activeProviderId + '.';
+  return 'smartclass.lastCourse.' + prefix + (window.courseStatus?.active_account || '');
 }
 function renderCourseState(s) {
-  if (Array.isArray(s.providers) && s.providers.length) {
+  if (Array.isArray(s.providers)) {
+    const firstLoad = !providersLoaded;
     mergeProviders(s.providers);
+    providersLoaded = true;
+    if (!availableProviders.some(p => p.id === activeProviderId)) {
+      selectProvider(activeProviderId);
+      s = {...s, courses: []};
+    } else if (firstLoad) {
+      selectProvider(activeProviderId);
+    } else {
+      applyProviderUI();
+    }
+  } else if (!providersLoaded) {
+    // Older status responses omit the provider list.
     renderProviderSwitcher();
   }
   if (isUrlInputProvider()) $('pendingPanel').hidden = true;
   busy = ['connecting','syncing'].includes(s.state);
-  $('refresh').disabled = busy || !s.identity;
+  $('refresh').disabled = busy || !activeProviderId || (activeProviderId === 'njupt_smartclass' && !s.identity);
   $('courses').disabled = busy && !s.courses.length;
   $('cancelConnection').hidden = !busy && s.session_check !== 'checking';
   $('cancelConnection').disabled = cancellingConnection;
   $('stop').hidden = s.state !== 'running';
   $('resumeQueue').hidden = busy || s.state === 'running' || !(s.queue?.remaining);
-  $('resumeQueue').disabled = !s.identity && !isUrlInputProvider();
+  $('resumeQueue').disabled = !s.identity && activeProviderId === 'njupt_smartclass';
   const version = JSON.stringify(s.courses.map(c => [c.key, c.CourseName, c.TeacherName, c.ClassID, c.VideoTotal]));
   if (version !== courseVersion) {
     courseVersion = version;
@@ -500,18 +468,48 @@ function renderCourseState(s) {
     $('correctionModel').value = correction.model || '';
     optionsLoaded = true;
   }
-  const importsVersion = (s.imports || s.queue?.items) ? JSON.stringify([s.imports || [], s.queue?.items || []]) : '';
-  if (importsVersion !== importsSignature && typeof document.createElement === 'function') {
+  const importsVersion = JSON.stringify(s.imports);
+  if (importsVersion !== importsSignature) {
     importsSignature = importsVersion;
-    $('result').replaceChildren?.();
-    const activeImports = (s.imports || []).filter(j => ['running', 'queued'].includes(j.state));
-    const activeIds = new Set(activeImports.map(j => j.id));
-    const failedQueueItems = (s.queue?.items || []).filter(
-      item => ['interrupted', 'paused', 'error'].includes(item.state) && !activeIds.has(item.id)
-    );
-    if (!activeImports.length && !failedQueueItems.length) {
+    $('result').replaceChildren();
+    const activeImports = s.imports.filter(j => ['running', 'queued'].includes(j.state));
+    const failedIds = new Set();
+    const failedItems = [];
+    for (const q of (s.queue?.items || [])) {
+      if (['interrupted', 'paused', 'error'].includes(q.state) && !failedIds.has(q.id)) {
+        const imp = (s.imports || []).find(j => j.id === q.id);
+        failedIds.add(q.id);
+        failedItems.push({id: q.id, title: q.title || imp?.title || q.id, state: q.state, message: q.message || imp?.message || ''});
+      }
+    }
+    for (const j of (s.imports || [])) {
+      if (['interrupted', 'error'].includes(j.state) && !failedIds.has(j.id)) {
+        failedIds.add(j.id);
+        failedItems.push({id: j.id, title: j.title || j.id, state: j.state, message: j.message || ''});
+      }
+    }
+    if (!activeImports.length && !failedItems.length) {
       const empty = document.createElement('p'); empty.className = 'muted';
       empty.textContent = '暂无运行任务'; $('result').append(empty);
+    }
+    for (const item of failedItems) {
+      const box = document.createElement('div'); box.className = 'job job-interrupted';
+      const head = document.createElement('div'); head.className = 'job-head';
+      const title = document.createElement('strong'), badge = document.createElement('span'), message = document.createElement('p');
+      title.textContent = item.title; badge.className = 'job-percent';
+      badge.textContent = item.state === 'paused' ? '已暂停' : '已中断';
+      message.textContent = item.message || '导入中断，可重试或移出队列';
+      head.append(title, badge); box.append(head, message);
+      const inQueue = (s.queue?.items || []).some(q => q.id === item.id);
+      if (inQueue) {
+        const actions = document.createElement('div'); actions.className = 'job-actions';
+        const retryBtn = document.createElement('button'); retryBtn.type = 'button'; retryBtn.className = 'ui-button secondary'; retryBtn.textContent = '重试';
+        retryBtn.onclick = async () => { try { await post('/api/resume?' + new URLSearchParams({lesson_id: item.id}), {}); await refresh(); } catch (e) { notice(e.message); } };
+        const removeBtn = document.createElement('button'); removeBtn.type = 'button'; removeBtn.className = 'ui-button secondary'; removeBtn.textContent = '移出队列';
+        removeBtn.onclick = async () => { try { await post('/api/queue/remove', {ids: [item.id]}); await refresh(); } catch (e) { notice(e.message); } };
+        actions.append(retryBtn, removeBtn); box.append(actions);
+      }
+      $('result').append(box);
     }
     for (const j of activeImports) {
       const box = document.createElement('div'); box.className = 'job';
@@ -548,30 +546,6 @@ function renderCourseState(s) {
       }
       $('result').append(box);
     }
-    for (const item of failedQueueItems) {
-      const box = document.createElement('div'); box.className = 'job';
-      const head = document.createElement('div'); head.className = 'job-head';
-      const title = document.createElement('strong'), badge = document.createElement('span'), message = document.createElement('p');
-      title.textContent = item.title || item.id;
-      badge.className = 'job-percent';
-      badge.textContent = item.state === 'paused' ? '已暂停' : '已中断';
-      message.textContent = item.message || (item.state === 'paused' ? '队列已暂停，可继续已保存进度' : '导入失败或中断，可重试或移出队列');
-      head.append(title, badge);
-      const actions = document.createElement('div'); actions.className = 'account-actions';
-      const retryBtn = document.createElement('button'); retryBtn.type = 'button'; retryBtn.className = 'ui-button secondary'; retryBtn.textContent = '重试';
-      retryBtn.onclick = async () => {
-        try { await post('/api/resume?lesson_id=' + encodeURIComponent(item.id)); await refresh(); }
-        catch (e) { notice(e.message); }
-      };
-      const removeBtn = document.createElement('button'); removeBtn.type = 'button'; removeBtn.className = 'ui-button secondary'; removeBtn.textContent = '移出队列';
-      removeBtn.onclick = async () => {
-        try { await post('/api/queue/remove', {ids: [item.id]}); await refresh(); }
-        catch (e) { notice(e.message); }
-      };
-      actions.append(retryBtn, removeBtn);
-      box.append(head, message, actions);
-      $('result').append(box);
-    }
     const completedImports = (s.imports || []).filter(item => item.state === 'completed' && item.record_id).slice(-5).reverse();
     if (completedImports.length) {
       const heading = document.createElement('h3'); heading.textContent = '最近入库 · 课堂记录'; $('result').append(heading);
@@ -583,14 +557,33 @@ function renderCourseState(s) {
       }
     }
   }
-  if (!isUrlInputProvider() && s.lesson_course === $('courses').value) updateLessonStatuses(s.lesson_statuses || {});
+  if (s.lesson_course === lessonCourseKey()) updateLessonStatuses(s.lesson_statuses || {});
   updateSelection();
 }
 let editingAccount = false, loginTarget = '', accountVersion = '';
 function renderAccounts(s = {}) {
+  // Login and catalog status belong to the school session. Queue progress is shared.
+  const school = activeProviderId === 'njupt_smartclass';
+  const schoolStatus = ['idle', 'connecting', 'syncing', 'error'].includes(s.state);
+  if (!refreshFailed) $('state').textContent = !school && schoolStatus ? '' : s.message || '';
+  $('identity').textContent = school && s.identity?.name && s.authenticated
+    ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
+  if (!activeProviderId) {
+    for (const id of ['savedAccountControls', 'login', 'providerCookieSection', 'connectedAccount', 'accountFeedback']) $(id).hidden = true;
+    return;
+  }
   if (isUrlInputProvider()) {
     const provider = getActiveProvider();
+    const isBili = provider.id === 'bilibili';
+    const firstField = (provider.auth_fields || [])[0] || {};
+    const credLabel = firstField.label || (isBili ? 'SESSDATA Cookie（可选，用于高清画质与 AI 字幕）' : 'Cookie / 访问凭证（可选）');
+    const credPlaceholder = firstField.placeholder || (isBili ? '粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）' : '如需鉴权可粘贴 Cookie 或令牌（可选）');
+    const credHint = firstField.help || (isBili ? '公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。' : '公开直链可直接免登录解析与提取；若视频来源需要鉴权，可在此保存 Cookie 或访问凭证。');
     $('accountLabel').textContent = (provider.short_label || provider.name || '视频来源') + ' 账号凭证（可选）';
+    if ($('providerCookieHint')) $('providerCookieHint').textContent = credHint;
+    if ($('providerCookieLabel')) $('providerCookieLabel').textContent = credLabel;
+    if ($('provider-sessdata-input')) $('provider-sessdata-input').placeholder = credPlaceholder;
+    if ($('saveProviderAuth')) $('saveProviderAuth').textContent = isBili ? '保存 SESSDATA' : '保存凭证';
     $('savedAccountControls').hidden = true;
     $('login').hidden = true;
     $('accountFeedback').hidden = true;
@@ -598,14 +591,12 @@ function renderAccounts(s = {}) {
     const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
     const hasCookie = Boolean(pAuth.authenticated || pAuth.credentials_saved);
     $('connectedAccount').hidden = false;
-    $('connectedAccount').textContent = hasCookie
-      ? (provider.id === 'bilibili' ? '已配置 SESSDATA Cookie' : '已配置访问凭证')
-      : '免登录直连模式';
+    $('connectedAccount').textContent = hasCookie ? (isBili ? '已配置 SESSDATA Cookie' : '已保存访问凭证') : '免登录直连模式';
     return;
   }
   $('accountLabel').textContent = '统一身份认证';
   $('providerCookieSection').hidden = true;
-  const accounts = s.saved_accounts || [];
+  const accounts = school ? (s.saved_accounts || []) : [];
   const list = $('savedAccount');
   const version = JSON.stringify([accounts, s.active_account, s.preferred_account]);
   if (version !== accountVersion) {
@@ -622,11 +613,11 @@ function renderAccounts(s = {}) {
   $('savedAccountControls').hidden = !accounts.length;
   $('login').hidden = !!accounts.length && !editingAccount;
   $('cancelAccount').hidden = !accounts.length;
-  const connected = s.authenticated && s.identity;
+  const connected = school && s.authenticated && s.identity;
   $('connectedAccount').hidden = !connected;
   $('connectedAccount').textContent = connected ? '已连接 · ' + (s.identity.name || s.active_account) : '';
   const working = ['connecting','syncing','running'].includes(s.state) || s.session_check === 'checking';
-  const error = !!loginTarget && s.state === 'error';
+  const error = school && !!loginTarget && s.state === 'error';
   const feedback = error ? s.message : s.state === 'running' ? '正在入库，完成或暂停后可切换账号。' :
     s.state === 'connecting' ? '正在验证账号…' : s.state === 'syncing' ? '正在同步课程…' : '';
   $('accountFeedback').textContent = feedback;
@@ -667,23 +658,21 @@ $('forgetAccount').onclick = async () => {
   } catch (error) { notice(error.message); }
 };
 $('saveProviderAuth').onclick = async () => {
-  const provider = getActiveProvider();
-  const isBilibili = provider.id === 'bilibili';
   const sessdata = ($('provider-sessdata-input').value || '').trim();
-  if (!sessdata) { notice(isBilibili ? '请输入要保存的 SESSDATA 值' : '请输入要保存的访问凭证或 Cookie'); return; }
+  if (!sessdata) { notice('请输入要保存的 SESSDATA 值'); return; }
   notice();
   try {
     await post('/api/connect', {
       provider_id: activeProviderId,
       sessdata,
-      cookie: sessdata,
       username: activeProviderId + '_cookie',
       password: sessdata,
       save: true,
     });
+    const provider = getActiveProvider();
     provider.auth = {...(provider.auth || {}), authenticated: true, credentials_saved: true};
     $('provider-sessdata-input').value = '';
-    notice(isBilibili ? '已保存 SESSDATA 凭证' : '已保存访问凭证', 'success');
+    notice('已保存 SESSDATA 凭证', 'success');
     renderAccounts(window.courseStatus || {});
   } catch (e) { notice(e.message); }
 };
@@ -702,30 +691,23 @@ $('resolveProviderUrl').onclick = () => { void resolveProviderUrl(); };
 $('provider-url-input').addEventListener('keydown', e => {
   if (e.key === 'Enter') { e.preventDefault(); void resolveProviderUrl(); }
 });
-for (const provider of DEFAULT_PROVIDERS) {
-  $('provider-tab-' + provider.id).onclick = () => selectProvider(provider.id);
-}
 async function refresh() {
   if (refreshInFlight) { refreshQueued = true; return refreshInFlight; }
   window.clearTimeout(refreshTimer);
   refreshInFlight = (async () => {
     try {
-      const course = $('courses').value;
-      const sp = new URLSearchParams();
-      if (course) sp.set('course', course);
-      if (activeProviderId && activeProviderId !== 'njupt_smartclass') sp.set('provider_id', activeProviderId);
-      const qs = sp.toString();
-      const r = await fetch('/api/status' + (qs ? '?' + qs : ''),
+      const course = lessonCourseKey();
+      const provider = activeProviderId;
+      const r = await fetch(providerPath('/api/status' + (course ? '?course=' + encodeURIComponent(course) : '')),
         {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(15000)}), s = await r.json();
       if (!r.ok) throw Error('无法读取课程状态');
-      if (course !== $('courses').value) { refreshQueued = true; return; }
+      if (provider !== activeProviderId || course !== lessonCourseKey()) { refreshQueued = true; return; }
       refreshFailed = false;
-      if (s.service === 'courses' && !providersLoaded && !providersLoading) void loadProviders();
+      if (s.service === 'courses' && !Array.isArray(s.providers) && !providersLoaded && !providersLoading) await loadProviders();
       if (continuePendingReplay(s)) return;
-      const signature = JSON.stringify([course, s]);
+      const signature = JSON.stringify([provider, course, s]);
       if (signature === statusSignature) return;
       statusSignature = signature;
-      renderStatusBanner(s);
       renderAccounts(s);
       if (!isUrlInputProvider() && window.courseStatus && window.courseStatus.active_account !== s.active_account) {
         clearLessons();
@@ -733,9 +715,9 @@ async function refresh() {
         courseVersion = '';
       }
       window.courseStatus = s;
-      window.dispatchEvent(new Event('smartclass-status'));
       import('/static/js/notifications.js?v=sonalore-rename-1').then(m => m.notifier?.observeImports(s.imports)).catch(() => {});
       renderCourseState(s);
+      window.dispatchEvent(new Event('smartclass-status'));
     } catch {
       refreshFailed = true; statusSignature = ''; busy = false;
       $('state').textContent = '本机服务已停止或连接中断，请启动 SonaLore 后重试';
@@ -752,12 +734,13 @@ async function refresh() {
   return refreshInFlight;
 }
 async function checkSession() {
-  if (isUrlInputProvider() && !pendingReplayURL()) return;
   if (autoSessionPaused || sessionCheckInFlight || Date.now() - lastSessionCheck < 60000) return;
   sessionCheckInFlight = true;
   lastSessionCheck = Date.now();
   try {
-    await post('/api/ensure-session', {replay_only:!!pendingReplayURL()});
+    if (!providersLoaded && !pendingReplayURL()) await refresh();
+    if (!activeProviderId || (isUrlInputProvider() && !pendingReplayURL())) return;
+    await post('/api/ensure-session', {provider_id:activeProviderId, replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
     await refresh();
   } catch (error) { notice(error.message); }
@@ -767,10 +750,8 @@ $('login').addEventListener('submit', async e => {
   autoSessionPaused = false;
   e.preventDefault(); notice();
   try {
-    const connectPayload = {username:$('username').value,password:$('password').value,save:$('save').checked,
-      replay_only:!!pendingReplayURL()};
-    if (activeProviderId && activeProviderId !== 'njupt_smartclass') connectPayload.provider_id = activeProviderId;
-    await post('/api/connect', connectPayload);
+    await post('/api/connect', {provider_id:activeProviderId,username:$('username').value,password:$('password').value,save:$('save').checked,
+      replay_only:!!pendingReplayURL()});
     replayLoginSubmitted = true;
     loginTarget = $('username').value.trim();
     $('password').value = ''; await refresh();
@@ -784,12 +765,12 @@ $('reconnect').onclick = async () => {
 };
 $('resumeQueue').onclick = async () => { try { await post('/api/resume'); await refresh(); } catch (e) { notice(e.message); } };
 $('courses').onchange = () => { clearLessons(); try { localStorage.setItem(lastCourseKey(), $('courses').value); } catch {} if ($('courses').value) loadLessons(); };
-$('loadLessons').onclick = loadLessons;
+$('loadLessons').onclick = () => loadLessons(true);
 $('allowSingle').onchange = renderLessons;
 $('refresh').onclick = async () => {
   autoSessionPaused = false;
   notice();
-  try { await post('/api/refresh'); await refresh(); } catch (e) { notice(e.message); }
+  try { await post(providerPath('/api/refresh')); await refresh(); } catch (e) { notice(e.message); }
 };
 let optionsSaveTimer = 0, optionsDirty = false;
 function selectedOptions() {
@@ -841,7 +822,7 @@ $('import').onclick = async () => {
   const ids = [...selectedLessonIds];
   const urlMode = isUrlInputProvider();
   const category = ($('provider-category-input').value || '').trim() || currentGroups[0]?.course_name || '未分类';
-  const course = urlMode ? (currentGroups[0]?.course_key || category) : $('courses').value;
+  const course = lessonCourseKey() || (urlMode ? category : '');
   const importMode = $('import-mode-select').value || (urlMode ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
   if (!ids.length) return;
   submitting = true; updateSelection(); notice();
@@ -910,6 +891,5 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('online', scheduledRefresh);
 window.addEventListener('pageshow', () => checkSession());
-if (activeProviderId !== 'njupt_smartclass') selectProvider(activeProviderId, {preserveLessons: true});
 checkSession();
 scheduledRefresh();

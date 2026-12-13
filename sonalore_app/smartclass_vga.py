@@ -7,6 +7,10 @@ from .parallel_media import parallel_media
 from .smartclass import SmartClassError, media_url, _resolve_item_url
 
 
+class CoursewareArchiveError(RuntimeError):
+    """A PDF was produced but could not be saved in the course library."""
+
+
 def extract_replay_slides(sources, stop, *, audio_durations=None):
     from .vga_slides import extract_slides
 
@@ -67,10 +71,14 @@ async def extract_courseware(sources, record, category, stop):
             await asyncio.shield(writer)
             if stop.is_set():
                 raise SmartClassError('VGA 提取已暂停')
-            item, _ = CourseFiles(app_settings).import_file(
-                category, pdf, record.metadata.get('title', '课堂') + '(VGA课件).pdf', '课件',
-                replace_same_name=True,
-            )
+            from .video_pipeline import video_path_component
+            title = video_path_component(record.metadata.get('title') or '课堂', '课堂')
+            try:
+                item, _ = CourseFiles(app_settings).import_file(
+                    category, pdf, title + '(VGA课件).pdf', '课件', replace_same_name=True,
+                )
+            except (ValueError, OSError) as exc:
+                raise CoursewareArchiveError('课件 PDF 无法归档到课程资料库') from exc
             return item['id']
         except asyncio.CancelledError:
             stop.set()

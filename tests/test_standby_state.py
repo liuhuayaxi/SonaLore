@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -66,6 +67,44 @@ class StandbyStateTests(unittest.TestCase):
 
 
 class ConditionalReadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_course_responses_expire_before_standby_consumes_the_request(self):
+        from sonalore_app.paths import PRIVATE_ROOT
+        from sonalore_app.standby import cached_response
+
+        cache = PRIVATE_ROOT / 'services/http-cache'
+        generated = '2026-12-08T12:00:00+08:00'
+        start = datetime.fromisoformat(generated).timestamp()
+
+        async def application(scope, receive, send):
+            await send({'type': 'http.response.start', 'status': 200,
+                        'headers': [(b'content-type', b'application/json')]})
+            await send({'type': 'http.response.body', 'body': json.dumps({'generated_at': generated}).encode()})
+
+        async def send(message):
+            pass
+
+        activity = standby.Activity(application)
+        for url in ['/course/api/pending?days=3', '/course/api/lessons?course=demo']:
+            for suffix in ['', '&refresh=true']:
+                path, query = (url + suffix).split('?')
+                with patch('time.time', return_value=start + 90):
+                    await activity({'type': 'http', 'method': 'GET', 'path': path,
+                                    'query_string': query.encode()}, None, send)
+                self.assertIn(url + suffix, activity.urls)
+            with patch('time.time', return_value=start + 100):
+                self.assertIsNotNone(cached_response(cache, url))
+                self.assertIsNone(cached_response(cache, url + '&refresh=true'))
+            with patch('time.time', return_value=start + 120):
+                self.assertEqual(cached_response(cache, url) is None, 'pending' in url)
+            with patch('time.time', return_value=start + 210):
+                self.assertIsNone(cached_response(cache, url))
+
+        midnight = datetime.fromisoformat('2026-12-09T00:00:00+08:00').timestamp()
+        with patch('time.time', return_value=midnight - 10):
+            standby.save_response(url, 200, [], b'{}')
+        with patch('time.time', return_value=midnight):
+            self.assertIsNone(cached_response(cache, url))
+
     async def test_browser_304_from_prior_runtime_is_warmed_before_sleep(self):
         async def application(scope,receive,send):
             await send({'type':'http.response.start','status':304,'headers':[(b'etag',b'prior-version')]})
@@ -123,42 +162,3 @@ class StandbyWatchTests(unittest.TestCase):
                 names = {entry.name for entry in entries}
             self.assertIn('real.md', names)
             self.assertNotIn('app-settings.json', names)
-
-    def test_volatile_standby_cache_expires_on_ttl_midnight_and_explicit_refresh(self):
-        from sonalore_app.standby import cached_response_fresh
-        from sonalore_app.paths import PRIVATE_ROOT
-        cache = PRIVATE_ROOT / 'services/http-cache'
-        pending_url = '/course/api/pending?days=3'
-        lessons_url = '/course/api/lessons?course=k1'
-        library_url = '/api/library'
-        for u in (pending_url, lessons_url, library_url):
-            self.assertTrue(standby.save_response(u, 200, [('Content-Type', 'application/json')], b'{}'))
-
-        # Read saved_at from pending cache entry.
-        pkey = hashlib.sha256(pending_url.encode()).hexdigest()
-        pmeta = json.loads((cache / (pkey + '.json')).read_text())
-        saved_at = pmeta['saved_at']
-        self.assertEqual(pmeta.get('ttl'), 120)
-
-        # Fresh within TTL, expired past TTL.
-        self.assertTrue(cached_response_fresh(pending_url, cache, now=saved_at + 60))
-        self.assertFalse(cached_response_fresh(pending_url, cache, now=saved_at + 121))
-        self.assertTrue(cached_response_fresh(lessons_url, cache, now=saved_at + 60))
-        self.assertFalse(cached_response_fresh(lessons_url, cache, now=saved_at + 121))
-
-        # Static local library cache stays fresh without volatile TTL.
-        self.assertTrue(cached_response_fresh(library_url, cache, now=saved_at + 86400))
-
-        # Explicit refresh=true always bypasses standby cache and wakes full service.
-        self.assertFalse(cached_response_fresh('/course/api/pending?days=3&refresh=true', cache, now=saved_at + 1))
-
-        # Cross-midnight invalidates /course/api/pending even within 120s.
-        midnight = time.mktime((2026, 10, 15, 0, 0, 10, 0, 0, -1))
-        pmeta['saved_at'] = midnight - 20
-        (cache / (pkey + '.json')).write_text(json.dumps(pmeta))
-        self.assertFalse(cached_response_fresh(pending_url, cache, now=midnight))
-
-        # Legacy volatile cache entry without saved_at is treated as expired.
-        pmeta.pop('saved_at', None)
-        (cache / (pkey + '.json')).write_text(json.dumps(pmeta))
-        self.assertFalse(cached_response_fresh(pending_url, cache, now=midnight))
