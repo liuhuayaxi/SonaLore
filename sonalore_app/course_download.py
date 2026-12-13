@@ -14,6 +14,8 @@ np = lazy_module("numpy")
 av = lazy_module("av")
 
 RATE = 16000
+# Limit silence to one second per gap, within the seek preroll window.
+MAX_GAP_SAMPLES = RATE
 
 
 def stream_audio(sources, on_chunk, progress=lambda *args: None, stop=None, resume=None):
@@ -65,12 +67,17 @@ def _stream_audio_inline(sources, on_chunk, progress=lambda *args: None, stop=No
                         nonlocal pending, received, committed, last_notice
                         values = frame.to_ndarray().reshape(-1).astype("<i2", copy=False)
                         position = round((float(frame.pts * frame.time_base) - origin) * RATE) if frame.pts is not None else received
-                        trim = max(0, received - position)
-                        if trim >= len(values):
-                            return
-                        if position > received + 4:
+                        offset = position - received
+                        if offset > MAX_GAP_SAMPLES:
                             raise SmartClassError("媒体时间戳不连续，已停止以免丢失音频")
-                        values = values[trim:]
+                        if offset > 0:
+                            # Count silence in both the PCM and checkpoint so a
+                            # reconnect trims it just like previously decoded audio.
+                            values = np.pad(values, (offset, 0))
+                        elif offset < 0:
+                            values = values[-offset:]
+                            if not len(values):
+                                return
                         pending = np.concatenate((pending, values))
                         received += len(values)
                         if len(pending) >= 75 * RATE:
