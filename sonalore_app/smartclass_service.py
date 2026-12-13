@@ -1636,6 +1636,7 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
                 resp = await local.post(
                     WORKBENCH + f"/api/recordings/{record_id}/summary-jobs",
                     json=summary_body,
+                    headers={"Origin": WORKBENCH},
                 )
                 resp.raise_for_status()
             update_import_phase(entry, "summary", 20, "视频图文笔记已提交到后台", "running")
