@@ -239,6 +239,130 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record.id, done["recording_id"])
             self.assertEqual(record.metadata["review_material_ids"], [done["asset_id"]])
 
+    async def test_app_wires_direct_note_callback_and_smartclass_handles_ocr_and_summary_failure(self):
+        import app as main_app
+        from sonalore_app import smartclass_service
+        from sonalore_app.video_pipeline import VideoContentResult
+
+        self.assertIsNotNone(main_app.course_file_api.vga_jobs.note_callback)
+        self.assertIs(smartclass_service.app.state.course_file_api, main_app.course_file_api)
+
+        # Verify smartclass_service.import_group_direct_video wires convert_callback,
+        # surfaces summary-jobs 503 as interrupted (not completed), and retries only summary.
+        record_dir = self.root / "library" / "信号与系统" / "上课录音" / "direct-test"
+        record_dir.mkdir(parents=True, exist_ok=True)
+        record = RecordingRecord(record_dir, {"id": "rec-direct-503", "title": "视频课", "category": "信号与系统", "status": "completed"})
+
+        class _FakeProvider:
+            def resolve_media(self, group, mode="video_direct_no_asr"):
+                return SimpleNamespace(
+                    video_segments=[{"url": str(self.video_path), "headers": {}}],
+                    subtitles=None,
+                    source_meta={"bvid": "BV1test"},
+                )
+
+            def __init__(self, video_path):
+                self.video_path = video_path
+
+        pipeline_calls = []
+
+        class _FakePipeline:
+            def __init__(self, *, recording_store=None, convert_callback=None, **_kw):
+                self.convert_callback = convert_callback
+
+            async def run(self, spec, **_kw):
+                pipeline_calls.append(self.convert_callback)
+                self.assert_cb = self.convert_callback
+                if self.convert_callback is not None:
+                    res = self.convert_callback(spec.category, "asset-direct-1")
+                    if asyncio.iscoroutine(res):
+                        await res
+                return VideoContentResult(
+                    asset_id="asset-direct-1",
+                    asset_name="视频课(VGA课件).pdf",
+                    duplicate=False,
+                    pages=3,
+                    manifest={"pages": [{"page": 1}]},
+                    warnings=[],
+                    recording_id=record.id if spec.extraction_mode == "direct_note" else None,
+                    record_directory=str(record_dir) if spec.extraction_mode == "direct_note" else None,
+                    conversion_started=self.convert_callback is not None,
+                    note_generated=False,
+                )
+
+        ocr_requests = []
+        fake_course_api = SimpleNamespace(
+            auto=SimpleNamespace(enabled=lambda: True, request=lambda cat, aid: ocr_requests.append((cat, aid)))
+        )
+        fake_store = SimpleNamespace(find=lambda rid: record if rid == record.id else None)
+
+        summary_statuses = [503, 200]
+
+        class _FakeResp:
+            def __init__(self, status_code):
+                self.status_code = status_code
+
+            def raise_for_status(self):
+                if self.status_code >= 400:
+                    raise httpx.HTTPStatusError(
+                        f"HTTP {self.status_code}",
+                        request=httpx.Request("POST", "http://127.0.0.1:8765/api/recordings/x/summary-jobs"),
+                        response=httpx.Response(self.status_code),
+                    )
+
+        class _FakeAsyncClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *a):
+                return False
+
+            async def post(self, url, **kw):
+                return _FakeResp(summary_statuses.pop(0))
+
+        group = {"id": "bili:BV1test", "title": "视频课", "course_name": "信号与系统", "provider_id": "bilibili"}
+        opts = {
+            "provider_id": "bilibili",
+            "category": "信号与系统",
+            "generate_summary": True,
+            "summary_provider": {"model": "gpt-test"},
+        }
+        entry = {"id": group["id"], "title": group["title"]}
+        smartclass_service.begin_import_progress(entry, opts)
+
+        with patch.object(smartclass_service, "get_provider", return_value=_FakeProvider(self.video)), \
+             patch.object(smartclass_service, "save_imports", lambda *a, **kw: None), \
+             patch("sonalore_app.video_pipeline.VideoContentPipeline", _FakePipeline), \
+             patch.object(smartclass_service.httpx, "AsyncClient", _FakeAsyncClient), \
+             patch.object(smartclass_service.app.state, "course_file_api", fake_course_api, create=True), \
+             patch.object(smartclass_service.app.state, "recording_store", fake_store, create=True):
+            with self.assertRaises(smartclass_service.SmartClassError):
+                await smartclass_service.import_group_direct_video(
+                    group, opts, entry, import_mode="video_direct_no_asr"
+                )
+            self.assertEqual(ocr_requests, [("信号与系统", "asset-direct-1")])
+            self.assertEqual(entry["state"], "interrupted")
+            self.assertEqual(entry["phases"]["summary"]["state"], "error")
+            self.assertEqual(len(pipeline_calls), 1)
+
+            # Retrying must reuse existing extracted PDF & record without running pipeline again
+            await smartclass_service.import_group_direct_video(
+                group, opts, entry, import_mode="video_direct_no_asr"
+            )
+            self.assertEqual(len(pipeline_calls), 1)
+            self.assertEqual(entry["state"], "completed")
+
+            # With generate_summary=False, message must not claim a recording record was created
+            entry2 = {"id": "bili:BV1no-note", "title": "无笔记课", "phases": {}}
+            await smartclass_service.import_group_direct_video(
+                group, {**opts, "generate_summary": False}, entry2, import_mode="video_direct_no_asr"
+            )
+            self.assertEqual(entry2["state"], "completed")
+            self.assertIn("未生成课堂记录", entry2["message"])
+
 
 if __name__ == "__main__":
     unittest.main()

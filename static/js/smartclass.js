@@ -100,8 +100,13 @@ function applyProviderUI(provider = getActiveProvider()) {
   updateSelection();
 }
 function selectProvider(providerId, opts = {}) {
-  const target = availableProviders.find(p => p.id === providerId) || DEFAULT_PROVIDERS.find(p => p.id === providerId) || availableProviders[0];
-  if (!target) return getActiveProvider();
+  const target = availableProviders.find(p => p.id === providerId)
+    || (!providersLoaded ? DEFAULT_PROVIDERS.find(p => p.id === providerId) : null)
+    || availableProviders[0];
+  if (!target) {
+    renderProviderSwitcher();
+    return null;
+  }
   const changed = target.id !== activeProviderId;
   activeProviderId = target.id;
   const defaultMode = target.capabilities?.default_import_mode || (target.id === 'bilibili' ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
@@ -133,16 +138,21 @@ function selectProvider(providerId, opts = {}) {
 }
 const switchProvider = selectProvider;
 function mergeProviders(remoteList) {
-  if (!Array.isArray(remoteList) || !remoteList.length) return availableProviders;
-  const byId = new Map();
-  for (const def of DEFAULT_PROVIDERS) byId.set(def.id, {...def});
+  if (!Array.isArray(remoteList)) return availableProviders;
+  const defaultsById = new Map(DEFAULT_PROVIDERS.map(def => [def.id, def]));
+  const next = [];
+  const seen = new Set();
   for (const item of remoteList) {
-    if (item && typeof item.id === 'string' && item.id) {
-      const existing = byId.get(item.id) || {};
-      byId.set(item.id, {...existing, ...item, capabilities: {...(existing.capabilities || {}), ...(item.capabilities || {})}});
-    }
+    if (!item || typeof item.id !== 'string' || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    const def = defaultsById.get(item.id) || {};
+    next.push({
+      ...def,
+      ...item,
+      capabilities: {...(def.capabilities || {}), ...(item.capabilities || {})},
+    });
   }
-  availableProviders = [...byId.values()];
+  availableProviders = next;
   return availableProviders;
 }
 async function loadProviders() {
@@ -152,8 +162,8 @@ async function loadProviders() {
     const r = await fetch('/api/providers', {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(10000)});
     if (r?.ok) {
       const data = await r.json().catch(() => null);
-      const list = Array.isArray(data) ? data : (Array.isArray(data?.providers) ? data.providers : []);
-      if (list.length) mergeProviders(list);
+      const list = Array.isArray(data) ? data : (Array.isArray(data?.providers) ? data.providers : null);
+      if (Array.isArray(list)) mergeProviders(list);
       providersLoaded = true;
     }
   } catch (_) {

@@ -19,6 +19,7 @@ from typing import Callable
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
+from . import portable, restore
 from .request_security import service_header
 from .paths import PRIVATE_ROOT, ROOT
 from .storage import LEGACY_RECORDINGS_DIR, SETTINGS_PATH, local_now
@@ -46,7 +47,7 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
 
     # SQLite indexes are derived and may change during read-only searches.
     # Preserve authoritative sources and note histories; rebuild the index on restore.
-    add(settings.storage_root, "资料库", (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm", ".sonalore-portable.zip"))
+    add(settings.storage_root, "资料库", (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm", ".knowledge.db-journal", portable.CATALOG))
     add(PRIVATE_ROOT, "配置/private", (
         "runtimes", "mineru4/models", "services", "backups", "compat-backups",
         "library-migrations", "repair-backups", "mineru-upgrade-backups",
@@ -118,6 +119,7 @@ def inventory(sources: list[BackupSource]):
 
 def build_backup(sources, destination: Path, update: Callable, *, check_space=True):
     entries = inventory(sources)
+    restore.validate_backup_entries(entries)
     total = sum(stamp[3] for _, _, stamp in entries if stat.S_ISREG(stamp[2]))
     count = sum(not stat.S_ISDIR(stamp[2]) for _, _, stamp in entries)
     if check_space and shutil.disk_usage(destination.parent).free < total + 64 * 1024 * 1024:
@@ -197,6 +199,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                             "模型、已安装的运行环境和当前服务进程信息不在本备份中；需另行准备。\n"
                             "历史任务、旧备份、转写源音频、音频分片、播放缓存和旧导出包不在日常备份中。\n"
                             "备份清单.json 记录每个文件的 SHA-256，可用于核对恢复结果。\n")
+        restore.inspect_zip(partial)
         partial.replace(destination)
         return {"archive_bytes": destination.stat().st_size, "file_count": count, "total_bytes": total}
     except BaseException:

@@ -89,17 +89,29 @@ class BackupContentsTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertFalse(destination.with_suffix('.partial').exists())
 
-    def test_outside_symlink_is_preserved_without_copying_its_target(self):
+    def test_rejects_symlinks_and_restore_incompatible_filenames_before_packing(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             source = root / '资料'
             source.mkdir()
             (source / 'outside').symlink_to(root / 'missing-target')
             destination = root / 'backup.zip'
-            build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
-            with zipfile.ZipFile(destination) as archive:
-                self.assertEqual(archive.read('资料库/outside').decode(), str(root / 'missing-target'))
-                self.assertEqual(json.loads(archive.read('备份清单.json'))['files'][0]['kind'], 'symlink')
+            with self.assertRaisesRegex(ValueError, '符号链接'):
+                build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
+            self.assertFalse(destination.exists())
+
+            (source / 'outside').unlink()
+            if os.name == 'posix':
+                (source / '第一讲:光学.pdf').write_bytes(b'%PDF-1.4')
+                with self.assertRaisesRegex(ValueError, '第一讲:光学.pdf'):
+                    build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
+                self.assertFalse(destination.exists())
+                (source / '第一讲:光学.pdf').unlink()
+
+            (source / 'CON').write_bytes(b'reserved')
+            with self.assertRaisesRegex(ValueError, 'CON'):
+                build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
+            self.assertFalse(destination.exists())
 
 
 class BackupAPITests(unittest.IsolatedAsyncioTestCase):

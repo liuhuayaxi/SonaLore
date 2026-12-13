@@ -21,17 +21,30 @@ def cacheable(path):
                                    '/events', '/reveal', '/clipboard', '/open-pdf'))
 
 
+VOLATILE_CACHE_TTLS = {
+    '/course/api/pending': 120,
+    '/course/api/lessons': 120,
+    '/api/ideashell/status': 120,
+}
+
+
+def cache_ttl(path):
+    if path in VOLATILE_CACHE_TTLS:
+        return VOLATILE_CACHE_TTLS[path]
+    if path.endswith('/models'):
+        return 120
+    return None
+
+
 def refreshable(path):
     # A passive page must not make a fresh external model/OAuth/smartclass probe
     # just because the local workbench is preparing to release its runtime.
-    return cacheable(path) and not (
-        path.endswith('/models')
-        or path in {'/api/ideashell/status', '/course/api/pending', '/course/api/lessons'}
-    )
+    return cacheable(path) and cache_ttl(path) is None
 
 
 def save_response(url,status,headers,body):
     import hashlib
+    from urllib.parse import urlsplit
     from .paths import PRIVATE_ROOT
     from .durable import atomic_bytes,atomic_json
     encoding=next((v for k,v in headers if k.lower()=='content-encoding'),'')
@@ -45,7 +58,11 @@ def save_response(url,status,headers,body):
     key=hashlib.sha256(url.encode()).hexdigest()
     atomic_bytes(directory/(key+'.body'),body)
     fields=[(k,v) for k,v in headers if k.lower() not in {'content-encoding','transfer-encoding','set-cookie'}]
-    atomic_json(directory/(key+'.json'),{'status':status,'headers':fields})
+    meta={'status':status,'headers':fields,'saved_at':time.time()}
+    ttl=cache_ttl(urlsplit(url).path)
+    if ttl is not None:
+        meta['ttl']=ttl
+    atomic_json(directory/(key+'.json'),meta)
     return True
 
 
@@ -79,7 +96,11 @@ class Activity:
         url=None
         if candidate:
             query = scope.get('query_string', b'').decode('ascii', errors='replace')
-            url=scope.get('raw_path', path.encode()).decode('ascii', errors='replace') + ('?' + query if query else '')
+            from urllib.parse import parse_qs
+            if any(v.lower() in {'1', 'true', 'yes'} for v in parse_qs(query).get('refresh', [])):
+                candidate = False
+            else:
+                url=scope.get('raw_path', path.encode()).decode('ascii', errors='replace') + ('?' + query if query else '')
         if not events and not warm:
             self.active += 1
 

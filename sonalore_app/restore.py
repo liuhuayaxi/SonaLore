@@ -34,6 +34,40 @@ def parts(name):
     return names
 
 
+def validate_backup_entries(entries):
+    """Validate source inventory against restore rules before packing a daily backup ZIP."""
+    if len(entries) + 2 > MAX_ENTRIES:
+        raise ValueError(f"备份文件数量超出上限（{MAX_ENTRIES}）")
+    seen = {}
+    problems = []
+    forbidden_library_roots = {
+        ".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm",
+        ".knowledge.db-journal", portable.CATALOG.casefold(),
+    }
+    for _path, name, stamp in entries:
+        mode = stamp[2]
+        if stat.S_ISLNK(mode):
+            problems.append(f"{name}（符号链接，恢复不支持）")
+            continue
+        try:
+            names = parts(name)
+        except ValueError:
+            problems.append(f"{name}（路径包含不兼容字符或保留名）")
+            continue
+        if names[0] == "资料库" and len(names) >= 2 and names[1].casefold() in forbidden_library_roots:
+            problems.append(f"{name}（运行索引或嵌套迁移包不应纳入备份）")
+            continue
+        key = unicodedata.normalize("NFC", name).casefold()
+        if key in seen:
+            problems.append(f"{name}（与 {seen[key]} 路径冲突）")
+            continue
+        seen[key] = name
+    if problems:
+        preview = "；".join(problems[:5])
+        suffix = f" 等共 {len(problems)} 项" if len(problems) > 5 else ""
+        raise ValueError(f"存在无法通过恢复校验的文件，请先移除或重命名后重试：{preview}{suffix}")
+
+
 def manifest(archive):
     entries = archive.infolist()
     if len(entries) > MAX_ENTRIES or MANIFEST not in archive.namelist():

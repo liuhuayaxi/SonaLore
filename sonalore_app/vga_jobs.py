@@ -196,6 +196,7 @@ class VGAJobs:
                     stop.set()
                     await asyncio.gather(worker, return_exceptions=True)
                     raise
+                direct_note_args = None
                 async with self.lock:
                     if stop.is_set():
                         job.update(status='cancelled', stage='已取消，未导入课件')
@@ -230,10 +231,7 @@ class VGAJobs:
                             )
                             manifest['recording_id'] = record.id
                             job.update(recording_id=record.id, record_directory=str(record.directory))
-                            if self.note_callback is not None:
-                                res = self.note_callback(record, item['id'], spec)
-                                if asyncio.iscoroutine(res):
-                                    await res
+                            direct_note_args = (record, item['id'], spec)
                         job.update(status='completed', progress=100, stage='课件已保存，可用于笔记与复习',
                                    asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         try:
@@ -243,10 +241,29 @@ class VGAJobs:
                 if job.get('status') == 'completed' and job.get('extraction_mode') in ('slides_ocr_pdf', 'direct_note'):
                     if self.auto is not None:
                         self.auto.request(job['category'], job['asset_id'])
+                        if not self.auto.enabled() and self.start_conversion is not None:
+                            from .courseware_auto import env_disabled
+                            if not env_disabled():
+                                await self.start_conversion(job['category'], job['asset_id'])
                         job['conversion_triggered'] = True
                     elif self.start_conversion is not None:
                         await self.start_conversion(job['category'], job['asset_id'])
                         job['conversion_triggered'] = True
+                if job.get('status') == 'completed' and direct_note_args is not None:
+                    if self.note_callback is not None:
+                        try:
+                            res = self.note_callback(*direct_note_args)
+                            if asyncio.iscoroutine(res):
+                                await res
+                            job['note_job_submitted'] = True
+                            job['stage'] = '课件已保存，图文笔记任务已提交到后台'
+                        except Exception as exc:
+                            logging.exception('Direct video note submission failed')
+                            job['note_job_submitted'] = False
+                            job['note_error'] = str(exc)
+                            job['stage'] = f'课件与课堂记录已保存，但笔记任务提交失败：{exc}'
+                    else:
+                        job['note_job_submitted'] = False
         except asyncio.CancelledError:
             stop.set()
             if worker is not None:
