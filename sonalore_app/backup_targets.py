@@ -33,13 +33,14 @@ def is_backup_link(path: Path) -> bool:
     return path.is_symlink() or (hasattr(os.path, "isjunction") and os.path.isjunction(path))
 
 
-async def _verify_download(client, url, headers, item, expected_sha, check_stop):
+async def _verify_download(client, url, headers, item, expected_sha, check_stop, *, follow_redirects=False):
     """Read back in bounded chunks when metadata cannot prove content equality."""
     check_stop()
     digest = hashlib.sha256()
     size = 0
     try:
-        async with client.stream("GET", url, headers={**headers, "Accept-Encoding": "identity"}) as response:
+        async with client.stream("GET", url, headers={**headers, "Accept-Encoding": "identity"},
+                                 follow_redirects=follow_redirects) as response:
             if response.status_code == 404:
                 return False
             if response.status_code != 200:
@@ -454,8 +455,9 @@ class WebDAVTarget:
         remote = await self.stat_remote(item["relative"])
         if not remote or remote["size"] not in (None, item["size"]):
             return False
+        # WebDAV may redirect GET to a file host. HTTPX strips cross-origin Authorization.
         return await _verify_download(self.client, self._build_url(item["relative"]), self._headers(),
-                                      item, hashes["sha256"], self.check_stop)
+                                      item, hashes["sha256"], self.check_stop, follow_redirects=True)
 
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         parent = str(PurePosixPath(item["relative"]).parent)
