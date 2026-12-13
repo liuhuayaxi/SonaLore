@@ -1586,6 +1586,12 @@ async def import_group(group: dict, run_options: dict | None = None):
     vga_enabled = options.get('vga_extract', True)
     ident = group["id"]
     entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
+    if import_mode == "audio_asr_plus_vga" and entry.get("import_mode") == "video_direct_no_asr":
+        # Keep the video record in the library. Only audio records can resume ASR.
+        entry.pop("record_id", None)
+        entry.pop("directory", None)
+        entry.pop("summary_generated", None)
+        entry.pop("phases", None)
     if provider_id != "njupt_smartclass":
         entry["provider_id"] = provider_id
     entry.update(state="running", message="准备回放", progress=0, video_ids=video_ids(group), import_mode=import_mode)

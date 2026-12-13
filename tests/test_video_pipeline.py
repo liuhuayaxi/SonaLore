@@ -421,6 +421,40 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.imports["lecture"]["record_id"], "asr-record")
         self.assertEqual(resolve.call_args.kwargs["mode"], "audio_asr_plus_vga")
 
+    async def test_direct_video_is_not_an_audio_prefix_or_completed_transcription(self):
+        from sonalore_app import course_identity, smartclass_service as service
+
+        self.prepare_workbench()
+        group = {"id": "first", "course_name": "信号与系统", "title": "第一节", "duration": 15,
+                 "provider_id": "bilibili", "videos": [{"NewID": "first"}]}
+        self.enterContext(patch.multiple(
+            service, imports={}, STATE_DIR=self.private_root, stop_event=threading.Event()))
+        source = {"video_id": "first", "segment_id": "1"}
+        manifest = SimpleNamespace(video_segments=[{**source, "source": str(self.video)}],
+                                   audio_segments=[source], subtitles=None, source_meta={})
+        self.enterContext(patch.object(service.get_provider("bilibili"), "resolve_media", return_value=manifest))
+        await service.import_group(group, {"import_mode": "video_direct_no_asr", "generate_summary": False})
+        entry = service.imports["first"]
+        video = service.app.state.recording_store.find(entry["record_id"])
+        pair = [source, {"video_id": "second", "segment_id": "2"}]
+        self.assertEqual(course_identity.match_record([video], "both", pair), (None, False))
+
+        def workbench(request):
+            if request.url.path == "/api/library":
+                return httpx.Response(200, json={"records": [{"id": video.id, "status": "completed"}]})
+            self.assertEqual(request.url.path, "/api/course-streams")
+            self.assertEqual(course_identity.match_record([video], "first", [source]), (None, False))
+            return httpx.Response(200, json={"status": "completed", "id": "audio", "directory": str(self.root)})
+
+        client = httpx.AsyncClient
+        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(workbench), **kw)))
+        entry["state"] = "interrupted"
+        await service.import_group(group, {"import_mode": "audio_asr_plus_vga", "generate_summary": False,
+                                           "vga_extract": False})
+        self.assertEqual(entry["record_id"], "audio")
+        self.assertTrue(video.directory.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
