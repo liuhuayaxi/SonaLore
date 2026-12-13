@@ -10,6 +10,7 @@ import re
 import shutil
 import threading
 import time
+import traceback
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -1916,7 +1917,16 @@ async def run_queue(*, retry_interrupted=True):
                     pass
         except (Exception, asyncio.CancelledError) as exc:
             item["state"] = "paused" if queue_state.get("paused") else "interrupted"
-            message = str(exc) if isinstance(exc, SmartClassError) else "网络或本机服务中断，已保存进度，可继续"
+            if isinstance(exc, SmartClassError):
+                message = str(exc)
+            else:
+                # Request URLs and headers can occur in exception messages, causes and source lines.
+                stack = "\n".join(
+                    f"  {Path(frame.f_code.co_filename).name}:{line} in {frame.f_code.co_name}"
+                    for frame, line in traceback.walk_tb(exc.__traceback__)
+                )
+                logging.getLogger(__name__).warning("Course import interrupted: %s\n%s", type(exc).__name__, stack)
+                message = "网络或本机服务中断，已保存进度，可继续"
             import_entry = imports.setdefault(group["id"], {"id": group["id"], "title": group["title"]})
             phase_state = "paused" if queue_state.get("paused") else "error"
             for phase in import_entry.get("phases", {}).values():
