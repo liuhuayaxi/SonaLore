@@ -108,8 +108,21 @@ class BackupContentsTests(unittest.TestCase):
                 self.assertFalse(destination.exists())
                 (source / '第一讲:光学.pdf').unlink()
 
-            (source / 'CON').write_bytes(b'reserved')
+                (source / 'CON').write_bytes(b'reserved')
+                with self.assertRaisesRegex(ValueError, 'CON'):
+                    build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
+                self.assertFalse(destination.exists())
+                (source / 'CON').unlink()
+
+            # Cross-platform validation (Windows cannot create reserved device names like CON on disk).
+            from sonalore_app.restore import validate_backup_entries
             with self.assertRaisesRegex(ValueError, 'CON'):
+                validate_backup_entries([(source / 'CON', '资料库/CON', (8, 0, 0o100644))])
+            with self.assertRaisesRegex(ValueError, '第一讲:光学.pdf'):
+                validate_backup_entries([(source / 'colon', '资料库/第一讲:光学.pdf', (8, 0, 0o100644))])
+
+            (source / '.knowledge.db').write_bytes(b'sqlite')
+            with self.assertRaisesRegex(ValueError, r'\.knowledge\.db'):
                 build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
             self.assertFalse(destination.exists())
 

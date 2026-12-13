@@ -178,16 +178,29 @@ class BilibiliProvider(CourseProvider):
         headers = self.build_headers(include_cookie=include_cookie)
         if self._http_client is not None:
             resp = self._http_client.get(url, params=params, headers=headers, follow_redirects=True)
+        else:
+            with httpx.Client(
+                timeout=20.0,
+                follow_redirects=True,
+                transport=self._transport,
+            ) as client:
+                resp = client.get(url, params=params, headers=headers)
+        if resp.status_code == 412:
+            raise ProviderError(
+                "Bilibili 触发风控拦截（HTTP 412），请在上方凭证区填写浏览器中的 SESSDATA Cookie 后重试。"
+            )
+        try:
             resp.raise_for_status()
-            return resp.json()
-        with httpx.Client(
-            timeout=20.0,
-            follow_redirects=True,
-            transport=self._transport,
-        ) as client:
-            resp = client.get(url, params=params, headers=headers)
-            resp.raise_for_status()
-            return resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise ProviderError(
+                f"Bilibili 接口返回 HTTP {resp.status_code}，请稍后重试或配置 SESSDATA Cookie"
+            ) from exc
+        data = resp.json()
+        if isinstance(data, dict) and data.get("code") == -412:
+            raise ProviderError(
+                "Bilibili 触发风控拦截（错误码 -412），请在上方凭证区填写浏览器中的 SESSDATA Cookie 后重试。"
+            )
+        return data
 
     def _resolve_shortlink(self, short_url: str) -> str:
         headers = self.build_headers(include_cookie=False)
@@ -250,6 +263,8 @@ class BilibiliProvider(CourseProvider):
                 "https://api.bilibili.com/x/web-interface/view",
                 params={"bvid": bvid},
             )
+        except ProviderError:
+            raise
         except Exception as exc:
             raise ProviderError(f"请求 Bilibili 视频信息失败 ({bvid}): {exc}") from exc
 

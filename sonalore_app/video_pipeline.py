@@ -499,7 +499,9 @@ class VideoContentPipeline:
 
             async def _import():
                 notify(95, "正在保存课件到课程资料库")
-                item, duplicate = self.store.import_file(spec.category, output_pdf, clean_name, "课件")
+                item, duplicate = self.store.import_file(
+                    spec.category, output_pdf, clean_name, "课件", replace_same_name=True
+                )
                 return item, duplicate
 
             if lock is not None:

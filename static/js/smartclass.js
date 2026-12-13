@@ -86,18 +86,67 @@ function renderProviderSwitcher() {
 }
 function applyProviderUI(provider = getActiveProvider()) {
   const urlMode = isUrlInputProvider(provider);
+  const isBilibili = provider.id === 'bilibili';
+  const authField = Array.isArray(provider.auth_fields) ? (provider.auth_fields[0] || {}) : {};
   $('catalogCourseControls').hidden = urlMode;
   $('urlInputControls').hidden = !urlMode;
   $('allowSingleRow').hidden = urlMode;
-  $('discoveryHeading').textContent = urlMode ? '解析课程视频与分 P' : '选择课程与课次';
+  $('discoveryHeading').textContent = urlMode ? (isBilibili ? '解析课程视频与分 P' : '解析课程视频链接') : '选择课程与课次';
   if (urlMode) {
     $('pendingPanel').hidden = true;
-    if (provider.url_input?.placeholder) $('provider-url-input').placeholder = provider.url_input.placeholder;
-    if (provider.url_input?.button_label) $('resolveProviderUrl').textContent = provider.url_input.button_label;
+    const urlLabel = $('providerUrlLabel');
+    if (urlLabel) urlLabel.textContent = provider.url_input?.label || (isBilibili ? '视频链接或 BV 号' : '视频链接或本地路径');
+    $('provider-url-input').placeholder = provider.url_input?.placeholder
+      || (isBilibili ? '输入 BV 号、B 站视频链接或分 P 链接（如 BV1xx... 或 https://www.bilibili.com/video/BV...）'
+                     : '输入视频直链 (.mp4/.m3u8)、JSON 清单地址或本地视频路径');
+    $('resolveProviderUrl').textContent = provider.url_input?.button_label || (isBilibili ? '解析视频与分 P' : '解析视频');
+    const cookieHint = $('providerCookieHint');
+    if (cookieHint) {
+      cookieHint.textContent = isBilibili
+        ? '公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。'
+        : '支持免登录直连解析；如站点需要登录态，可在下方填写访问 Cookie（可选）。';
+    }
+    const cookieLabel = $('providerCookieLabel');
+    if (cookieLabel) {
+      cookieLabel.textContent = isBilibili
+        ? 'SESSDATA Cookie（可选，用于高清画质与 AI 字幕）'
+        : (authField.label || '访问 Cookie（可选）');
+    }
+    $('provider-sessdata-input').placeholder = isBilibili
+      ? '粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）'
+      : (authField.placeholder || '粘贴站点 Cookie（如 SESSION=...; token=...）');
+    $('saveProviderAuth').textContent = isBilibili ? '保存 SESSDATA' : '保存凭证';
   }
   renderProviderSwitcher();
-  if (window.courseStatus || urlMode) renderAccounts(window.courseStatus || {});
+  if (window.courseStatus || urlMode) {
+    renderAccounts(window.courseStatus || {});
+    renderStatusBanner(window.courseStatus || {});
+  }
   updateSelection();
+}
+function renderStatusBanner(s = {}) {
+  const provider = getActiveProvider();
+  if (isUrlInputProvider(provider)) {
+    $('identity').textContent = '';
+    if (s.state === 'running') {
+      $('state').textContent = s.message || '正在处理导入队列…';
+      return;
+    }
+    const rawMsg = String(s.message || '');
+    const isNjuptMsg = /南邮|统一身份认证/.test(rawMsg);
+    if (s.queue?.remaining) {
+      $('state').textContent = (!rawMsg || isNjuptMsg)
+        ? `队列中有 ${s.queue.remaining} 项待处理，可点击继续队列或在下方查看原因`
+        : rawMsg;
+      return;
+    }
+    const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
+    $('state').textContent = pAuth.message
+      || `${provider.name || provider.short_label || '当前来源'}已就绪，粘贴视频链接即可解析导入`;
+    return;
+  }
+  if (s.message) $('state').textContent = s.message;
+  $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
 }
 function selectProvider(providerId, opts = {}) {
   const target = availableProviders.find(p => p.id === providerId)
@@ -451,12 +500,16 @@ function renderCourseState(s) {
     $('correctionModel').value = correction.model || '';
     optionsLoaded = true;
   }
-  const importsVersion = JSON.stringify(s.imports);
-  if (importsVersion !== importsSignature) {
+  const importsVersion = (s.imports || s.queue?.items) ? JSON.stringify([s.imports || [], s.queue?.items || []]) : '';
+  if (importsVersion !== importsSignature && typeof document.createElement === 'function') {
     importsSignature = importsVersion;
-    $('result').replaceChildren();
-    const activeImports = s.imports.filter(j => ['running', 'queued'].includes(j.state));
-    if (!activeImports.length) {
+    $('result').replaceChildren?.();
+    const activeImports = (s.imports || []).filter(j => ['running', 'queued'].includes(j.state));
+    const activeIds = new Set(activeImports.map(j => j.id));
+    const failedQueueItems = (s.queue?.items || []).filter(
+      item => ['interrupted', 'paused', 'error'].includes(item.state) && !activeIds.has(item.id)
+    );
+    if (!activeImports.length && !failedQueueItems.length) {
       const empty = document.createElement('p'); empty.className = 'muted';
       empty.textContent = '暂无运行任务'; $('result').append(empty);
     }
@@ -495,6 +548,30 @@ function renderCourseState(s) {
       }
       $('result').append(box);
     }
+    for (const item of failedQueueItems) {
+      const box = document.createElement('div'); box.className = 'job';
+      const head = document.createElement('div'); head.className = 'job-head';
+      const title = document.createElement('strong'), badge = document.createElement('span'), message = document.createElement('p');
+      title.textContent = item.title || item.id;
+      badge.className = 'job-percent';
+      badge.textContent = item.state === 'paused' ? '已暂停' : '已中断';
+      message.textContent = item.message || (item.state === 'paused' ? '队列已暂停，可继续已保存进度' : '导入失败或中断，可重试或移出队列');
+      head.append(title, badge);
+      const actions = document.createElement('div'); actions.className = 'account-actions';
+      const retryBtn = document.createElement('button'); retryBtn.type = 'button'; retryBtn.className = 'ui-button secondary'; retryBtn.textContent = '重试';
+      retryBtn.onclick = async () => {
+        try { await post('/api/resume?lesson_id=' + encodeURIComponent(item.id)); await refresh(); }
+        catch (e) { notice(e.message); }
+      };
+      const removeBtn = document.createElement('button'); removeBtn.type = 'button'; removeBtn.className = 'ui-button secondary'; removeBtn.textContent = '移出队列';
+      removeBtn.onclick = async () => {
+        try { await post('/api/queue/remove', {ids: [item.id]}); await refresh(); }
+        catch (e) { notice(e.message); }
+      };
+      actions.append(retryBtn, removeBtn);
+      box.append(head, message, actions);
+      $('result').append(box);
+    }
     const completedImports = (s.imports || []).filter(item => item.state === 'completed' && item.record_id).slice(-5).reverse();
     if (completedImports.length) {
       const heading = document.createElement('h3'); heading.textContent = '最近入库 · 课堂记录'; $('result').append(heading);
@@ -521,7 +598,9 @@ function renderAccounts(s = {}) {
     const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
     const hasCookie = Boolean(pAuth.authenticated || pAuth.credentials_saved);
     $('connectedAccount').hidden = false;
-    $('connectedAccount').textContent = hasCookie ? '已配置 SESSDATA Cookie' : '免登录直连模式';
+    $('connectedAccount').textContent = hasCookie
+      ? (provider.id === 'bilibili' ? '已配置 SESSDATA Cookie' : '已配置访问凭证')
+      : '免登录直连模式';
     return;
   }
   $('accountLabel').textContent = '统一身份认证';
@@ -588,21 +667,23 @@ $('forgetAccount').onclick = async () => {
   } catch (error) { notice(error.message); }
 };
 $('saveProviderAuth').onclick = async () => {
+  const provider = getActiveProvider();
+  const isBilibili = provider.id === 'bilibili';
   const sessdata = ($('provider-sessdata-input').value || '').trim();
-  if (!sessdata) { notice('请输入要保存的 SESSDATA 值'); return; }
+  if (!sessdata) { notice(isBilibili ? '请输入要保存的 SESSDATA 值' : '请输入要保存的访问凭证或 Cookie'); return; }
   notice();
   try {
     await post('/api/connect', {
       provider_id: activeProviderId,
       sessdata,
+      cookie: sessdata,
       username: activeProviderId + '_cookie',
       password: sessdata,
       save: true,
     });
-    const provider = getActiveProvider();
     provider.auth = {...(provider.auth || {}), authenticated: true, credentials_saved: true};
     $('provider-sessdata-input').value = '';
-    notice('已保存 SESSDATA 凭证', 'success');
+    notice(isBilibili ? '已保存 SESSDATA 凭证' : '已保存访问凭证', 'success');
     renderAccounts(window.courseStatus || {});
   } catch (e) { notice(e.message); }
 };
@@ -644,8 +725,7 @@ async function refresh() {
       const signature = JSON.stringify([course, s]);
       if (signature === statusSignature) return;
       statusSignature = signature;
-      $('state').textContent = s.message;
-      $('identity').textContent = s.identity?.name && s.authenticated ? '已连接：' + s.identity.name + ' · ' + s.term + ' 学期' : '';
+      renderStatusBanner(s);
       renderAccounts(s);
       if (!isUrlInputProvider() && window.courseStatus && window.courseStatus.active_account !== s.active_account) {
         clearLessons();

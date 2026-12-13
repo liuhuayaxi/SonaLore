@@ -67,8 +67,10 @@ async def extract_courseware(sources, record, category, stop):
             await asyncio.shield(writer)
             if stop.is_set():
                 raise SmartClassError('VGA 提取已暂停')
-            item, _ = CourseFiles(app_settings).import_file(category, pdf,
-                record.metadata.get('title', '课堂') + '(VGA课件).pdf', '课件')
+            item, _ = CourseFiles(app_settings).import_file(
+                category, pdf, record.metadata.get('title', '课堂') + '(VGA课件).pdf', '课件',
+                replace_same_name=True,
+            )
             return item['id']
         except asyncio.CancelledError:
             stop.set()

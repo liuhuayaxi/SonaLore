@@ -363,6 +363,55 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(entry2["state"], "completed")
             self.assertIn("未生成课堂记录", entry2["message"])
 
+    async def test_vga_direct_note_failure_marks_failed_and_reimport_deduplicates_pdf(self):
+        from fastapi import FastAPI
+        import httpx
+        from sonalore_app.course_file_routes import CourseFileAPI
+        from sonalore_app.course_files import CourseFiles
+        from sonalore_app.storage import RecordingStore
+
+        def failing_note_callback(record, asset_id, spec):
+            raise RuntimeError("请先在设置中配置 AI 笔记模型")
+
+        api = CourseFileAPI(self.settings, None, None, asyncio.Lock(), note_callback=failing_note_callback)
+        api.auto = MagicMock()
+        api.auto.enabled.return_value = True
+        service = FastAPI()
+        service.include_router(api.router)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=service),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765", "X-SonaLore-Client": "course-files"},
+        ) as client:
+            res = await client.post(
+                "/api/course-files/from-vga",
+                json={
+                    "category": "信号与系统",
+                    "video_path": str(self.video),
+                    "display_name": "重复课件测试",
+                    "extraction_mode": "direct_note",
+                },
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            ident = res.json()["id"]
+            await asyncio.gather(*list(api.tasks.values()))
+            done = (await client.get(f"/api/course-files/from-vga/{ident}")).json()
+            self.assertEqual(done["status"], "failed", done)
+            self.assertFalse(done["note_job_submitted"])
+            self.assertIn("AI 笔记模型", done["note_error"])
+            self.assertTrue(done.get("asset_id"))
+
+            # Re-importing same-name VGA PDF with slightly different content must replace in place
+            store = CourseFiles(self.settings)
+            pdf_copy = self.root / "v2.pdf"
+            pdf_copy.write_bytes(b"%PDF-1.4 updated-vga-slide-content")
+            replaced, dup = store.import_file("信号与系统", pdf_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
+            self.assertTrue(dup)
+            self.assertEqual(replaced["id"], done["asset_id"])
+            matching = [it for it in store.list("信号与系统") if it["name"] == "重复课件测试(VGA课件).pdf"]
+            self.assertEqual(len(matching), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

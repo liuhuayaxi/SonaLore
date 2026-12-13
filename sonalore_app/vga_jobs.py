@@ -202,7 +202,9 @@ class VGAJobs:
                         job.update(status='cancelled', stage='已取消，未导入课件')
                     else:
                         job.update(progress=97, stage='正在保存课件到课程资料库')
-                        item, duplicate = self.store.import_file(job['category'], output, job['name'], '课件')
+                        item, duplicate = self.store.import_file(
+                            job['category'], output, job['name'], '课件', replace_same_name=True
+                        )
                         extraction_mode = job.get('extraction_mode', 'slides_pdf_only')
                         if extraction_mode == 'direct_note':
                             spec = VideoContentJobSpec(
@@ -259,9 +261,13 @@ class VGAJobs:
                             job['stage'] = '课件已保存，图文笔记任务已提交到后台'
                         except Exception as exc:
                             logging.exception('Direct video note submission failed')
-                            job['note_job_submitted'] = False
-                            job['note_error'] = str(exc)
-                            job['stage'] = f'课件与课堂记录已保存，但笔记任务提交失败：{exc}'
+                            job.update(
+                                status='failed',
+                                note_job_submitted=False,
+                                note_error=str(exc),
+                                error=str(exc),
+                                stage=f'课件与课堂记录已保存，但笔记任务提交失败：{exc}',
+                            )
                     else:
                         job['note_job_submitted'] = False
         except asyncio.CancelledError:
