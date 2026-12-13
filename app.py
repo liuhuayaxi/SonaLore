@@ -4550,8 +4550,27 @@ app.include_router(backup_router(backup_manager,
 # The course replay UI and API share this process and port.  Its internal
 # routes remain unchanged, so the old course service can still be tested in
 # isolation while the desktop launcher exposes it at http://127.0.0.1:8765/course/.
+def _start_direct_video_note_job(record: RecordingRecord, asset_id: str, spec: Any) -> None:
+    note_cfg = dict(getattr(spec, "note_config", None) or {})
+    if not note_cfg:
+        note_cfg = {
+            "title": record.metadata.get("title", ""),
+            "category": record.metadata.get("category", "未分类"),
+        }
+    summary_payload = {
+        "config": note_cfg,
+        "regenerate": False,
+        "_preserve_review_materials": True,
+        "preserve_review_materials": True,
+        "material_coverage": "selected_files",
+    }
+    start_summary_job(record, summary_payload, automatic=True)
+
+
+course_file_api.vga_jobs.note_callback = _start_direct_video_note_job
 smartclass_service.app.state.recording_store = recording_store
 smartclass_service.app.state.course_stream_manager = course_stream_manager
+smartclass_service.app.state.course_file_api = course_file_api
 app.mount("/course", smartclass_service.app)
 
 

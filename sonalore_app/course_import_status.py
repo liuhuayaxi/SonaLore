@@ -3,7 +3,7 @@ import hashlib
 
 
 LABELS = {
-    'completed': '已入库', 'partial': '部分入库', 'running': '入库中',
+    'completed': '已入库', 'slides_ready': '仅课件已归档', 'partial': '部分入库', 'running': '入库中',
     'queued': '已排队', 'paused': '已暂停', 'interrupted': '待继续',
     'removed': '已移除', 'new': '',
 }
@@ -58,7 +58,7 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                                 record_keys(record)))
 
     def pending_state(states):
-        return next((state for state in ('running', 'queued', 'paused', 'interrupted', 'removed')
+        return next((state for state in ('running', 'queued', 'paused', 'interrupted', 'slides_ready', 'removed')
                      if state in states), 'new')
 
     result = {}
@@ -87,7 +87,15 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                 for entry in tasks.values():
                     if matches(entry):
                         state = entry.get('state')
-                        states.append('interrupted' if state == 'error' else 'removed' if state == 'completed' else state)
+                        if state == 'completed':
+                            is_slides_only = (
+                                entry.get('import_mode') in {'slides_only', 'video_direct_no_asr'}
+                                and not entry.get('record_id')
+                                and (entry.get('vga') or {}).get('status') == 'completed'
+                            )
+                            states.append('slides_ready' if is_slides_only else 'removed')
+                        else:
+                            states.append('interrupted' if state == 'error' else state)
                 for record in matching_records:
                     states.append('paused' if record.get('course_stream', {}).get('paused') else
                                   'running' if record.get('status') in {'processing', 'active'} else 'interrupted')

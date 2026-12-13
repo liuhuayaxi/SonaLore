@@ -13,9 +13,49 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .request_security import http_request_allowed, service_header
+
+VOLATILE_CACHE_TTLS = {
+    '/course/api/pending': 120,
+    '/course/api/lessons': 120,
+    '/api/ideashell/status': 120,
+}
+
+
+def cached_response_fresh(url, cache, *, now=None):
+    """Return False when an explicit refresh is requested or a volatile cached entry has expired."""
+    parsed = urlsplit(url)
+    query = parse_qs(parsed.query)
+    if any(v.lower() in {'1', 'true', 'yes'} for v in query.get('refresh', [])):
+        return False
+    path = parsed.path
+    default_ttl = VOLATILE_CACHE_TTLS.get(path)
+    if default_ttl is None and path.endswith('/models'):
+        default_ttl = 120
+    key = hashlib.sha256(url.encode()).hexdigest()
+    meta_path = cache / (key + '.json')
+    body_path = cache / (key + '.body')
+    if not meta_path.is_file() or not body_path.is_file():
+        return False
+    try:
+        entry = json.loads(meta_path.read_text())
+    except (OSError, ValueError):
+        return False
+    ttl = entry.get('ttl', default_ttl)
+    if ttl is None:
+        return True
+    saved_at = entry.get('saved_at')
+    if not isinstance(saved_at, (int, float)):
+        return False
+    current = time.time() if now is None else float(now)
+    if current - saved_at >= ttl or current < saved_at:
+        return False
+    if path == '/course/api/pending':
+        if time.localtime(saved_at)[:3] != time.localtime(current)[:3]:
+            return False
+    return True
 
 TYPES = {'.html':'text/html; charset=utf-8', '.js':'text/javascript', '.mjs':'text/javascript',
          '.css':'text/css', '.json':'application/json', '.png':'image/png', '.webp':'image/webp',
@@ -186,9 +226,11 @@ def run(args):
                                                  testing=bool(os.getenv('SONALORE_DATA_DIR')) and os.getenv('SONALORE_PACKAGED') != '1')
                     control=(bool(os.getenv('SONALORE_INSTANCE')) and path.startswith('/api/service/') and method=='POST'
                              and service_header(headers, 'control')==os.getenv('SONALORE_INSTANCE'))
+                    cache_hit=(method in {'GET','HEAD'} and url in metadata['urls']
+                               and cached_response_fresh(url, cache))
                     handled=(not allowed or control or
                              (method in {'GET','HEAD'} and (path=='/api/library/events' or
-                              path.startswith('/static/') or url in metadata['urls'])))
+                              path.startswith('/static/') or cache_hit)))
                     if handled:
                         # A TCP close with unread request bytes can reset the
                         # connection and discard an otherwise valid response.
@@ -217,7 +259,7 @@ def run(args):
                             stat=file.stat();etag=f'W/"{stat.st_size}-{stat.st_mtime_ns}"'
                             status=304 if headers.get('if-none-match') == etag else 200
                             reply(connection,status,[('Content-Type',TYPES.get(file.suffix,'application/octet-stream')),('ETag',etag)],file=file,head=method=='HEAD')
-                    elif method in {'GET','HEAD'} and url in metadata['urls']:
+                    elif cache_hit:
                         key=hashlib.sha256(url.encode()).hexdigest();entry=json.loads((cache/(key+'.json')).read_text())
                         fields=entry['headers'];etag=next((v for k,v in fields if k.lower()=='etag'),None)
                         status=304 if etag and headers.get('if-none-match')==etag else entry['status']

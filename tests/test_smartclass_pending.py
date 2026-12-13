@@ -5,6 +5,7 @@ import unittest
 import json
 import tempfile
 import threading
+import types
 from pathlib import Path
 from datetime import datetime
 from unittest.mock import AsyncMock, patch
@@ -165,6 +166,100 @@ class EndpointTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as ctx:
                 asyncio.run(service.pending(3))
         self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_bilibili_resolve_isolated_from_njupt_courses_and_pending(self):
+        class _FakeBiliProvider:
+            provider_id = 'bilibili'
+            short_label = 'B站'
+            kind = 'url_input'
+            capabilities = {'supports_pending': False}
+
+            def resolve_query(self, query, *, category=''):
+                return [{
+                    'id': 'bili-g1',
+                    'course_key': 'bilibili:BV1xx',
+                    'course_name': category or 'B站课程',
+                    'title': 'P1 导论',
+                    'teacher': 'UP',
+                    'provider_id': 'bilibili',
+                    'videos': [{'NewID': 'BV1xx_p1', 'NodeName': 'P1'}],
+                }]
+
+        njupt_course = {'key': 'njupt-k1', 'CourseName': '信号与系统', 'CourseID': '1', 'TeacherID': '2', 'ClassID': '3', 'provider_id': 'njupt_smartclass'}
+        fake_store = types.SimpleNamespace(list_records=lambda: [])
+        with patch.object(service.app.state, 'recording_store', fake_store, create=True), \
+             patch.object(service, 'course_rows', {'njupt-k1': njupt_course}), \
+             patch.object(service, 'provider_course_rows', {}), \
+             patch.object(service, 'group_rows', {}), \
+             patch.object(service, 'pending_cache', {}), \
+             patch.object(service, 'get_provider', side_effect=lambda pid: _FakeBiliProvider() if pid == 'bilibili' else None), \
+             patch.dict(service.status, {'identity': {'name': 'n'}, 'account_revision': 1}), \
+             patch.object(service, 'load_course_groups', AsyncMock(return_value=[])) as loader:
+            resolved = asyncio.run(service.resolve_provider_url(service.ResolveUrlRequest(provider_id='bilibili', query='BV1xx')))
+            self.assertEqual(len(resolved['groups']), 1)
+            self.assertNotIn('bilibili:BV1xx', service.course_rows)
+            self.assertIn('bilibili:BV1xx', service.provider_course_rows.get('bilibili', {}))
+            res = asyncio.run(service.pending(3, refresh=True))
+            self.assertIn('items', res)
+            loader.assert_awaited_once_with('njupt-k1')
+
+    def test_generic_catalog_provider_courses_and_lessons_without_njupt_client(self):
+        class _FakeCatalogProvider:
+            provider_id = 'demo_uni'
+            short_label = '示范大学'
+            kind = 'catalog'
+            capabilities = {'supports_pending': False}
+
+            def list_courses(self, term=None):
+                return [{'key': 'demo:c1', 'name': '离散数学', 'teacher': '王老师', 'lesson_count': 1}]
+
+            def list_lessons(self, course_key):
+                return [{'id': 'demo-l1', 'course_key': course_key, 'title': '第一讲', 'videos': [{'NewID': 'v1', 'NodeName': '1'}]}]
+
+        fake_store = types.SimpleNamespace(list_records=lambda: [])
+        with patch.object(service.app.state, 'recording_store', fake_store, create=True), \
+             patch.object(service, 'provider_course_rows', {}), \
+             patch.object(service, 'group_rows', {}), \
+             patch.object(service, 'get_provider', side_effect=lambda pid: _FakeCatalogProvider() if pid == 'demo_uni' else None), \
+             patch.object(service.client, 'videos', side_effect=AssertionError('NJUPT client should not be called')):
+            courses_res = asyncio.run(service.list_provider_courses(provider_id='demo_uni'))
+            self.assertEqual(len(courses_res['courses']), 1)
+            self.assertEqual(courses_res['courses'][0]['CourseName'], '离散数学')
+            lessons_res = asyncio.run(service.lessons('demo:c1', provider_id='demo_uni'))
+            self.assertEqual(len(lessons_res['groups']), 1)
+            self.assertEqual(lessons_res['groups'][0]['id'], 'demo-l1')
+
+    def test_slides_only_completed_lesson_can_upgrade_to_full_asr(self):
+        lesson = group('lesson-upgrade')
+        lesson['videos'] = [{'NewID': 'v-up'}]
+        qstate = {
+            'owner': 'acc',
+            'paused': False,
+            'items': [{
+                'group': lesson,
+                'state': 'completed',
+                'options': {'import_mode': 'slides_only'},
+            }],
+        }
+        imp = {
+            'lesson-upgrade': {
+                'id': 'lesson-upgrade',
+                'state': 'completed',
+                'import_mode': 'slides_only',
+                'vga': {'status': 'completed'},
+            }
+        }
+        with patch.object(service, 'queue_state', qstate), \
+             patch.object(service, 'imports', imp), \
+             patch.object(service, 'group_rows', {'lesson-upgrade': lesson}), \
+             patch.object(service, 'course_rows', {}), \
+             patch.object(service, 'save_queue'), \
+             patch.object(service, 'save_imports'), \
+             patch.object(service, 'job', None), \
+             patch.dict(service.status, {'identity': None, 'state': 'idle'}):
+            res = asyncio.run(service.start_import(service.Selection(ids=['lesson-upgrade'], import_mode='audio_asr_plus_vga')))
+        self.assertEqual(res['added'], ['lesson-upgrade'])
+        self.assertEqual(qstate['items'][0]['options']['import_mode'], 'audio_asr_plus_vga')
 
 
 if __name__ == '__main__':

@@ -193,7 +193,7 @@ def attachment_arguments(schema, filename, data):
 
 
 class CourseFileAPI:
-    def __init__(self, settings, recordings, ideashell, conversion_lock):
+    def __init__(self, settings, recordings, ideashell, conversion_lock, note_callback=None):
         self.store = CourseFiles(settings)
         self.recordings, self.ideashell = recordings, ideashell
         self.conversion_lock = conversion_lock
@@ -207,7 +207,8 @@ class CourseFileAPI:
         from .vga_jobs import VGAJobs
         self.vga_jobs = VGAJobs(self.store, self.lock, self.tasks,
                                 recordings=self.recordings, auto=self.auto,
-                                start_conversion=self.start_conversion)
+                                start_conversion=self.start_conversion,
+                                note_callback=note_callback)
         self.vga_jobs.routes(self.router, self.guard)
         self.routes()
 

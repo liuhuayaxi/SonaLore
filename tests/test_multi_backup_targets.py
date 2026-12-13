@@ -323,6 +323,24 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
                 b"laser chapter 1 revised",
             )
 
+            # Corrupting target file with same size must be detected via SHA-256 and repaired
+            backed_up = target_dir / "资料库/激光原理/第一章.pdf"
+            corrupted = b"X" * len(b"laser chapter 1 revised")
+            backed_up.write_bytes(corrupted)
+            self.assertEqual(backed_up.stat().st_size, pdf_path.stat().st_size)
+            job = await self.run_job()
+            self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 1, 3), job)
+            self.assertEqual(backed_up.read_bytes(), b"laser chapter 1 revised")
+
+            # Switching to a new empty target directory resets last_success and job status
+            self.assertIsNotNone(self.manager.public()["last_success"])
+            self.assertEqual(self.manager.public()["job"]["status"], "completed")
+            new_empty_dir = self.root / "external-nas-mount" / "NewEmptyBackup"
+            self.manager.configure({"backend": "local_dir", "local_dir": {"target_dir": str(new_empty_dir)}})
+            pub_after = self.manager.public()
+            self.assertIsNone(pub_after["last_success"])
+            self.assertIsNone(pub_after["job"])
+
 
 if __name__ == "__main__":
     unittest.main()

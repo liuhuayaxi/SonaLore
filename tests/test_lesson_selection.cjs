@@ -7,6 +7,8 @@ const source = fs.readFileSync(path.join(__dirname, '../static/js/smartclass.js'
   .replace(/\r\n/g, '\n')
   .replace(/\ncheckSession\(\);\nscheduledRefresh\(\);\s*$/, `
 globalThis.selection = {loadLessons, renderLessons, renderCourseState, checkSession, refresh,
+  mergeProviders, selectProvider,
+  providers() { return availableProviders; },
   groups(value) { currentGroups = value; renderLessons(); },
   ids() { return [...selectedLessonIds]; }};`);
 
@@ -225,4 +227,18 @@ test('course timing UI preserves unknown durations and labels measured loading s
     asr_timing_observations:{asr_queue_seconds:4,asr_inference_seconds:13,asr_load_seconds:13}});
   assert.match(measured, /首段文字 0\.0 秒.*ASR 排队 0\.0 秒.*纯推理 91\.0 秒.*模型加载 69\.8 秒/);
   assert.match(measured, /已完成片段累计/);
+});
+
+test('mergeProviders respects backend ordering, disabled built-ins, and empty list', () => {
+  const env = environment();
+  const reordered = env.api.mergeProviders([
+    {id: 'bilibili', name: 'B站自定义', short_label: 'B站', kind: 'url_input'},
+    {id: 'custom_uni', name: '自建高校', short_label: '自建', kind: 'catalog'},
+  ]);
+  assert.deepEqual(Array.from(reordered, p => p.id), ['bilibili', 'custom_uni']);
+  assert.equal(reordered[0].name, 'B站自定义');
+  assert.equal(reordered.find(p => p.id === 'njupt_smartclass'), undefined);
+
+  const empty = env.api.mergeProviders([]);
+  assert.deepEqual(Array.from(empty), []);
 });

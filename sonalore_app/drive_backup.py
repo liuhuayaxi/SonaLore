@@ -348,12 +348,17 @@ class DriveBackup:
                 self.state.pop("account_id", None)
             self.state["client"] = new_client
             self.state.pop("auth_error", None)
+        prev_backend = self.active_backend
+        target_changed = False
         backends = self.state.setdefault("backends", {})
         if new_webdav is not None:
             bstate = backends.setdefault("webdav", {"config": {}, "files": {}})
             old_cfg = bstate.get("config", {})
             if (old_cfg.get("url"), old_cfg.get("root_path")) != (new_webdav["url"], new_webdav["root_path"]):
                 bstate["files"] = {}
+                bstate.pop("last_success", None)
+                bstate.pop("last_job", None)
+                target_changed = True
             bstate["config"] = new_webdav
             bstate.pop("auth_error", None)
         if new_s3 is not None:
@@ -365,6 +370,9 @@ class DriveBackup:
                 new_s3["prefix"],
             ):
                 bstate["files"] = {}
+                bstate.pop("last_success", None)
+                bstate.pop("last_job", None)
+                target_changed = True
             bstate["config"] = new_s3
             bstate.pop("auth_error", None)
         if new_local is not None:
@@ -372,9 +380,20 @@ class DriveBackup:
             old_cfg = bstate.get("config", {})
             if old_cfg.get("target_dir") != new_local["target_dir"]:
                 bstate["files"] = {}
+                bstate.pop("last_success", None)
+                bstate.pop("last_job", None)
+                target_changed = True
             bstate["config"] = new_local
             bstate.pop("auth_error", None)
         self.state["backend"] = new_backend
+        if new_backend != prev_backend:
+            if new_backend == "google_drive":
+                account = self.state.get("accounts", {}).get(self.state.get("account_id") or "", {})
+                self.job = copy.deepcopy(account.get("last_job"))
+            else:
+                self.job = copy.deepcopy(backends.get(new_backend, {}).get("last_job"))
+        elif target_changed:
+            self.job = None
         self.state["options"] = updated
         self.preview_result = None
         self.save()
@@ -789,8 +808,28 @@ class DriveBackup:
                         and entry.get("relative") == item["relative"]
                     ):
                         remote = await target.stat_remote(item["relative"])
-                        etag_ok = not remote or not remote.get("etag") or "-" in remote["etag"] or remote["etag"].lower() == entry.get("md5", "").lower()
-                        if remote and remote.get("exists") and remote.get("size") in (None, item["size"]) and etag_ok:
+                        sha_ok = (
+                            remote.get("sha256") == entry.get("sha256")
+                            if remote and remote.get("sha256") is not None
+                            else True
+                        )
+                        remote_etag = (remote or {}).get("etag") or ""
+                        if remote_etag:
+                            if entry.get("remote_etag"):
+                                etag_ok = remote_etag.lower() == entry["remote_etag"].lower()
+                            elif "-" not in remote_etag:
+                                etag_ok = remote_etag.lower() == entry.get("md5", "").lower()
+                            else:
+                                etag_ok = False
+                        else:
+                            etag_ok = True
+                        if (
+                            remote
+                            and remote.get("exists")
+                            and remote.get("size") in (None, item["size"])
+                            and sha_ok
+                            and etag_ok
+                        ):
                             self.job["skipped"] += 1
                             self.job["completed"] += 1
                             continue
@@ -803,13 +842,16 @@ class DriveBackup:
                         uploaded = await target.upload_file(item, snapshot_path, hashes)
                         self.job["file_bytes"] = item["size"]
                         self.job["status"] = "verifying"
-                        tracked[item["key"]] = {
+                        tracked_row = {
                             **hashes,
                             "stamp": item["stamp"],
                             "size": item["size"],
                             "relative": item["relative"],
                             "verified_at": local_now(),
                         }
+                        if getattr(target, "last_remote_etag", ""):
+                            tracked_row["remote_etag"] = target.last_remote_etag
+                        tracked[item["key"]] = tracked_row
                         self.job["uploaded" if uploaded else "skipped"] += 1
                         self.job["completed"] += 1
                         self.save()
@@ -824,6 +866,7 @@ class DriveBackup:
                         )
                     self.save()
         self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
+        bstate["last_job"] = copy.deepcopy(self.job)
         if not self.job["failed"] and not sample:
             bstate["last_success"] = self.job["finished_at"]
             bstate.pop("auth_error", None)
@@ -888,6 +931,7 @@ class DriveBackup:
                         if self.state.get("auth_error"):
                             break
             self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
+            account["last_job"] = copy.deepcopy(self.job)
             if not self.job["failed"] and not sample:
                 account["last_success"] = self.job["finished_at"]
         except (Stopped, asyncio.CancelledError):

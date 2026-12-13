@@ -412,19 +412,34 @@ class WebDAVTarget:
             if head.status_code == 404:
                 return None
             length = head.headers.get("Content-Length")
-            return {"exists": True, "size": int(length) if length and length.isdigit() else None}
+            etag = head.headers.get("ETag", "").strip().removeprefix("W/").strip('"')
+            return {
+                "exists": True,
+                "size": int(length) if length and length.isdigit() else None,
+                "etag": etag,
+            }
         text = response.text or ""
+        etag_match = re.search(
+            r"<(?:\w+:)?getetag[^>]*>\s*([^<]+?)\s*</(?:\w+:)?getetag>",
+            text,
+            flags=re.IGNORECASE,
+        )
+        etag = (
+            etag_match.group(1).strip().removeprefix("W/").strip('"')
+            if etag_match
+            else response.headers.get("ETag", "").strip().removeprefix("W/").strip('"')
+        )
         match = re.search(
             r"<(?:\w+:)?getcontentlength[^>]*>\s*(\d+)\s*</(?:\w+:)?getcontentlength>",
             text,
             flags=re.IGNORECASE,
         )
         if match:
-            return {"exists": True, "size": int(match.group(1))}
+            return {"exists": True, "size": int(match.group(1)), "etag": etag}
         length = response.headers.get("Content-Length")
         if response.status_code == 200 and length and length.isdigit():
-            return {"exists": True, "size": int(length)}
-        return {"exists": True, "size": None}
+            return {"exists": True, "size": int(length), "etag": etag}
+        return {"exists": True, "size": None, "etag": etag}
 
     async def upload_file(self, item: dict, snapshot_path: Path, hashes: dict) -> bool:
         parent = str(PurePosixPath(item["relative"]).parent)
@@ -445,6 +460,7 @@ class WebDAVTarget:
         remote = await self.stat_remote(item["relative"])
         if not remote or (remote.get("size") is not None and remote["size"] != item["size"]):
             raise DriveError("WebDAV 远端文件大小或状态校验不一致，未标记成功，请重试")
+        self.last_remote_etag = remote.get("etag") or ""
         return True
 
     async def test_connection(self) -> None:
@@ -571,6 +587,7 @@ class S3Target:
         etag = remote.get("etag", "")
         if etag and "-" not in etag and etag.lower() != hashes["md5"].lower():
             raise DriveError("S3 远端 ETag 校验不一致，未标记成功，请重试")
+        self.last_remote_etag = etag
         return True
 
     async def test_connection(self) -> None:
@@ -617,7 +634,19 @@ class LocalDirTarget:
             dest = self._dest_path(relative)
             if not dest.exists() or dest.is_symlink() or not dest.is_file():
                 return None
-            return {"exists": True, "size": dest.stat().st_size}
+            st = dest.stat()
+            sha = hashlib.sha256()
+            with dest.open("rb") as verify_f:
+                while chunk := verify_f.read(COPY_CHUNK):
+                    self.check_stop()
+                    sha.update(chunk)
+            return {
+                "exists": True,
+                "size": st.st_size,
+                "mtime_ns": st.st_mtime_ns,
+                "ino": st.st_ino,
+                "sha256": sha.hexdigest(),
+            }
 
         return await file_worker(_stat)
 

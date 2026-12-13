@@ -123,3 +123,42 @@ class StandbyWatchTests(unittest.TestCase):
                 names = {entry.name for entry in entries}
             self.assertIn('real.md', names)
             self.assertNotIn('app-settings.json', names)
+
+    def test_volatile_standby_cache_expires_on_ttl_midnight_and_explicit_refresh(self):
+        from sonalore_app.standby import cached_response_fresh
+        from sonalore_app.paths import PRIVATE_ROOT
+        cache = PRIVATE_ROOT / 'services/http-cache'
+        pending_url = '/course/api/pending?days=3'
+        lessons_url = '/course/api/lessons?course=k1'
+        library_url = '/api/library'
+        for u in (pending_url, lessons_url, library_url):
+            self.assertTrue(standby.save_response(u, 200, [('Content-Type', 'application/json')], b'{}'))
+
+        # Read saved_at from pending cache entry.
+        pkey = hashlib.sha256(pending_url.encode()).hexdigest()
+        pmeta = json.loads((cache / (pkey + '.json')).read_text())
+        saved_at = pmeta['saved_at']
+        self.assertEqual(pmeta.get('ttl'), 120)
+
+        # Fresh within TTL, expired past TTL.
+        self.assertTrue(cached_response_fresh(pending_url, cache, now=saved_at + 60))
+        self.assertFalse(cached_response_fresh(pending_url, cache, now=saved_at + 121))
+        self.assertTrue(cached_response_fresh(lessons_url, cache, now=saved_at + 60))
+        self.assertFalse(cached_response_fresh(lessons_url, cache, now=saved_at + 121))
+
+        # Static local library cache stays fresh without volatile TTL.
+        self.assertTrue(cached_response_fresh(library_url, cache, now=saved_at + 86400))
+
+        # Explicit refresh=true always bypasses standby cache and wakes full service.
+        self.assertFalse(cached_response_fresh('/course/api/pending?days=3&refresh=true', cache, now=saved_at + 1))
+
+        # Cross-midnight invalidates /course/api/pending even within 120s.
+        midnight = time.mktime((2026, 10, 15, 0, 0, 10, 0, 0, -1))
+        pmeta['saved_at'] = midnight - 20
+        (cache / (pkey + '.json')).write_text(json.dumps(pmeta))
+        self.assertFalse(cached_response_fresh(pending_url, cache, now=midnight))
+
+        # Legacy volatile cache entry without saved_at is treated as expired.
+        pmeta.pop('saved_at', None)
+        (cache / (pkey + '.json')).write_text(json.dumps(pmeta))
+        self.assertFalse(cached_response_fresh(pending_url, cache, now=midnight))
