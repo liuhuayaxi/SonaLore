@@ -229,7 +229,7 @@ class SharedCourseFiles:
         name = safe_component(Path(raw).stem, "文件") + Path(raw).suffix[:16]
         if replace_same_name:
             for item in existing:
-                if item.get("kind") == kind and item.get("name") == name:
+                if item.get("kind") == kind and item.get("name") == name and item.get("size") == size:
                     target = self._path(folder, item["relative_path"])
                     work = target.parent / ('.upload-' + uuid.uuid4().hex)
                     try:

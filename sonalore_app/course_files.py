@@ -125,9 +125,10 @@ class CourseFiles:
         raw_name = str(filename or "文件").replace("\\", "/").rsplit("/", 1)[-1]
         suffix = re.sub(r"[^.\w+-]", "_", Path(raw_name).suffix[:16])
         name = safe_component(Path(raw_name).stem, "文件") + suffix
+        size = Path(temporary).stat().st_size
         if replace_same_name:
             for item in existing:
-                if item.get("kind") == kind and item.get("name") == name:
+                if item.get("kind") == kind and item.get("name") == name and item.get("size") == size:
                     directory = folder / item["id"]
                     original = directory / "原件" / name
                     original.parent.mkdir(parents=True, exist_ok=True)
@@ -138,7 +139,7 @@ class CourseFiles:
                     finally:
                         staged.unlink(missing_ok=True)
                     item["sha256"] = digest
-                    item["size"] = Path(temporary).stat().st_size
+                    item["size"] = size
                     item["conversion"] = {"status": "none"}
                     atomic_json(directory / "asset.json", item)
                     return item, True

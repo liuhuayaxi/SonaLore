@@ -402,15 +402,22 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("AI 笔记模型", done["note_error"])
             self.assertTrue(done.get("asset_id"))
 
-            # Re-importing same-name VGA PDF with slightly different content must replace in place
+            # Re-importing same-name + same-size VGA PDF (e.g. timestamp-only diff) deduplicates in place,
+            # while a different-size PDF with the same display name preserves the earlier archived slides.
             store = CourseFiles(self.settings)
-            pdf_copy = self.root / "v2.pdf"
-            pdf_copy.write_bytes(b"%PDF-1.4 updated-vga-slide-content")
-            replaced, dup = store.import_file("信号与系统", pdf_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
+            orig_item = next(it for it in store.list("信号与系统") if it["id"] == done["asset_id"])
+            same_size_copy = self.root / "v2_same_size.pdf"
+            same_size_copy.write_bytes(b"%PDF-1.4" + b"X" * max(0, orig_item["size"] - 8))
+            replaced, dup = store.import_file("信号与系统", same_size_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
             self.assertTrue(dup)
             self.assertEqual(replaced["id"], done["asset_id"])
+            diff_size_copy = self.root / "v3_diff_size.pdf"
+            diff_size_copy.write_bytes(b"%PDF-1.4 different-video-slides")
+            separate, dup2 = store.import_file("信号与系统", diff_size_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
+            self.assertFalse(dup2)
+            self.assertNotEqual(separate["id"], done["asset_id"])
             matching = [it for it in store.list("信号与系统") if it["name"] == "重复课件测试(VGA课件).pdf"]
-            self.assertEqual(len(matching), 1)
+            self.assertEqual(len(matching), 2)
 
 
 if __name__ == "__main__":
