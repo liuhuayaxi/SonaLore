@@ -571,7 +571,7 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 raise httpx.ReadError(f'Cookie: {request.headers["cookie"]} Authorization: test-auth', request=request) from exc
 
         files = SimpleNamespace(store=SimpleNamespace(settings=SimpleNamespace(categories=['向量'])))
-        with patch.object(service.app.state, 'course_file_api', files, create=True), \
+        with patch.dict(service.app.state._state, course_file_api=files), \
                 patch.object(service.get_provider('bilibili'), 'resolve_media', fail_resolve), \
                 self.assertLogs(service.__name__, level='WARNING') as logs:
             await service.run_queue()
