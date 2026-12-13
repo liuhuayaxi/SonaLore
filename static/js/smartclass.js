@@ -63,6 +63,9 @@ function providerPath(path) {
 function isUrlInputProvider(provider = getActiveProvider()) {
   return provider?.kind === 'url_input';
 }
+function lessonCourseKey() {
+  return isUrlInputProvider() ? currentGroups[0]?.course_key || '' : $('courses').value;
+}
 function isNjuptGroup(g) {
   const pid = g?.provider_id || activeProviderId;
   return pid === 'njupt_smartclass' && Boolean(g?.start && g.start.length >= 16);
@@ -516,7 +519,7 @@ function renderCourseState(s) {
       }
     }
   }
-  if (!isUrlInputProvider() && s.lesson_course === $('courses').value) updateLessonStatuses(s.lesson_statuses || {});
+  if (s.lesson_course === lessonCourseKey()) updateLessonStatuses(s.lesson_statuses || {});
   updateSelection();
 }
 let editingAccount = false, loginTarget = '', accountVersion = '';
@@ -646,12 +649,12 @@ async function refresh() {
   window.clearTimeout(refreshTimer);
   refreshInFlight = (async () => {
     try {
-      const course = $('courses').value;
+      const course = lessonCourseKey();
       const provider = activeProviderId;
       const r = await fetch(providerPath('/api/status' + (course ? '?course=' + encodeURIComponent(course) : '')),
         {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(15000)}), s = await r.json();
       if (!r.ok) throw Error('无法读取课程状态');
-      if (provider !== activeProviderId || course !== $('courses').value) { refreshQueued = true; return; }
+      if (provider !== activeProviderId || course !== lessonCourseKey()) { refreshQueued = true; return; }
       refreshFailed = false;
       if (s.service === 'courses' && !Array.isArray(s.providers) && !providersLoaded && !providersLoading) await loadProviders();
       if (continuePendingReplay(s)) return;
@@ -772,7 +775,7 @@ $('import').onclick = async () => {
   const ids = [...selectedLessonIds];
   const urlMode = isUrlInputProvider();
   const category = ($('provider-category-input').value || '').trim() || currentGroups[0]?.course_name || '未分类';
-  const course = urlMode ? (currentGroups[0]?.course_key || category) : $('courses').value;
+  const course = lessonCourseKey() || (urlMode ? category : '');
   const importMode = $('import-mode-select').value || (urlMode ? 'video_direct_no_asr' : 'audio_asr_plus_vga');
   if (!ids.length) return;
   submitting = true; updateSelection(); notice();

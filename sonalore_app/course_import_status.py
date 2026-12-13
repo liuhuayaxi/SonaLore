@@ -126,6 +126,8 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                 result[group['id']]['detail'] += '；课堂笔记已完成'
         if pending_binding and state == 'interrupted':
             result[group['id']]['detail'] += '；' + (vga.get('error') or '课件绑定失败')
+        elif state == 'interrupted' and task.get('message'):
+            result[group['id']]['detail'] += '；' + task['message']
         if vga.get('status') == 'completed':
             result[group['id']]['vga_ready'] = True
             result[group['id']]['detail'] += '；VGA 课件 PDF 已归档'

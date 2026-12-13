@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import tempfile
 import threading
 from types import SimpleNamespace
@@ -295,6 +296,106 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(record.metadata["summary_job"]["status"], "completed")
             self.assertIn("核心公式", record.metadata["ai_note_summary"]["summary"])
             push.assert_called_once()
+
+    async def prepare_bilibili_page(self):
+        from sonalore_app import smartclass_service as service
+        from sonalore_app.providers.bilibili import BilibiliProvider
+        from tests.test_bilibili_provider import _make_mock_bilibili_transport
+
+        self.prepare_new_course()
+        self.enterContext(patch.multiple(
+            service, imports={}, STATE_DIR=self.private_root / "smartclass", status={}, job=None,
+            options={}, queue_state={"items": []}, provider_groups={}, queue_wakeup=asyncio.Event(),
+            stop_event=threading.Event(), import_completed_hooks=[]))
+        self.site = {}
+        api = self.enterContext(httpx.Client(transport=_make_mock_bilibili_transport(self.site)))
+        provider = BilibiliProvider(state_dir=self.private_root, http_client=api)
+        self.enterContext(patch.object(service, "get_provider", return_value=provider))
+        self.course = await self.enterAsyncContext(httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=service.app), base_url="http://testserver",
+            headers={"Origin": "http://testserver", "X-SonaLore-Client": "smartclass"}))
+        query = {"provider_id": "bilibili", "query": "BV1ys411472E"}
+        response = await self.course.post("/api/resolve-url", json=query)
+        resolved = response.raise_for_status().json()
+        self.ident = resolved["groups"][1]["id"]
+        script = Path(__file__).parent / "fixtures" / "course_page.cjs"
+        page = await asyncio.to_thread(subprocess.run, ["node", str(script)], input=json.dumps(resolved),
+                                       capture_output=True, encoding="utf-8", check=True, timeout=15)
+        resolve, *posts = json.loads(page.stdout)
+        self.posts = posts
+        self.assertEqual(resolve, {"url": "/api/resolve-url", "body": query})
+        self.assertEqual([post["url"] for post in self.posts], ["/api/options", "/api/options", "/api/import"])
+        self.assertEqual(self.posts[-1]["body"]["ids"], [self.ident])
+        video = self.video.read_bytes()
+
+        def media(transport, request):
+            self.assertTrue(request.url.host.endswith(".bilivideo.com"))
+            return httpx.Response(206, content=video,
+                                  headers={"content-range": f"bytes 0-{len(video)-1}/{len(video)}"})
+
+        self.enterContext(patch.object(httpx.HTTPTransport, "handle_request", media))
+
+    async def run_bilibili_posts(self, posts):
+        from sonalore_app import smartclass_service as service
+
+        self.site["requests"].clear()
+        for post in posts:
+            response = await self.course.post(post["url"], json=post["body"])
+            response.raise_for_status()
+        self.assertTrue(response.json()["started"])
+        await service.job
+        item, = service.queue_state["items"]
+        self.assertEqual(item["options"]["import_mode"], "slides_only")
+        return [request for request in self.site["requests"] if request.url.path.endswith("/playurl")]
+
+    @unittest.skipUnless(shutil.which("node"), "Course page request generation requires Node.js")
+    async def test_slides_page_falls_back_on_empty_wbi_without_resume(self):
+        from sonalore_app import smartclass_service as service
+
+        await self.prepare_bilibili_page()
+        self.site["empty_play_paths"] = ["/x/player/wbi/playurl"]
+        requests = await self.run_bilibili_posts(self.posts)
+        self.assertEqual([r.url.path for r in requests], ["/x/player/wbi/playurl", "/x/player/playurl"])
+        entry = service.imports[self.ident]
+        self.assertEqual(entry["state"], "completed", entry["message"])
+        self.assertEqual(entry["vga"]["pages"], 3)
+        status = await self.course.get("/api/status", params={
+            "course": "bilibili:BV1ys411472E", "provider_id": "bilibili"})
+        lesson = status.raise_for_status().json()["lesson_statuses"][self.ident]
+        self.assertEqual(lesson["label"], "课件已归档")
+
+    @unittest.skipUnless(shutil.which("node"), "Course page request generation requires Node.js")
+    async def test_slides_page_reports_no_stream_and_matches_api_and_resume(self):
+        from sonalore_app import course_tasks, smartclass_service as service
+
+        await self.prepare_bilibili_page()
+        self.site["empty_play_paths"] = ["/x/player/wbi/playurl", "/x/player/playurl"]
+        direct = {"provider_id": "bilibili", "import_mode": "slides_only",
+                  "course": "bilibili:BV1ys411472E", "ids": [self.ident]}
+        with patch.multiple(service, queue_state={"items": []}, imports={}):
+            api_requests = await self.run_bilibili_posts([{"url": "/api/import", "body": direct}])
+        page_requests = await self.run_bilibili_posts(self.posts)
+        entry = service.imports[self.ident]
+        self.assertEqual(entry["state"], "interrupted")
+        self.assertIn("未能从 Bilibili 响应中解析出视频流", entry["message"])
+        self.assertEqual(entry["phases"]["download"]["detail"], entry["message"])
+        with patch.object(course_tasks, "PRIVATE_ROOT", self.private_root):
+            task, = course_tasks.course_tasks()
+            self.assertEqual(task["course_items"][0]["message"], entry["message"])
+        status = await self.course.get("/api/status", params={
+            "course": direct["course"], "provider_id": "bilibili"})
+        lesson = status.raise_for_status().json()["lesson_statuses"][self.ident]
+        self.assertIn(entry["message"], lesson["detail"])
+        self.site["empty_play_paths"] = ["/x/player/wbi/playurl"]
+        self.site["use_durl_only"] = True
+        resume_requests = await self.run_bilibili_posts([{"url": "/api/resume", "body": {}}])
+        for requests in (api_requests, page_requests, resume_requests):
+            self.assertEqual([r.url.path for r in requests], ["/x/player/wbi/playurl", "/x/player/playurl"])
+            self.assertEqual([r.url for r in requests], [r.url for r in api_requests])
+            self.assertTrue(all(r.headers == first.headers for r, first in zip(requests, api_requests)))
+        self.assertEqual(dict(page_requests[0].url.params), {
+            "bvid": "BV1ys411472E", "cid": "1002", "qn": "80", "fnval": "16", "fnver": "0", "fourk": "1"})
+        self.assertEqual(service.imports[self.ident]["state"], "completed")
 
     async def test_bilibili_download_uses_current_login_but_archives_no_headers(self):
         from sonalore_app import smartclass_service as service
