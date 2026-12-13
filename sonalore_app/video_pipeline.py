@@ -80,6 +80,7 @@ class VideoContentJobSpec:
     course_time: dict[str, str] | None = None
     source_metadata: dict[str, Any] = field(default_factory=dict)
     note_config: dict[str, Any] = field(default_factory=dict)
+    create_record: bool = False
 
     def __post_init__(self) -> None:
         if self.extraction_mode not in EXTRACTION_MODES:
@@ -344,18 +345,10 @@ async def generate_direct_video_note(
         "_note_material_coverage": "selected_files",
         **(config or {}),
     }
-    blocks = [
-        {
-            "id": seg.get("id", idx),
-            "start": float(seg.get("start", 0.0)),
-            "end": float(seg.get("end", 0.0)),
-            "text": str(seg.get("corrected") or seg.get("raw") or ""),
-        }
-        for idx, seg in enumerate(record.segments, 1)
-        if str(seg.get("corrected") or seg.get("raw") or "").strip()
-    ]
-    note = await generate_fast(record, blocks, [], [asset_id], [], merged_config)
-    if not blocks:
+    if asset_id not in record.metadata.get("review_material_ids", []):
+        record.metadata.setdefault("review_material_ids", []).append(asset_id)
+    note = await generate_fast(record, merged_config)
+    if not record.segments:
         note["source"] = "course_material_only"
     record.metadata["ai_note_summary"] = note
     record.metadata["summary_job"] = {
@@ -522,7 +515,7 @@ class VideoContentPipeline:
                         await res
                     conversion_started = True
 
-            if spec.extraction_mode == "direct_note":
+            if spec.extraction_mode == "direct_note" or spec.create_record:
                 notify(98, "正在创建视频课程记录并准备图文笔记")
                 max_end = max(
                     (float(p.get("end_sec") or 0.0) for p in manifest.get("pages", [])),
@@ -538,6 +531,7 @@ class VideoContentPipeline:
                 record_id = record.id
                 record_dir = str(record.directory)
                 manifest["recording_id"] = record_id
+            if spec.extraction_mode == "direct_note":
                 if self.note_callback is not None:
                     res = self.note_callback(record, asset_id, spec)
                     if asyncio.iscoroutine(res):

@@ -5,12 +5,18 @@ import hashlib
 LABELS = {
     'completed': '已入库', 'partial': '部分入库', 'running': '入库中',
     'queued': '已排队', 'paused': '已暂停', 'interrupted': '待继续',
-    'removed': '已移除', 'new': '',
+    'removed': '已移除', 'slides_only': '课件已归档', 'new': '',
 }
 
 
 def video_ids(group):
     return [str(video['NewID']) for video in group.get('videos', []) if video.get('NewID')]
+
+
+def slides_archived(entry):
+    vga = entry.get('vga') or {}
+    return (not entry.get('record_id') and entry.get('import_mode', 'slides_only') == 'slides_only'
+            and vga.get('status') == 'completed' and bool(vga.get('asset_id')))
 
 
 def recording_inventory(records):
@@ -58,13 +64,13 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                                 record_keys(record)))
 
     def pending_state(states):
-        return next((state for state in ('running', 'queued', 'paused', 'interrupted', 'removed')
+        return next((state for state in ('running', 'queued', 'paused', 'interrupted', 'slides_only', 'removed')
                      if state in states), 'new')
 
     result = {}
     for group in groups:
         periods = []
-        for video in group.get('videos', []):
+        for video in group.get('videos') or [{'NewID': group['id']}]:
             ident = str(video['NewID'])
             single_key = hashlib.sha256(ident.encode()).hexdigest()[:20]
             keys = {group['id'], single_key}
@@ -87,7 +93,9 @@ def lesson_import_statuses(groups, records, imports, queue_items):
                 for entry in tasks.values():
                     if matches(entry):
                         state = entry.get('state')
-                        states.append('interrupted' if state == 'error' else 'removed' if state == 'completed' else state)
+                        if state == 'completed':
+                            state = 'slides_only' if slides_archived(entry) else 'removed'
+                        states.append('interrupted' if state == 'error' else state)
                 for record in matching_records:
                     states.append('paused' if record.get('course_stream', {}).get('paused') else
                                   'running' if record.get('status') in {'processing', 'active'} else 'interrupted')
@@ -99,11 +107,14 @@ def lesson_import_statuses(groups, records, imports, queue_items):
             state = 'completed'
         else:
             state = pending_state({period['state'] for period in periods})
-            if completed and state in {'new', 'removed'}:
+            if completed and state in {'new', 'removed', 'slides_only'}:
                 state = 'partial'
         detail = '；'.join(f"第 {period['period']} 节：{period['label'] or '未入库'}" for period in periods)
         result[group['id']] = {'state': state, 'label': LABELS[state], 'detail': detail,
                                'completed': completed, 'total': len(periods), 'periods': periods}
+        if archived_entry := imports.get(group['id']):
+            if state == 'completed' and archived_entry.get('summary_generated'):
+                result[group['id']]['detail'] += '；课堂笔记已完成'
         if (imports.get(group['id'], {}).get('vga') or {}).get('status') == 'completed':
             result[group['id']]['vga_ready'] = True
             result[group['id']]['detail'] += '；VGA 课件 PDF 已归档'

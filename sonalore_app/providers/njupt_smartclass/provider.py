@@ -768,11 +768,12 @@ class NJUPTSmartClassProvider(CourseProvider):
         *,
         client: SmartClassClient | None = None,
         platform_lock: asyncio.Lock | None = None,
+        course_cache: dict[str, dict[str, Any]] | None = None,
     ) -> None:
         super().__init__(manifest=manifest, state_dir=state_dir or STATE_DIR)
         self.client = client or SmartClassClient(self.state_dir)
         self.platform_lock = platform_lock or asyncio.Lock()
-        self._course_cache: dict[str, dict[str, Any]] = {}
+        self._course_cache = dict(course_cache or {})
 
     def get_auth_status(self) -> AuthStatus:
         accounts = SavedAccounts(self.state_dir)
@@ -824,7 +825,8 @@ class NJUPTSmartClassProvider(CourseProvider):
         return True
 
     def list_courses(self, term: str | None = None) -> list[CourseCatalogItem]:
-        rows = self.client.courses(term=term)
+        rows = self.client.courses(term=term) if term else self.client.courses()
+        self._course_cache.clear()
         items: list[CourseCatalogItem] = []
         for row in rows:
             key = course_key(row)

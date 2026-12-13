@@ -4,19 +4,19 @@ import asyncio
 import json
 from pathlib import Path
 import re
+import shutil
 import tempfile
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI
 import httpx
 
-from sonalore_app.course_file_routes import CourseFileAPI
 from sonalore_app.course_files import CourseFiles
 from sonalore_app.parallel_media import BLOCK_BYTES, MediaStreamError, PROBE_BYTES, parallel_media
-from sonalore_app.storage import RecordingRecord
+from sonalore_app.storage import RecordingRecord, RecordingStore
 from sonalore_app.vga_emphasis import apply_emphasis
 from sonalore_app.vga_filter import filter_slides
 from sonalore_app.vga_slides import Slide
@@ -185,7 +185,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         )
         with patch(
             "sonalore_app.fast_note.generate_fast",
-            new_callable=AsyncMock,
+            autospec=True,
             return_value={"summary": "# 无字幕纯视频课程\n\n核心公式推导。", "abstract": "核心公式推导"},
         ) as fast_mock:
             result = await pipeline.run(spec, run_note_inline=True)
@@ -196,9 +196,51 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loaded.metadata["ai_note_summary"]["source"], "course_material_only")
         self.assertIn("核心公式推导", loaded.notes_path.read_text(encoding="utf-8"))
 
+    def prepare_workbench(self):
+        import app
+        from sonalore_app import smartclass_service as service
+
+        self.enterContext(patch("sonalore_app.storage.app_settings", self.settings))
+        records = RecordingStore()
+        api = app.course_file_api
+        files = CourseFiles(self.settings)
+        for obj in (api, api.vga_jobs):
+            self.enterContext(patch.object(obj, "store", files))
+            self.enterContext(patch.object(obj, "recordings", records))
+        self.enterContext(patch.object(api.vga_jobs, "jobs", {}))
+        self.enterContext(patch.object(api.vga_jobs, "root", self.private_root))
+        self.enterContext(patch.object(api.vga_jobs, "path", self.private_root / "jobs.json"))
+        self.assertIs(service.app.state.course_file_api, api)
+        self.enterContext(patch.dict(service.app.state._state, recording_store=records))
+        self.enterContext(patch.object(app, "recording_store", records))
+
+        async def convert(worker, source, output, *args, **kwargs):
+            output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, output)
+            return {}
+
+        self.convert = self.enterContext(patch("sonalore_app.course_file_routes.conversion_worker",
+                                               side_effect=convert))
+        return api
+
     async def test_vga_job_routes_support_extraction_modes_and_subtitles(self):
-        api = CourseFileAPI(self.settings, None, None, asyncio.Lock())
-        api.auto.request = MagicMock()
+        import app
+
+        api = self.prepare_workbench()
+        self.enterContext(patch.object(app.ai_preferences, "task_config", return_value={}))
+        self.enterContext(patch.object(app, "generate_recording_title", side_effect=ValueError()))
+        push = self.enterContext(patch.object(app.ideashell_auto_push, "enqueue"))
+
+        async def generate(record, config):
+            self.assertEqual(config["_note_material_coverage"], "selected_files")
+            asset, _ = api.store.get("信号与系统", record.metadata["review_material_ids"][0])
+            self.assertEqual(asset["conversion"]["status"], "completed")
+            note = {"summary": "# 核心公式推导"}
+            record.metadata["ai_note_summary"] = note
+            record.save_metadata()
+            return note
+
+        self.enterContext(patch.object(app, "build_note_summary", side_effect=generate))
         service = FastAPI()
         service.include_router(api.router)
         async with httpx.AsyncClient(
@@ -234,10 +276,137 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(done["extraction_mode"], "direct_note")
             self.assertTrue(done.get("conversion_triggered"))
             self.assertTrue(done.get("recording_id"))
-            api.auto.request.assert_called_once_with("信号与系统", done["asset_id"])
+            self.assertTrue(done["note_submitted"])
+            self.convert.assert_awaited_once()
+            await asyncio.gather(*app.background_summary_tasks.values())
             record = RecordingRecord.load(Path(done["record_directory"]))
             self.assertEqual(record.id, done["recording_id"])
             self.assertEqual(record.metadata["review_material_ids"], [done["asset_id"]])
+            self.assertEqual(record.metadata["summary_job"]["status"], "completed")
+            self.assertIn("核心公式", record.metadata["ai_note_summary"]["summary"])
+            push.assert_called_once()
+
+    async def test_direct_course_video_ocr_and_retry_only_unconfirmed_note(self):
+        from sonalore_app import course_tasks, storage, smartclass_service as service
+
+        self.prepare_workbench()
+        group = {"id": "p1", "title": "信号第一讲", "provider_id": "bilibili", "course_name": "信号与系统",
+                 "videos": [{"NewID": "p1"}]}
+        opts = {"import_mode": "video_direct_no_asr", "generate_summary": True}
+        item = {"group": group, "options": opts, "state": "queued"}
+        self.enterContext(patch.multiple(service, queue_state={"items": [item]}, imports={}, status={}, job=None,
+                                         import_completed_hooks=[],
+                                         STATE_DIR=self.private_root / "smartclass", stop_event=threading.Event(),
+                                         queue_wakeup=asyncio.Event()))
+        manifest = SimpleNamespace(video_segments=[{"source": str(self.video)}], subtitles=None, source_meta={})
+        provider = service.get_provider("bilibili")
+        resolve = self.enterContext(patch.object(provider, "resolve_media", return_value=manifest))
+        requests = []
+
+        def post(request):
+            requests.append(request)
+            self.assertEqual(request.headers.get("origin"), service.WORKBENCH)
+            return httpx.Response(503 if len(requests) == 1 else 200, json={"accepted": len(requests) == 3})
+
+        client = httpx.AsyncClient
+        with patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+                transport=httpx.MockTransport(post), **kw)):
+            await service.run_queue()
+            entry = service.imports[group["id"]]
+            self.assertEqual(item["state"], "interrupted", entry)
+            self.assertLess(entry["progress"], 100)
+            self.assertEqual(entry["phases"]["summary"]["state"], "error")
+            ident = entry["record_id"]
+            record = service.app.state.recording_store.find(ident)
+            self.assertEqual(record.metadata["review_material_ids"], [entry["vga"]["asset_id"]])
+            self.assertEqual(entry["vga"]["pages"], 3)
+            self.assertEqual(entry["vga"]["ocr"], "completed")
+            with patch.object(course_tasks, "PRIVATE_ROOT", self.private_root), \
+                    patch.object(storage, "recording_store", service.app.state.recording_store):
+                task, = course_tasks.course_tasks()
+                self.assertEqual(task["status"], "interrupted")
+                self.assertIn("retry", task["actions"])
+                self.assertLess(task["progress"], 100)
+                phases = task["course_items"][0]["phases"]
+                self.assertEqual([p["key"] for p in phases], ["download", "vga", "summary"])
+            self.video.unlink()
+            for state in ("interrupted", "completed"):
+                await service.resume_queue("p1")
+                await service.job
+                self.assertEqual(item["state"], state, entry)
+            self.assertEqual(entry["record_id"], ident)
+            self.assertEqual([req.url.path for req in requests], [f"/api/recordings/{ident}/summary-jobs"] * 3)
+            resolve.assert_called_once()
+            self.convert.assert_awaited_once()
+
+    async def test_custom_video_without_summary_and_slides_only(self):
+        from sonalore_app import smartclass_service as service
+
+        self.prepare_workbench()
+        self.enterContext(patch.multiple(service, imports={}, STATE_DIR=self.private_root,
+                                         stop_event=threading.Event()))
+        manifest = SimpleNamespace(video_segments=[{"source": str(self.video)}], subtitles=None, source_meta={})
+        provider = SimpleNamespace(resolve_media=lambda group, mode: manifest)
+        self.enterContext(patch.object(service, "get_provider", return_value=provider))
+        for mode in ("slides_only", "video_direct_no_asr"):
+            group = {"id": mode, "title": mode, "provider_id": "custom", "course_name": "信号与系统"}
+            await service.import_group(group, {"import_mode": mode, "generate_summary": False})
+            entry = service.imports[mode]
+            self.assertEqual(entry["state"], "completed")
+            self.assertEqual(entry["vga"]["pages"], 3)
+            if mode == "slides_only":
+                self.assertNotIn("record_id", entry)
+                self.convert.assert_not_called()
+            else:
+                self.convert.assert_awaited_once()
+                rec = service.app.state.recording_store.find(entry["record_id"])
+                self.assertEqual(rec.metadata["review_material_ids"], [entry["vga"]["asset_id"]])
+                self.assertFalse(rec.metadata.get("summary_job"))
+
+    async def test_slides_archive_can_upgrade_to_transcription_after_restart(self):
+        from sonalore_app import smartclass_service as service
+
+        self.prepare_workbench()
+        group = {"id": "lecture", "title": "课件", "course_name": "信号与系统", "provider_id": "bilibili", "duration": 15,
+                 "videos": [{"NewID": "bv1"}]}
+        self.enterContext(patch.multiple(
+            service, imports={}, STATE_DIR=self.private_root, status={}, job=None,
+            options={"provider_id": service.SCHOOL, "generate_summary": False, "vga_extract": False},
+            queue_state={"items": []}, provider_groups={"bilibili": {"lecture": group}},
+            queue_wakeup=asyncio.Event(), stop_event=threading.Event(), import_completed_hooks=[]))
+        manifest = SimpleNamespace(video_segments=[{"source": str(self.video)}], audio_segments=[{"video_id": "bv1"}],
+                                   subtitles=None, source_meta={})
+        resolve = self.enterContext(patch.object(service.get_provider("bilibili"), "resolve_media", return_value=manifest))
+        selection = service.Selection(ids=["lecture"], provider_id="bilibili", import_mode="slides_only")
+        self.assertTrue((await service.start_import(selection))["started"])
+        await service.job
+        service.imports = service.read_json(self.private_root / "imports.json", {})
+        service.queue_state = service.read_json(self.private_root / "queue.json", {})
+        service.imports["lecture"].pop("import_mode")  # previously saved entries
+        state = (await service.import_statuses([group]))["lecture"]
+        self.assertEqual(state["state"], "slides_only")
+        self.assertTrue(state["vga_ready"])
+        self.assertTrue((await service.start_import(selection))["already_queued"])
+        selection.import_mode = "audio_asr_plus_vga"
+        def workbench(request):
+            if request.url.path == "/api/library":
+                return httpx.Response(200, json={"records": []})
+            self.assertEqual(request.url.path, "/api/course-streams")
+            self.assertEqual(json.loads(request.content)["sources"], manifest.audio_segments)
+            return httpx.Response(200, json={"status": "completed", "id": "asr-record", "directory": str(self.private_root)})
+
+        client = httpx.AsyncClient
+        self.enterContext(patch.object(httpx, "AsyncClient", side_effect=lambda **kw: client(
+            transport=httpx.MockTransport(workbench), **kw)))
+        added = await service.start_import(selection)
+        self.assertEqual(added["added"], ["lecture"])
+        self.assertTrue((await service.start_import(selection))["already_queued"])
+        await service.job
+        item, = service.queue_state["items"]
+        self.assertEqual(item["options"]["import_mode"], "audio_asr_plus_vga")
+        self.assertEqual(item["state"], "completed", service.imports["lecture"])
+        self.assertEqual(service.imports["lecture"]["record_id"], "asr-record")
+        self.assertEqual(resolve.call_args.kwargs["mode"], "audio_asr_plus_vga")
 
 
 if __name__ == "__main__":

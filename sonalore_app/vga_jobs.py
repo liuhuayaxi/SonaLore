@@ -34,11 +34,10 @@ def validate_video(path):
 
 
 class VGAJobs:
-    def __init__(self, store, lock, tasks, root=None, *, recordings=None, auto=None,
+    def __init__(self, store, lock, tasks, root=None, *, recordings=None,
                  start_conversion=None, note_callback=None):
         self.store, self.lock, self.tasks = store, lock, tasks
         self.recordings = recordings
-        self.auto = auto
         self.start_conversion = start_conversion
         self.note_callback = note_callback
         self.root = Path(root) if root is not None else PRIVATE_ROOT / 'vga-slides'
@@ -230,23 +229,36 @@ class VGAJobs:
                             )
                             manifest['recording_id'] = record.id
                             job.update(recording_id=record.id, record_directory=str(record.directory))
-                            if self.note_callback is not None:
-                                res = self.note_callback(record, item['id'], spec)
-                                if asyncio.iscoroutine(res):
-                                    await res
-                        job.update(status='completed', progress=100, stage='课件已保存，可用于笔记与复习',
-                                   asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
+                        job.update(asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         try:
                             atomic_json(self.root / (item['id'] + '.json'), manifest)
                         except OSError:
                             logging.exception('Cannot save VGA timestamp manifest')
-                if job.get('status') == 'completed' and job.get('extraction_mode') in ('slides_ocr_pdf', 'direct_note'):
-                    if self.auto is not None:
-                        self.auto.request(job['category'], job['asset_id'])
-                        job['conversion_triggered'] = True
-                    elif self.start_conversion is not None:
-                        await self.start_conversion(job['category'], job['asset_id'])
-                        job['conversion_triggered'] = True
+                if stop.is_set():
+                    return
+                stage = '课件已保存，可用于笔记与复习'
+                # start_conversion acquires the same store lock as the PDF import.
+                if extraction_mode in ('slides_ocr_pdf', 'direct_note'):
+                    if self.start_conversion is None:
+                        raise ValueError('课件已保存，MinerU 转换服务不可用')
+                    job.update(progress=98, stage='课件已保存，等待 MinerU 识别')
+                    self.save()
+                    await self.start_conversion(job['category'], job['asset_id'])
+                    job['conversion_triggered'] = True
+                    if stop.is_set():
+                        job.update(status='cancelled', stage='已取消后续步骤，课件已保存')
+                        return
+                if extraction_mode == 'direct_note':
+                    if self.note_callback is None:
+                        raise ValueError('课件已保存，笔记服务不可用')
+                    job.update(progress=99, stage='正在提交图文笔记任务')
+                    self.save()
+                    res = self.note_callback(record, item['id'], spec)
+                    if asyncio.iscoroutine(res):
+                        await res
+                    job['note_submitted'] = True
+                    stage = '课件已识别，图文笔记已提交到任务中心'
+                job.update(status='completed', progress=100, stage=stage)
         except asyncio.CancelledError:
             stop.set()
             if worker is not None:
@@ -258,6 +270,7 @@ class VGAJobs:
                 job.update(status='cancelled', stage='已取消，未导入课件')
             else:
                 logging.exception('VGA extraction failed')
-                job.update(status='failed', stage='VGA 提取失败', error=str(exc))
+                stage = '课件已保存，后续处理失败' if job.get('asset_id') else 'VGA 提取失败'
+                job.update(status='failed', stage=stage, error=str(exc))
         finally:
             self.save()
