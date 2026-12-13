@@ -692,7 +692,7 @@ class CustomSourceProvider(CourseProvider):
 
         probed_duration = 0.0
         if self._http_client is None and self._transport is None:
-            probed_duration = self._probe_media_duration(query, self.build_headers())
+            probed_duration = self._probe_media_duration(query, self.build_headers(include_cookie=False))
         return [
             self._build_lesson_group(
                 origin_query=query,
