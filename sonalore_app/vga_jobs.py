@@ -242,6 +242,8 @@ class VGAJobs:
                             logging.exception('Cannot save VGA timestamp manifest')
                 if job.get('status') == 'completed' and job.get('extraction_mode') in ('slides_ocr_pdf', 'direct_note'):
                     if self.auto is not None:
+                        if hasattr(self.auto, 'seen') and isinstance(self.auto.seen, set):
+                            self.auto.seen.discard((job['category'], job['asset_id']))
                         self.auto.request(job['category'], job['asset_id'])
                         if not self.auto.enabled() and self.start_conversion is not None:
                             from .courseware_auto import env_disabled
