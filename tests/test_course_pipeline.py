@@ -557,6 +557,32 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(service.imports['A']['state'], 'completed')
         self.assertTrue(service.imports['A']['summary_generated'])
 
+    async def test_slides_interruption_logs_stack_without_request_data(self):
+        group = {**self.groups['A'], 'provider_id': 'bilibili', 'course_name': '向量'}
+        item = {'group': group, 'state': 'queued', 'options': {'import_mode': 'slides_only'}}
+        service.queue_state['items'] = [item]
+
+        def fail_resolve(*args, **kwargs):
+            request = httpx.Request('GET', 'https://media.invalid/lecture?token=test-query',
+                                    headers={'Cookie': 'test-cookie', 'Authorization': 'Bearer test-auth'})
+            try:
+                raise ValueError(str(request.url))
+            except ValueError as exc:
+                raise httpx.ReadError(f'Cookie: {request.headers["cookie"]} Authorization: test-auth', request=request) from exc
+
+        files = SimpleNamespace(store=SimpleNamespace(settings=SimpleNamespace(categories=['向量'])))
+        with patch.object(service.app.state, 'course_file_api', files, create=True), \
+                patch.object(service.get_provider('bilibili'), 'resolve_media', fail_resolve), \
+                self.assertLogs(service.__name__, level='WARNING') as logs:
+            await service.run_queue()
+        self.assertEqual(item['state'], 'interrupted')
+        self.assertIn('网络或本机服务中断', service.imports['A']['message'])
+        output = '\n'.join(logs.output)
+        self.assertIn('ReadError', output)
+        self.assertIn('extract_group_video', output)
+        self.assertRegex(output, r'test_course_pipeline\.py:\d+ in fail_resolve')
+        self.assertNotRegex(output, r'(?i)cookie|authorization|media\.invalid|test-query|test-auth')
+
     async def test_failed_task_does_not_retry_forever_and_can_be_appended_again(self):
         started, release = [], asyncio.Event()
 
