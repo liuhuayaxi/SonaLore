@@ -242,3 +242,19 @@ test('mergeProviders respects backend ordering, disabled built-ins, and empty li
   const empty = env.api.mergeProviders([]);
   assert.deepEqual(Array.from(empty), []);
 });
+
+test('custom catalog provider sends provider_id on status, lessons and connect', async () => {
+  const env = environment();
+  env.api.mergeProviders([
+    {id: 'njupt_smartclass', name: '南邮', short_label: '南邮', kind: 'catalog'},
+    {id: 'demo_uni', name: '示范大学', short_label: '示范', kind: 'catalog'},
+  ]);
+  env.api.selectProvider('demo_uni', {preserveLessons: true});
+  env.requests.length = 0;
+  await env.api.refresh();
+  assert.ok(env.requests.some(r => r.url.includes('/api/status?') && r.url.includes('provider_id=demo_uni')));
+  env.requests.length = 0;
+  env.element('courses').value = 'demo:c1';
+  await env.api.loadLessons();
+  assert.ok(env.requests.some(r => r.url.includes('/api/lessons?') && r.url.includes('provider_id=demo_uni')));
+});

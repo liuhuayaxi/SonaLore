@@ -366,7 +366,9 @@ async function loadLessons() {
   $('lessonsStatus').hidden = false;
   updateSelection(); notice();
   try {
-    const response = await fetch('/api/lessons?course=' + encodeURIComponent(key),
+    const lp = new URLSearchParams({course: key});
+    if (activeProviderId && activeProviderId !== 'njupt_smartclass') lp.set('provider_id', activeProviderId);
+    const response = await fetch('/api/lessons?' + lp.toString(),
       {signal: globalThis.AbortSignal?.timeout?.(35000)});
     const result = await response.json();
     if (serial !== loadSerial) return;
@@ -628,7 +630,11 @@ async function refresh() {
   refreshInFlight = (async () => {
     try {
       const course = $('courses').value;
-      const r = await fetch('/api/status' + (course ? '?course=' + encodeURIComponent(course) : ''),
+      const sp = new URLSearchParams();
+      if (course) sp.set('course', course);
+      if (activeProviderId && activeProviderId !== 'njupt_smartclass') sp.set('provider_id', activeProviderId);
+      const qs = sp.toString();
+      const r = await fetch('/api/status' + (qs ? '?' + qs : ''),
         {cache: 'no-store', signal: globalThis.AbortSignal?.timeout?.(15000)}), s = await r.json();
       if (!r.ok) throw Error('无法读取课程状态');
       if (course !== $('courses').value) { refreshQueued = true; return; }
@@ -681,8 +687,10 @@ $('login').addEventListener('submit', async e => {
   autoSessionPaused = false;
   e.preventDefault(); notice();
   try {
-    await post('/api/connect', {username:$('username').value,password:$('password').value,save:$('save').checked,
-      replay_only:!!pendingReplayURL()});
+    const connectPayload = {username:$('username').value,password:$('password').value,save:$('save').checked,
+      replay_only:!!pendingReplayURL()};
+    if (activeProviderId && activeProviderId !== 'njupt_smartclass') connectPayload.provider_id = activeProviderId;
+    await post('/api/connect', connectPayload);
     replayLoginSubmitted = true;
     loginTarget = $('username').value.trim();
     $('password').value = ''; await refresh();
