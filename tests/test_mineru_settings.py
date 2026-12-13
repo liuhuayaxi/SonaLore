@@ -199,5 +199,50 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(item['conversion']['mineru_settings'], new)
             api.run_conversion.assert_awaited_once()
 
+    def test_office_conversion_uses_short_temp_profile_and_backup_excludes_convert_dirs(self):
+        from sonalore_app import course_file_conversion as cfc
+        from sonalore_app.library_backup import BackupSource, inventory
+        from sonalore_app.media_retention import disposable_name
+
+        self.assertTrue(disposable_name('.convert-g4z68_9r'))
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            stale = root / 'PDF' / '.convert-leftover' / 'office-profile' / 'lu.tmp'
+            stale.parent.mkdir(parents=True)
+            stale.write_bytes(b'tmp')
+            keep = root / 'PDF' / 'slides(AI).pdf'
+            keep.write_bytes(b'%PDF-1.4')
+            names = [name for _, name, _ in inventory([BackupSource(root, '资料库')])]
+            self.assertIn('资料库/PDF/slides(AI).pdf', names)
+            self.assertFalse(any('.convert-' in name for name in names))
+
+            source = root / 'deck.pptx'
+            source.write_bytes(b'pptx')
+            dest = root / 'PDF' / 'deck(AI).pdf'
+            seen_cmds = []
+
+            def fake_run(cmd, _log, **_kwargs):
+                seen_cmds.append(cmd)
+                outdir = Path(cmd[cmd.index('--outdir') + 1])
+                (outdir / 'deck.pdf').write_bytes(b'%PDF-1.4')
+
+            def fake_ai(base, **_kwargs):
+                out = base.with_name('deck(AI).pdf')
+                out.write_bytes(b'%PDF-ai')
+                return out
+
+            with patch.object(cfc, 'find_mineru_binary', return_value=Path('/bin/mineru')), \
+                 patch.object(cfc, 'office_binary', return_value='/bin/soffice'), \
+                 patch.object(cfc, '_run_checked', side_effect=fake_run), \
+                 patch.object(cfc, 'convert_pdf_to_ai', side_effect=fake_ai), \
+                 patch.object(cfc, 'pdf_operation', side_effect=lambda op, **kw: 1 if op == 'validate' else {'pages': 1, 'text_chars': 10, 'uncertain_pages': []}):
+                result = cfc.convert(source, dest)
+            self.assertEqual(result['pages'], 1)
+            self.assertTrue(dest.is_file())
+            self.assertEqual(len(seen_cmds), 1)
+            profile_arg = next(a for a in seen_cmds[0] if a.startswith('-env:UserInstallation='))
+            self.assertNotIn(str(dest.parent), profile_arg)
+            self.assertIn('sl-lo-', profile_arg)
+
 
 if __name__ == '__main__': unittest.main()

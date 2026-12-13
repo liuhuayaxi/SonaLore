@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import wave
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 import numpy as np
@@ -257,7 +257,12 @@ class PluggableAsrProvidersTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("custom-secret-xyz987", str(ctx.exception))
 
         asr_providers.save_asr_settings({"provider": "custom_api", "fallback_to_local": True})
-        manager._transcribe_local = AsyncMock(return_value=("本机回退转写结果", "Chinese", 0.15))
+        manager = ModelManager(Path(self._tmp.name))
+        worker = Mock()
+        worker.is_alive.return_value = True
+        manager._start_worker_sync = Mock(side_effect=lambda: setattr(manager, "worker", worker))
+        manager._infer_sync = Mock(return_value=("本机回退转写结果", "Chinese"))
+        self.addCleanup(manager.cancel_unload)
         events = []
         fallback_metrics: dict = {}
         text, lang, _ = await manager.transcribe(
@@ -269,6 +274,8 @@ class PluggableAsrProvidersTests(unittest.IsolatedAsyncioTestCase):
             transport=httpx.MockTransport(failing_handler),
         )
         self.assertEqual(text, "本机回退转写结果")
+        manager._start_worker_sync.assert_called_once()
+        manager._infer_sync.assert_called_once()
         self.assertTrue(fallback_metrics["fallback"])
         self.assertEqual(fallback_metrics["provider"], "local")
         self.assertEqual(fallback_metrics["primary_provider"], "custom_api")

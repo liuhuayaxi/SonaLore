@@ -15,8 +15,8 @@ from fastapi import Body, HTTPException, Request
 from .durable import atomic_json
 from .paths import PRIVATE_ROOT
 from .request_security import validate_local_input_path
-from .storage import safe_component
-from .video_pipeline import EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput, create_or_update_direct_video_record
+from .video_pipeline import (EXTRACTION_MODES, VideoContentJobSpec, VideoSegmentInput,
+                             create_or_update_direct_video_record, video_path_component)
 
 
 ACTIVE = {'queued', 'running', 'stopping'}
@@ -34,11 +34,10 @@ def validate_video(path):
 
 
 class VGAJobs:
-    def __init__(self, store, lock, tasks, root=None, *, recordings=None, auto=None,
+    def __init__(self, store, lock, tasks, root=None, *, recordings=None,
                  start_conversion=None, note_callback=None):
         self.store, self.lock, self.tasks = store, lock, tasks
         self.recordings = recordings
-        self.auto = auto
         self.start_conversion = start_conversion
         self.note_callback = note_callback
         self.root = Path(root) if root is not None else PRIVATE_ROOT / 'vga-slides'
@@ -93,7 +92,7 @@ class VGAJobs:
                 async with self.lock:
                     if any(job['status'] in ACTIVE for job in self.jobs.values()):
                         raise HTTPException(409, '已有 VGA 提取任务，请等待完成或取消后再开始')
-                    name = safe_component(str(payload.get('display_name') or path.stem), '录屏')
+                    name = video_path_component(str(payload.get('display_name') or path.stem), '录屏')
                     job = {'id': uuid.uuid4().hex, 'category': category, 'video_path': str(path),
                            'title': name, 'name': name + '(VGA课件).pdf',
                            'status': 'queued', 'progress': 0,
@@ -233,45 +232,42 @@ class VGAJobs:
                             )
                             manifest['recording_id'] = record.id
                             job.update(recording_id=record.id, record_directory=str(record.directory))
-                            direct_note_args = (record, item['id'], spec)
-                        job.update(status='completed', progress=100, stage='课件已保存，可用于笔记与复习',
-                                   asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
+                        job.update(asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         try:
                             atomic_json(self.root / (item['id'] + '.json'), manifest)
                         except OSError:
                             logging.exception('Cannot save VGA timestamp manifest')
-                if job.get('status') == 'completed' and job.get('extraction_mode') in ('slides_ocr_pdf', 'direct_note'):
-                    if self.auto is not None:
-                        if hasattr(self.auto, 'seen') and isinstance(self.auto.seen, set):
-                            self.auto.seen.discard((job['category'], job['asset_id']))
-                        self.auto.request(job['category'], job['asset_id'])
-                        if not self.auto.enabled() and self.start_conversion is not None:
-                            from .courseware_auto import env_disabled
-                            if not env_disabled():
-                                await self.start_conversion(job['category'], job['asset_id'])
-                        job['conversion_triggered'] = True
-                    elif self.start_conversion is not None:
-                        await self.start_conversion(job['category'], job['asset_id'])
-                        job['conversion_triggered'] = True
-                if job.get('status') == 'completed' and direct_note_args is not None:
-                    if self.note_callback is not None:
-                        try:
-                            res = self.note_callback(*direct_note_args)
-                            if asyncio.iscoroutine(res):
-                                await res
-                            job['note_job_submitted'] = True
-                            job['stage'] = '课件已保存，图文笔记任务已提交到后台'
-                        except Exception as exc:
-                            logging.exception('Direct video note submission failed')
-                            job.update(
-                                status='failed',
-                                note_job_submitted=False,
-                                note_error=str(exc),
-                                error=str(exc),
-                                stage=f'课件与课堂记录已保存，但笔记任务提交失败：{exc}',
-                            )
-                    else:
+                if stop.is_set():
+                    return
+                stage = '课件已保存，可用于笔记与复习'
+                # start_conversion acquires the same store lock as the PDF import.
+                if extraction_mode in ('slides_ocr_pdf', 'direct_note'):
+                    if self.start_conversion is None:
+                        raise ValueError('课件已保存，MinerU 转换服务不可用')
+                    job.update(progress=98, stage='课件已保存，等待 MinerU 识别')
+                    self.save()
+                    await self.start_conversion(job['category'], job['asset_id'], stop=stop)
+                    job['conversion_triggered'] = True
+                    if stop.is_set():
+                        job.update(status='cancelled', stage='已取消后续步骤，课件已保存')
+                        return
+                if extraction_mode == 'direct_note':
+                    if self.note_callback is None:
+                        raise ValueError('课件已保存，笔记服务不可用')
+                    job.update(progress=99, stage='正在提交图文笔记任务')
+                    self.save()
+                    try:
+                        res = self.note_callback(record, item['id'], spec)
+                        if asyncio.iscoroutine(res):
+                            await res
+                    except Exception as exc:
                         job['note_job_submitted'] = False
+                        job['note_error'] = str(exc)
+                        raise
+                    job['note_submitted'] = True
+                    job['note_job_submitted'] = True
+                    stage = '课件已识别，图文笔记已提交到任务中心'
+                job.update(status='completed', progress=100, stage=stage)
         except asyncio.CancelledError:
             stop.set()
             if worker is not None:
@@ -283,6 +279,7 @@ class VGAJobs:
                 job.update(status='cancelled', stage='已取消，未导入课件')
             else:
                 logging.exception('VGA extraction failed')
-                job.update(status='failed', stage='VGA 提取失败', error=str(exc))
+                stage = '课件已保存，后续处理失败' if job.get('asset_id') else 'VGA 提取失败'
+                job.update(status='failed', stage=stage, error=str(exc))
         finally:
             self.save()
