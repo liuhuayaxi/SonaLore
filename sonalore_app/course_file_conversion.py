@@ -21,6 +21,7 @@ IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 SUPPORTED = OFFICE | TEXT | IMAGES | {".pdf"}
 ROOT = Path(__file__).resolve().parent.parent
 ENGINE = "mineru-4-v1"
+WINDOWS = os.name == "nt"
 _RETRYABLE_FILE_ERRNOS = {11, getattr(errno, "EDEADLK", 35), getattr(errno, "EAGAIN", 11)}
 
 
@@ -38,8 +39,13 @@ def _copy_file_retry(source: Path, destination: Path) -> None:
 
 def office_binary():
     app_binary = Path("Applications/LibreOffice.app/Contents/MacOS/soffice")
-    candidates = [os.getenv("SONALORE_SOFFICE"), shutil.which("soffice"),
+    candidates = [os.getenv("SONALORE_SOFFICE"), shutil.which("soffice"), shutil.which("soffice.exe"),
                   Path.home() / app_binary, Path("/") / app_binary]
+    if WINDOWS:
+        for root in (os.getenv("ProgramFiles"), os.getenv("ProgramFiles(x86)"),
+                     r"C:\Program Files", r"C:\Program Files (x86)"):
+            if root:
+                candidates.append(Path(root) / "LibreOffice" / "program" / "soffice.exe")
     return next((str(Path(p).expanduser()) for p in candidates if p and Path(p).expanduser().is_file() and os.access(Path(p).expanduser(), os.X_OK)), None)
 
 

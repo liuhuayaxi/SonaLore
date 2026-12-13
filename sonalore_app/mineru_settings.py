@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import json
+import os
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 from .durable import atomic_json
@@ -63,13 +67,96 @@ class MinerUSettings:
         return settings
 
 
+def _uv_tool_mineru_roots() -> list[Path]:
+    roots: list[Path] = []
+    seen: set[Path] = set()
+
+    def add(path: Path | None) -> None:
+        if path and path not in seen:
+            seen.add(path)
+            roots.append(path)
+
+    env_dir = os.getenv("UV_TOOL_DIR", "").strip()
+    if env_dir:
+        add(Path(env_dir).expanduser() / "mineru")
+    for env_name in ("APPDATA", "LOCALAPPDATA"):
+        base = os.getenv(env_name, "").strip()
+        if base:
+            add(Path(base) / "uv" / "tools" / "mineru")
+    add(Path.home() / "AppData" / "Roaming" / "uv" / "tools" / "mineru")
+    add(Path.home() / "AppData" / "Local" / "uv" / "tools" / "mineru")
+    add(Path.home() / ".local" / "share" / "uv" / "tools" / "mineru")
+    uv_bin = shutil.which("uv")
+    if uv_bin:
+        try:
+            proc = subprocess.run(
+                [uv_bin, "tool", "dir"],
+                capture_output=True, text=True, timeout=5, check=False,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                add(Path(proc.stdout.strip().splitlines()[0]) / "mineru")
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return roots
+
+
+def find_mineru_python(binary: Path) -> Path | None:
+    resolved = Path(binary).resolve()
+    # 1. POSIX script shebang (read as bytes so Windows PE .exe never raises UnicodeDecodeError).
+    if resolved.suffix.lower() not in {".exe", ".cmd", ".bat"}:
+        try:
+            with resolved.open("rb") as handle:
+                first_line = handle.readline(512)
+            if first_line.startswith(b"#!"):
+                candidate = Path(first_line[2:].decode("utf-8", errors="ignore").strip())
+                if candidate.is_file():
+                    return candidate
+        except OSError:
+            pass
+    # 2. Sibling interpreter inside the same venv (Scripts/python.exe or bin/python).
+    for name in ("python.exe", "python3", "python"):
+        sibling = resolved.parent / name
+        if sibling.is_file():
+            return sibling
+    # 3. Windows / cross-platform uv tool venv (`uv tool install mineru==4.0.10`).
+    for root in _uv_tool_mineru_roots():
+        for rel in (Path("Scripts") / "python.exe", Path("bin") / "python3", Path("bin") / "python"):
+            candidate = root / rel
+            if candidate.is_file():
+                return candidate
+    return None
+
+
+def _dist_info_versions(environment: Path) -> list[str]:
+    found: list[str] = []
+    for pattern in ("lib/python*/site-packages/mineru-*.dist-info", "Lib/site-packages/mineru-*.dist-info"):
+        for entry in environment.glob(pattern):
+            found.append(entry.name.removeprefix("mineru-").removesuffix(".dist-info"))
+    return found
+
+
 def runtime_info(binary: Path | None):
     if binary is None:
         return {"available": False, "version": "", "compatible": False, "path": ""}
-    environment = binary.resolve().parent.parent
-    versions = [p.name.removeprefix("mineru-").removesuffix(".dist-info")
-                for p in environment.glob("lib/python*/site-packages/mineru-*.dist-info")]
-    version = versions[0] if len(versions) == 1 else ""
+    resolved = Path(binary).resolve()
+    versions = _dist_info_versions(resolved.parent.parent)
+    if not versions:
+        python_bin = find_mineru_python(resolved)
+        if python_bin is not None:
+            versions = _dist_info_versions(python_bin.resolve().parent.parent)
+    version = versions[0] if len(set(versions)) == 1 else ""
+    if not version:
+        try:
+            proc = subprocess.run(
+                [str(resolved), "--version"],
+                capture_output=True, text=True, timeout=10, check=False,
+            )
+            output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            match = re.search(r"(\d+\.\d+(?:\.\d+)*)", output)
+            if match:
+                version = match.group(1)
+        except (OSError, subprocess.SubprocessError):
+            version = ""
     return {"available": True, "version": version, "compatible": version.startswith("4."),
             "path": str(binary)}
 
