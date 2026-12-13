@@ -473,7 +473,10 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
     async def test_slides_upgrade_retries_binding_without_repeating_asr_or_extraction(self):
         await self.check_slides_upgrade(fail_binding=True)
 
-    async def check_slides_upgrade(self, fail_binding=False):
+    async def test_slides_upgrade_follows_renamed_course_without_recreating_old_folder(self):
+        await self.check_slides_upgrade(rename=True)
+
+    async def check_slides_upgrade(self, fail_binding=False, rename=False):
         from sonalore_app import course_tasks, storage, smartclass_service as service
         from sonalore_app.course_stream import CourseStreamManager, course_stream_router
 
@@ -526,6 +529,13 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         _, pdf = api.store.file(category, asset)
         self.assertTrue(pdf.is_file())
         self.video.unlink()
+        if rename:
+            from sonalore_app.categories import change_category
+            original = category
+            category = "线性代数选修课"
+            change_category(self.settings, records, original, category)
+            self.assertTrue(api.store.file(category, asset)[1].is_file())
+            manifest.video_segments = []
         service.imports = service.read_json(service.STATE_DIR / "imports.json", {})
         selection.import_mode = "audio_asr_plus_vga"
         if fail_binding:
@@ -558,6 +568,9 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             await service.start_import(selection)
         await service.job
         entry = service.imports["lecture"]
+        if rename:
+            self.assertNotIn(original, self.settings.categories)
+            self.assertFalse((self.settings.storage_root / original).exists())
         self.assertEqual(entry["state"], "completed", entry)
         record = records.find(entry["record_id"])
         self.assertEqual(entry["category"], category)

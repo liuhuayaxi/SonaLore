@@ -1635,6 +1635,25 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
     save_imports()
 
 
+def archived_slide_category(original, asset_id, requested):
+    """A course rename moves its PDF without changing the asset ID."""
+    from .video_pipeline import video_path_component
+
+    if requested and video_path_component(requested, "未分类") != original:
+        return None
+    api = getattr(app.state, "course_file_api", None)
+    if not api or original in api.store.settings.categories:
+        return original
+    for category in list(api.store.settings.categories):
+        try:
+            _, pdf = api.store.file(category, asset_id, "original")
+        except (OSError, ValueError):
+            continue
+        if pdf.suffix.lower() == ".pdf":
+            return category
+    return original
+
+
 async def import_group(group: dict, run_options: dict | None = None):
     options = run_options if run_options is not None else globals()["options"]
     provider_id = str(options.get("provider_id") or group.get("provider_id") or "njupt_smartclass")
@@ -1683,9 +1702,13 @@ async def import_group(group: dict, run_options: dict | None = None):
             entry.update(state="completed", message="课次已经归档，已跳过重复处理", progress=100)
             save_imports()
             return
-        slide_category = entry.get("category") if (entry.get("vga") or {}).get("from_slides") else None
-        category = category_for(options.get("category") or slide_category or group["course_name"],
-                                library.get("category_profiles", {}))
+        target = options.get("category")
+        category = (record or {}).get("category")
+        vga = entry.get("vga") or {}
+        if not category and vga.get("from_slides") and vga.get("asset_id") and entry.get("category"):
+            category = await asyncio.to_thread(archived_slide_category, entry["category"], vga["asset_id"], target)
+        if not category:
+            category = category_for(target or group["course_name"], library.get("category_profiles", {}))
         entry["category"] = category
         profile = library.get("category_profiles", {}).get(category, {})
         config = {"title": group["title"], "category": category, "language": "", "translation": "off",
