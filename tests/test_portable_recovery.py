@@ -17,6 +17,7 @@ import zipfile
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sonalore_app import database, paths, portable, recovery_api, recovery_start as offline, restore, storage
+from sonalore_app import library_backup, note_library
 from sonalore_app.library_backup import BackupManager, BackupSource, build_backup
 from sonalore_app.platform_support import exclusive_lock
 
@@ -121,10 +122,18 @@ print(json.dumps([s.library_id, str(s.storage_root), paths.ACTIVE_PROFILE, r.met
         self.assertEqual(self.db.integrity(), database.SCHEMA_VERSION)
 
     def test_zip_restore_and_switch_back_across_processes(self):
-        self.backup()
+        with patch.multiple(library_backup, ROOT=self.root, PRIVATE_ROOT=self.private, SETTINGS_PATH=self.settings), \
+             patch.multiple(storage, app_settings=self.config, LEGACY_RECORDINGS_DIR=self.data / "legacy"), \
+             patch.object(note_library, "NOTE_STATE_PATH", self.private / "note-library.json"):
+            recordings = storage.RecordingStore()
+            notes = note_library.NoteLibrary(self.config, recordings)
+            (self.library / ".knowledge.db-journal").write_bytes(b"derived")
+            sources = library_backup.backup_sources(self.config, recordings, notes)
+            build_backup(sources, self.archive, lambda **kw: None)
         self.assertTrue(restore.inspect_zip(self.archive)["credentials"])
         ident = restore.restore_zip(self.archive, self.private)
         target = offline.profile_root(self.private, ident)
+        self.assertFalse((target / "library/.knowledge.db-journal").exists())
         self.assertFalse((target / "private/ai-provider-secrets.json").exists())
         self.assertTrue((target / "inactive/private/ai-provider-secrets.json").is_file())
         offline.queue(self.private, "profile", ident)
