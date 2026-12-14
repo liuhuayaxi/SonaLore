@@ -25,9 +25,14 @@ class FakeWebDAV:
         self.mkcols = []
         self.propfinds = []
         self.corrupt_size = False
+        self.corrupt_body = False
+        self.deny_read = False
+        self.redirect_read = ""
         self.expected_auth = "Basic " + base64.b64encode(b"alice@example.com:nutstore-app-secret-999").decode("ascii")
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
+        if req.url.host == "files.example.org":
+            raise AssertionError("unexpected cross-origin request")
         if req.headers.get("Authorization") != self.expected_auth:
             return httpx.Response(401)
         decoded_path = unquote(req.url.path)
@@ -41,10 +46,16 @@ class FakeWebDAV:
         if req.method == "PUT":
             self.puts += 1
             self.files[decoded_path] = {
-                "data": bytes(req.content),
+                "data": b"!" * len(req.content) if self.corrupt_body else bytes(req.content),
                 "reported_size": len(req.content) + (99 if self.corrupt_size else 0),
             }
             return httpx.Response(201)
+        if req.method == "GET":
+            if self.deny_read:
+                return httpx.Response(403)
+            if self.redirect_read and not req.url.query:
+                return httpx.Response(302, headers={"Location": self.redirect_read})
+            return httpx.Response(200, content=self.files[decoded_path]["data"])
         if req.method == "PROPFIND":
             self.propfinds.append((decoded_path, req.headers.get("Depth")))
             if decoded_path.rstrip("/") in self.dirs:
@@ -74,7 +85,8 @@ class FakeS3:
         self.puts = 0
         self.heads = 0
         self.lists = 0
-        self.corrupt_etag = False
+        self.corrupt_body = False
+        self.etag_override = None
         self.requests = []
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
@@ -98,25 +110,26 @@ class FakeS3:
             actual_sha = hashlib.sha256(req.content).hexdigest()
             assert content_sha == actual_sha, (content_sha, actual_sha)
             self.puts += 1
-            md5_hex = "deadbeef" if self.corrupt_etag else hashlib.md5(req.content).hexdigest()
+            data = b"!" * len(req.content) if self.corrupt_body else bytes(req.content)
+            md5_hex = hashlib.md5(data).hexdigest()
             self.objects[decoded_path] = {
-                "data": bytes(req.content),
+                "data": data,
                 "md5": md5_hex,
                 "sha256": actual_sha,
             }
             return httpx.Response(200, headers={"ETag": f'"{md5_hex}"'})
+        if req.method == "GET":
+            return httpx.Response(200, content=self.objects[decoded_path]["data"])
         if req.method == "HEAD":
             self.heads += 1
             obj = self.objects.get(decoded_path)
             if not obj:
                 return httpx.Response(404)
-            return httpx.Response(
-                200,
-                headers={
-                    "Content-Length": str(len(obj["data"])),
-                    "ETag": f'"{obj["md5"]}"',
-                },
-            )
+            headers = {"Content-Length": str(len(obj["data"]))}
+            etag = obj["md5"] if self.etag_override is None else self.etag_override
+            if etag:
+                headers["ETag"] = f'"{etag}"'
+            return httpx.Response(200, headers=headers)
         raise AssertionError(f"Unexpected S3 request: {req.method} {req.url}")
 
 
@@ -156,6 +169,75 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         self.manager.start(sample=sample)
         await self.manager.task
         return self.manager.public()["job"]
+
+    async def test_switching_directory_clears_status_via_api_and_persists_across_restart(self):
+        self.make_manager()
+        self.file("光学/课件.pdf")
+        first, second = self.root / "盘A", self.root / "盘B"
+        second.mkdir()
+        app = FastAPI()
+        app.include_router(drive_backup_router(self.manager))
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                    headers={"X-SonaLore-Client": "drive-backup"}) as client:
+            async def configure(path):
+                response = await client.post("/api/library/drive/configure", json={
+                    "backend": "local_dir", "local_dir": {"target_dir": str(path)},
+                })
+                self.assertEqual(response.status_code, 200)
+                return response.json()
+
+            await configure(first)
+            await client.post("/api/library/drive/start")
+            await self.manager.task
+            unchanged = await configure(first)
+            self.assertTrue(unchanged["last_success"])
+            self.assertEqual(unchanged["job"]["status"], "completed")
+            changed = await configure(second)
+            self.assertIsNone(changed["last_success"])
+            self.assertIsNone(changed["job"])
+            self.assertFalse(list(second.iterdir()))
+        await self.manager.close()
+        self.make_manager()
+        self.assertIsNone(self.manager.public()["job"])
+        self.assertIsNone(self.manager.public()["backends"]["local_dir"]["last_success"])
+        self.assertEqual(self.manager.state["backends"]["local_dir"]["files"], {})
+        self.assertEqual((await self.run_job())["uploaded"], 1)
+        self.manager.configure({"backend": "webdav"})
+        self.assertIsNone(self.manager.public()["job"])
+        self.assertIsNone(self.manager.public()["last_success"])
+        self.manager.configure({"backend": "local_dir"})
+        self.assertTrue(self.manager.public()["last_success"])
+        await self.manager.disconnect()
+        self.assertIsNone(self.manager.public()["last_success"])
+        self.assertIsNone(self.manager.public()["job"])
+        self.assertTrue((second / "资料库/光学/课件.pdf").is_file())
+
+    async def test_cloud_status_follows_account_and_location_but_survives_secret_rotation(self):
+        self.file("光学/课件.pdf")
+        cases = [
+            ("webdav", FakeWebDAV(), {
+                "url": "https://example.org/dav", "username": "alice@example.com",
+                "password": "nutstore-app-secret-999",
+            }, {"password": "rotated"}, {"root_path": "新目录", "username": "bob"}),
+            ("s3", FakeS3(), {
+                "endpoint": "https://example.org", "bucket": "backup",
+                "access_key_id": "AKIAIOSFODNN7EXAMPLE", "secret_access_key": "synthetic",
+            }, {"secret_access_key": "rotated"}, {"bucket": "other", "prefix": "new", "access_key_id": "new"}),
+        ]
+        for backend, fake, config, rotation, changes in cases:
+            self.make_manager(httpx.MockTransport(fake))
+            for key, value in changes.items():
+                with self.subTest(backend=backend, field=key):
+                    self.manager.configure({"backend": backend, backend: config})
+                    self.assertEqual((await self.run_job())["status"], "completed")
+                    self.manager.configure({backend: rotation})
+                    self.assertTrue(self.manager.public()["last_success"])
+                    self.assertTrue(self.manager.state["backends"][backend]["files"])
+                    self.manager.configure({backend: {key: value}})
+                    self.assertIsNone(self.manager.public()["last_success"])
+                    self.assertIsNone(self.manager.public()["job"])
+                    self.assertFalse(self.manager.state["backends"][backend]["files"])
+            await self.manager.close()
 
     async def test_webdav_incremental_backup_verification_and_secret_redaction(self):
         fake = FakeWebDAV()
@@ -201,7 +283,8 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/dav/SonaLore备份/资料库/通信原理/讲义.pdf", fake.files)
         self.assertTrue(any(m.endswith("/SonaLore备份/资料库/通信原理/") for m in fake.mkcols))
 
-        # Second run skips unchanged files after PROPFIND verification
+        # The configured WebDAV server may redirect to a download URL on the same origin.
+        fake.redirect_read = "?download=1"
         job = await self.run_job()
         self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 0, 2), job)
         self.assertEqual(fake.puts, 2)
@@ -217,6 +300,32 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         fake.corrupt_size = True
         job = await self.run_job()
         self.assertEqual((job["status"], job["failed"]), ("partial", 1), job)
+
+        fake.corrupt_size = False
+        fake.corrupt_body = True
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["failed"]), ("partial", 1), job)
+        fake.corrupt_body = False
+        self.assertEqual((await self.run_job())["uploaded"], 1)
+        key = "/dav/SonaLore备份/资料库/通信原理/讲义.pdf"
+        remote = fake.files[key]
+        self.assertEqual(remote["reported_size"], pdf_path.stat().st_size)
+        remote["data"] = b"?" * len(remote["data"])
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 1, 1), job)
+        self.assertEqual(fake.files[key]["data"], pdf_path.read_bytes())
+
+        fake.deny_read = True
+        puts = fake.puts
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["failed"], job["skipped"]), ("partial", 2, 0), job)
+        self.assertEqual(fake.puts, puts)
+        fake.deny_read = False
+        fake.redirect_read = "https://files.example.org/download"
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["failed"]), ("partial", 2), job)
+        self.assertIn("其他来源", job["errors"][0]["message"])
+        self.assertEqual(fake.puts, puts)
 
     async def test_s3_sigv4_headers_incremental_skip_and_secret_redaction(self):
         fake = FakeS3()
@@ -266,11 +375,40 @@ class MultiBackupTargetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 0, 2), job)
         self.assertEqual(fake.puts, 2)
 
-        # Corrupted ETag fails verification
+        # Both missing and multipart ETags require a signed read-back.
+        key = "/sonalore-notes/SonaLore备份/资料库/物理光学/课件.pdf"
+        for etag in ("", "ab12-3"):
+            with self.subTest(etag=etag):
+                fake.etag_override = etag
+                fake.objects[key]["data"] = b"?" * pdf_path.stat().st_size
+                job = await self.run_job()
+                self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 1, 1), job)
+                self.assertEqual(fake.objects[key]["data"], pdf_path.read_bytes())
+
         pdf_path.write_bytes(b"optics pdf bytes v2")
-        fake.corrupt_etag = True
+        fake.corrupt_body = True
         job = await self.run_job()
         self.assertEqual((job["status"], job["failed"]), ("partial", 1), job)
+        fake.etag_override = None
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["failed"]), ("partial", 1), job)
+
+    async def test_local_same_size_corruption_with_restored_timestamp_is_repaired_after_restart(self):
+        self.make_manager()
+        target = self.root / "外置盘"
+        source = self.file("光学/课件.pdf", b"good")
+        self.manager.configure({"backend": "local_dir", "local_dir": {"target_dir": str(target)}})
+        self.assertEqual((await self.run_job())["uploaded"], 1)
+        await self.manager.close()
+        dest = target / "资料库/光学/课件.pdf"
+        original = dest.stat()
+        dest.write_bytes(b"oops")
+        os.utime(dest, ns=(original.st_atime_ns, original.st_mtime_ns))
+        self.make_manager()
+        job = await self.run_job()
+        self.assertEqual((job["status"], job["uploaded"], job["skipped"]), ("completed", 1, 0), job)
+        self.assertEqual(dest.read_bytes(), source.read_bytes())
+        self.assertEqual((await self.run_job())["skipped"], 1)
 
     async def test_local_dir_mirroring_yuketang_and_path_safety_guards(self):
         self.make_manager()

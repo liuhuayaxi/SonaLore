@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import io
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -18,6 +19,7 @@ from fastapi import FastAPI, HTTPException
 from PIL import Image
 
 import app
+from sonalore_app import restore
 from sonalore_app.library_backup import BackupManager, BackupSource, backup_router, backup_sources, build_backup
 from sonalore_app.storage import RecordingRecord
 
@@ -89,17 +91,66 @@ class BackupContentsTests(unittest.TestCase):
             self.assertFalse(destination.exists())
             self.assertFalse(destination.with_suffix('.partial').exists())
 
-    def test_outside_symlink_is_preserved_without_copying_its_target(self):
+    def test_links_are_reported_before_packing_without_following_them(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             source = root / '资料'
             source.mkdir()
-            (source / 'outside').symlink_to(root / 'missing-target')
+            try:
+                (source / 'outside').symlink_to(root / 'missing-target')
+                (source / 'loop').symlink_to(source, target_is_directory=True)
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) == 1314:
+                    self.skipTest('Windows 未授予创建符号链接的权限')
+                raise
             destination = root / 'backup.zip'
-            build_backup([BackupSource(source, '资料库')], destination, lambda **kw: None)
-            with zipfile.ZipFile(destination) as archive:
-                self.assertEqual(archive.read('资料库/outside').decode(), str(root / 'missing-target'))
-                self.assertEqual(json.loads(archive.read('备份清单.json'))['files'][0]['kind'], 'symlink')
+            with self.assertRaisesRegex(ValueError, '符号链接') as caught:
+                build_backup([BackupSource(source, '资料库')], destination, lambda **kw: self.fail('开始打包'))
+            self.assertIn('资料库/outside', str(caught.exception))
+            self.assertIn('资料库/loop', str(caught.exception))
+            self.assertFalse(destination.exists())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows 目录联接')
+    def test_windows_junction_is_rejected_before_descending(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / '资料库'
+            source.mkdir()
+            junction = source / '联接'
+            subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(junction), str(root)],
+                           check=True, capture_output=True)
+            try:
+                with self.assertRaisesRegex(ValueError, '资料库/联接'):
+                    build_backup([BackupSource(source, '资料库')], root / 'backup.zip', lambda **kw: None)
+            finally:
+                junction.rmdir()
+
+    def test_portable_names_checked_before_packing_on_every_platform(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / 'file.pdf'
+            source.write_bytes(b'course')
+            invalid = ['第一讲:光学.pdf', 'CON.txt', '目录./文件', '讲义.PDF']
+            names = ['讲义.pdf', *invalid]
+            sources = [BackupSource(source, '资料库/' + name) for name in names]
+            with self.assertRaises(ValueError) as caught:
+                build_backup(sources, root / 'backup.zip', lambda **kw: self.fail('开始打包'))
+            for name in invalid:
+                self.assertIn(name, str(caught.exception))
+
+    def test_restore_validation_failure_preserves_previous_zip(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / '第一讲.pdf'
+            source.write_bytes(b'original')
+            sources = [BackupSource(source, '资料库/第一讲.pdf')]
+            destination = root / 'backup.zip'
+            build_backup(sources, destination, lambda **kw: None)
+            source.write_bytes(b'new')
+            with patch.object(restore, 'MAX_MANIFEST', 1), self.assertRaisesRegex(ValueError, '清单过大'):
+                build_backup(sources, destination, lambda **kw: None)
+            self.assertFalse(destination.with_suffix('.partial').exists())
+            self.assertEqual(restore.inspect_zip(destination)['bytes'], len(b'original'))
 
 
 class BackupAPITests(unittest.IsolatedAsyncioTestCase):
