@@ -19,7 +19,8 @@ from typing import Callable
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
-from . import portable, restore
+from . import restore
+from .backup_targets import is_backup_link
 from .request_security import service_header
 from .paths import PRIVATE_ROOT, ROOT
 from .storage import LEGACY_RECORDINGS_DIR, SETTINGS_PATH, local_now
@@ -38,16 +39,19 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
 
     def add(path, prefix, excluded=()):
         path = Path(path).expanduser().absolute()
-        path = path.parent.resolve() / path.name if path.is_symlink() else path.resolve()
-        if not path.exists() and not path.is_symlink():
-            return
+        if is_backup_link(path):
+            path = path.parent.resolve() / path.name
+        else:
+            path = path.resolve()
+            if not path.exists():
+                return
         if any(path == item.path or path.is_relative_to(item.path) for item in sources):
             return
         sources.append(BackupSource(path, prefix, tuple(excluded)))
 
     # SQLite indexes are derived and may change during read-only searches.
     # Preserve authoritative sources and note histories; rebuild the index on restore.
-    add(settings.storage_root, "资料库", (".knowledge.db", ".knowledge.db-wal", ".knowledge.db-shm", ".knowledge.db-journal", portable.CATALOG))
+    add(settings.storage_root, "资料库", restore.LIBRARY_EXCLUSIONS)
     add(PRIVATE_ROOT, "配置/private", (
         "runtimes", "mineru4/models", "services", "backups", "compat-backups",
         "library-migrations", "repair-backups", "mineru-upgrade-backups",
@@ -77,16 +81,10 @@ def _stamp(path):
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
 
 
-def link_target(path):
-    """Windows reports extended-length targets; keep the form a user would type."""
-    target = os.readlink(path)
-    if target.startswith("\\\\?\\UNC\\"):
-        return "\\\\" + target[8:]
-    return target.removeprefix("\\\\?\\")
-
-
 def inventory(sources: list[BackupSource]):
     entries = []
+    seen = set()
+    errors = []
     for source in sources:
         def include(path):
             relative = path.relative_to(source.path).as_posix()
@@ -98,28 +96,39 @@ def inventory(sources: list[BackupSource]):
             name = source.prefix + ("/" + relative if relative != "." else "")
             stamp = _stamp(path)
             mode = stamp[2]
-            if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode) or stat.S_ISLNK(mode)):
-                raise ValueError(f"资料包含无法备份的特殊文件：{path.name}")
+            try:
+                if stat.S_ISLNK(mode) or is_backup_link(path):
+                    raise ValueError("请移除符号链接或目录联接")
+                if not (stat.S_ISREG(mode) or stat.S_ISDIR(mode)):
+                    raise ValueError("无法备份特殊文件")
+                restore.archive_parts(name, seen)
+            except ValueError as exc:
+                errors.append(f"{name}（{exc}）")
+                return False
             entries.append((path, name, stamp))
+            return True
 
-        entry(source.path)
-        if source.path.is_dir() and not source.path.is_symlink():
+        if entry(source.path) and source.path.is_dir():
             def failed(error):
                 raise error
             for root, directories, files in os.walk(source.path, followlinks=False, onerror=failed):
-                directories[:] = sorted(name for name in directories if include(Path(root) / name))
-                for name in directories:
-                    entry(Path(root) / name)
+                children = []
+                for name in sorted(directories):
+                    path = Path(root) / name
+                    if include(path) and entry(path):
+                        children.append(name)
+                directories[:] = children
                 for name in sorted(files):
                     path = Path(root) / name
                     if include(path):
                         entry(path)
+    if errors:
+        raise ValueError(f"发现 {len(errors)} 个无法恢复的项目，请处理后重试：" + "；".join(errors[:10]))
     return entries
 
 
 def build_backup(sources, destination: Path, update: Callable, *, check_space=True):
     entries = inventory(sources)
-    restore.validate_backup_entries(entries)
     total = sum(stamp[3] for _, _, stamp in entries if stat.S_ISREG(stamp[2]))
     count = sum(not stat.S_ISDIR(stamp[2]) for _, _, stamp in entries)
     if check_space and shutil.disk_usage(destination.parent).free < total + 64 * 1024 * 1024:
@@ -143,16 +152,12 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                 if stat.S_ISDIR(mode):
                     archive.writestr(name.rstrip("/") + "/", b"")
                     continue
-                info = (zipfile.ZipInfo(name) if (stat.S_ISLNK(mode) or stamp[0] == -1)
+                info = (zipfile.ZipInfo(name) if stamp[0] == -1
                         else zipfile.ZipInfo.from_file(path, arcname=name, strict_timestamps=False))
                 info.create_system = 3
                 info.external_attr = mode << 16
                 digest = hashlib.sha256()
-                if stat.S_ISLNK(mode):
-                    payload = link_target(path).encode("utf-8")
-                    archive.writestr(info, payload)
-                    digest.update(payload)
-                elif stamp[0] == -1:
+                if stamp[0] == -1:
                     info.compress_type = zipfile.ZIP_DEFLATED
                     payload = path.read_bytes()
                     if _stamp(path) != stamp:
@@ -181,8 +186,7 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                     raise ValueError(f"备份期间文件发生变化，请重试：{path.name}")
                 completed += 1
                 manifest["files"].append({"path": name, "bytes": stamp[3], "sha256": digest.hexdigest(),
-                                          "kind": "symlink" if stat.S_ISLNK(mode) else "file",
-                                          "virtual": stamp[0] == -1})
+                                          "kind": "file", "virtual": stamp[0] == -1})
                 update(completed_files=completed)
             update(status="verifying")
             # Membership, timestamps and sizes must still match the starting
@@ -200,11 +204,11 @@ def build_backup(sources, destination: Path, update: Callable, *, check_space=Tr
                             "历史任务、旧备份、转写源音频、音频分片、播放缓存和旧导出包不在日常备份中。\n"
                             "备份清单.json 记录每个文件的 SHA-256，可用于核对恢复结果。\n")
         restore.inspect_zip(partial)
+        archive_bytes = partial.stat().st_size
         partial.replace(destination)
-        return {"archive_bytes": destination.stat().st_size, "file_count": count, "total_bytes": total}
+        return {"archive_bytes": archive_bytes, "file_count": count, "total_bytes": total}
     except BaseException:
         partial.unlink(missing_ok=True)
-        destination.unlink(missing_ok=True)
         raise
 
 
