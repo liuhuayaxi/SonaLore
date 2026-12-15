@@ -33,6 +33,7 @@ from .backup_targets import (
     LocalDirTarget,
     S3Target,
     WebDAVTarget,
+    is_backup_link,
     public_backends_summary,
     validate_local_dir_config,
     validate_s3_config,
@@ -113,7 +114,7 @@ def inventory(settings, recordings, notes, options):
         if not (selected(path, options) if chosen is None else chosen) or path in seen:
             return
         # Reject linked ancestors as well as a linked file.
-        if any(part.is_symlink() for part in (path, *path.parents) if part != anchor.parent):
+        if any(is_backup_link(part) for part in (path, *path.parents) if part != anchor.parent):
             return
         value = stamp(path)
         seen.add(path)
@@ -122,13 +123,13 @@ def inventory(settings, recordings, notes, options):
                        "stamp": value, "size": value[2]})
 
     def walk(folder, prefix):
-        if folder.is_symlink() or not folder.is_dir():
+        if is_backup_link(folder) or not folder.is_dir():
             return
         def failed(error):
             raise DriveError("有资料目录无法读取，请检查本地文件权限") from error
         for directory, dirs, files in os.walk(folder, followlinks=False, onerror=failed):
             dirs[:] = sorted(d for d in dirs if (not d.startswith('.') or d == '.note-pdfs') and d not in EXCLUDED
-                             and not (Path(directory) / d).is_symlink())
+                             and not is_backup_link(Path(directory) / d))
             for name in sorted(files):
                 if name.startswith('.'):
                     continue
@@ -149,10 +150,10 @@ def inventory(settings, recordings, notes, options):
         walk(folder, f"外部录音/{folder.name}-{ident}")
     if options.get("yuketang"):
         bank = yuketang_root().absolute()
-        if bank.is_dir() and not bank.is_symlink() and not (bank := bank.resolve()).is_relative_to(root):
+        if bank.is_dir() and not is_backup_link(bank) and not (bank := bank.resolve()).is_relative_to(root):
             for directory, dirs, files in os.walk(bank, followlinks=False):
                 here = Path(directory)
-                dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not (here / d).is_symlink()
+                dirs[:] = sorted(d for d in dirs if not d.startswith('.') and not is_backup_link(here / d)
                                  and d not in {"browser-profile", "raw"})
                 for name in sorted(files):
                     path = here / name
@@ -176,7 +177,7 @@ def inventory(settings, recordings, notes, options):
 def snapshot(item, destination):
     """A stable local copy avoids mixing revisions while a transcript is saved."""
     path = item["path"]
-    if any(p.is_symlink() for p in (path, *path.parents)) or stamp(path) != item["stamp"]:
+    if any(is_backup_link(p) for p in (path, *path.parents)) or stamp(path) != item["stamp"]:
         raise DriveError("文件正在变化，本次跳过；下次备份会重试")
     md5, sha = hashlib.md5(), hashlib.sha256()
     if item["stamp"][0] == -1:
@@ -241,7 +242,7 @@ class DriveBackup:
                 self.state.setdefault("backends", {})
             except (OSError, ValueError, TypeError):
                 self.load_error = "云盘备份状态文件无法读取，已停止备份，请保留原文件并修复"
-        self.job = self.state.get("job")
+        self.job = self.state.pop("job", None)
         if self.job and self.job.get("status") in ACTIVE:
             self.job = {**self.job, "status": "interrupted", "message": "服务曾中断，点击备份将从已保存进度继续"}
         self.task = self.loop_task = self.auth_timer = None
@@ -341,59 +342,33 @@ class DriveBackup:
             updated[name] = value
         if not any(updated[k] for k in ("pdf", "transcripts", "notes")):
             raise DriveError("请至少选择一种备份内容")
+        reset_job = new_backend != self.active_backend
         if new_client:
             if self.state.get("client") != new_client:
+                if new_backend == "google_drive":
+                    reset_job = True
                 self.state.pop("tokens", None)
                 self.state.pop("account", None)
                 self.state.pop("account_id", None)
             self.state["client"] = new_client
             self.state.pop("auth_error", None)
-        prev_backend = self.active_backend
-        target_changed = False
         backends = self.state.setdefault("backends", {})
-        if new_webdav is not None:
-            bstate = backends.setdefault("webdav", {"config": {}, "files": {}})
+        for backend, config in (("webdav", new_webdav), ("s3", new_s3), ("local_dir", new_local)):
+            if config is None:
+                continue
+            bstate = backends.setdefault(backend, {})
             old_cfg = bstate.get("config", {})
-            if (old_cfg.get("url"), old_cfg.get("root_path")) != (new_webdav["url"], new_webdav["root_path"]):
+            # Password rotation preserves the target. Account and location changes do not.
+            if any(old_cfg.get(k) != v for k, v in config.items() if k not in {"password", "secret_access_key"}):
                 bstate["files"] = {}
                 bstate.pop("last_success", None)
-                bstate.pop("last_job", None)
-                target_changed = True
-            bstate["config"] = new_webdav
+                if backend == new_backend:
+                    reset_job = True
+            bstate["config"] = config
             bstate.pop("auth_error", None)
-        if new_s3 is not None:
-            bstate = backends.setdefault("s3", {"config": {}, "files": {}})
-            old_cfg = bstate.get("config", {})
-            if (old_cfg.get("endpoint"), old_cfg.get("bucket"), old_cfg.get("prefix")) != (
-                new_s3["endpoint"],
-                new_s3["bucket"],
-                new_s3["prefix"],
-            ):
-                bstate["files"] = {}
-                bstate.pop("last_success", None)
-                bstate.pop("last_job", None)
-                target_changed = True
-            bstate["config"] = new_s3
-            bstate.pop("auth_error", None)
-        if new_local is not None:
-            bstate = backends.setdefault("local_dir", {"config": {}, "files": {}})
-            old_cfg = bstate.get("config", {})
-            if old_cfg.get("target_dir") != new_local["target_dir"]:
-                bstate["files"] = {}
-                bstate.pop("last_success", None)
-                bstate.pop("last_job", None)
-                target_changed = True
-            bstate["config"] = new_local
-            bstate.pop("auth_error", None)
-        self.state["backend"] = new_backend
-        if new_backend != prev_backend:
-            if new_backend == "google_drive":
-                account = self.state.get("accounts", {}).get(self.state.get("account_id") or "", {})
-                self.job = copy.deepcopy(account.get("last_job"))
-            else:
-                self.job = copy.deepcopy(backends.get(new_backend, {}).get("last_job"))
-        elif target_changed:
+        if reset_job:
             self.job = None
+        self.state["backend"] = new_backend
         self.state["options"] = updated
         self.preview_result = None
         self.save()
@@ -477,6 +452,8 @@ class DriveBackup:
                     user = info.json()["user"]
                     self.state["tokens"] = {"refresh_token": token["refresh_token"],
                         "access_token": token["access_token"], "expires_at": time.time() + int(token.get("expires_in", 3600))}
+                    if self.active_backend == "google_drive" and self.state.get("account_id") != user["permissionId"]:
+                        self.job = None
                     self.state["account_id"] = user["permissionId"]
                     self.state["account"] = {"name": user.get("displayName", ""), "email": user.get("emailAddress", "")}
                     self.state["accounts"].setdefault(user["permissionId"], {"files": {}, "folders": {}})
@@ -807,29 +784,8 @@ class DriveBackup:
                         and entry.get("sha256")
                         and entry.get("relative") == item["relative"]
                     ):
-                        remote = await target.stat_remote(item["relative"])
-                        sha_ok = (
-                            remote.get("sha256") == entry.get("sha256")
-                            if remote and remote.get("sha256") is not None
-                            else True
-                        )
-                        remote_etag = (remote or {}).get("etag") or ""
-                        if remote_etag:
-                            if entry.get("remote_etag"):
-                                etag_ok = remote_etag.lower() == entry["remote_etag"].lower()
-                            elif "-" not in remote_etag:
-                                etag_ok = remote_etag.lower() == entry.get("md5", "").lower()
-                            else:
-                                etag_ok = False
-                        else:
-                            etag_ok = True
-                        if (
-                            remote
-                            and remote.get("exists")
-                            and remote.get("size") in (None, item["size"])
-                            and sha_ok
-                            and etag_ok
-                        ):
+                        self.job["status"] = "verifying"
+                        if await target.matches(item, entry):
                             self.job["skipped"] += 1
                             self.job["completed"] += 1
                             continue
@@ -842,16 +798,13 @@ class DriveBackup:
                         uploaded = await target.upload_file(item, snapshot_path, hashes)
                         self.job["file_bytes"] = item["size"]
                         self.job["status"] = "verifying"
-                        tracked_row = {
+                        tracked[item["key"]] = {
                             **hashes,
                             "stamp": item["stamp"],
                             "size": item["size"],
                             "relative": item["relative"],
                             "verified_at": local_now(),
                         }
-                        if getattr(target, "last_remote_etag", ""):
-                            tracked_row["remote_etag"] = target.last_remote_etag
-                        tracked[item["key"]] = tracked_row
                         self.job["uploaded" if uploaded else "skipped"] += 1
                         self.job["completed"] += 1
                         self.save()
@@ -866,7 +819,6 @@ class DriveBackup:
                         )
                     self.save()
         self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
-        bstate["last_job"] = copy.deepcopy(self.job)
         if not self.job["failed"] and not sample:
             bstate["last_success"] = self.job["finished_at"]
             bstate.pop("auth_error", None)
@@ -931,7 +883,6 @@ class DriveBackup:
                         if self.state.get("auth_error"):
                             break
             self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
-            account["last_job"] = copy.deepcopy(self.job)
             if not self.job["failed"] and not sample:
                 account["last_success"] = self.job["finished_at"]
         except (Stopped, asyncio.CancelledError):
@@ -962,10 +913,9 @@ class DriveBackup:
             self.state.pop("account", None)
             self.state.pop("account_id", None)
         else:
-            bstate = self.state.get("backends", {}).get(self.active_backend)
-            if isinstance(bstate, dict):
-                bstate["config"] = {}
-                bstate.pop("auth_error", None)
+            self.state["backends"].pop(self.active_backend, None)
+        self.job = None
+        self.preview_result = None
         self.state["options"]["automatic"] = False
         self.save()
 
