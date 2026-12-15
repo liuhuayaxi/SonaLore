@@ -11,6 +11,7 @@ import time
 
 # 'Windows' already names the remote inference node.
 LOCAL_NAME = 'Mac' if sys.platform == 'darwin' else '本机'
+PROVIDER_NAMES = {'local': LOCAL_NAME, 'remote': 'Windows', 'openai_api': 'OpenAI 兼容 API', 'custom_api': '自定义 API'}
 
 
 def percent(value):
@@ -26,19 +27,19 @@ def execution(record):
     config = (stream.get('inference_settings') or meta.get('inference_settings')
               or (meta.get('batch_options') or {}).get('inference_settings') or {})
     active = stream.get('asr_execution') or {}
-    if active.get('provider') in {'local', 'remote'}:
+    if active.get('provider') in PROVIDER_NAMES:
         provider, basis = active['provider'], active.get('state', 'observed')
         fallback = bool(active.get('fallback'))
     else:
         observed = next((segment.get('metrics') or {} for segment in reversed(record.segments)
-                         if (segment.get('metrics') or {}).get('provider') in {'local', 'remote'}), {})
+                         if (segment.get('metrics') or {}).get('provider') in PROVIDER_NAMES), {})
         provider = observed.get('provider')
         basis, fallback = 'last_segment', bool(observed.get('fallback'))
         if not provider:
             mode = 'local' if meta.get('status') in {'active', 'processing'} else config.get('asr_provider')
             provider = {'local': 'local', 'remote_only': 'remote'}.get(mode)
             basis = 'configured' if provider else 'unknown'
-    name = {'local': LOCAL_NAME, 'remote': 'Windows'}.get(provider)
+    name = PROVIDER_NAMES.get(provider)
     label = f'{name} 转写' if name else '转写设备待确认'
     if fallback:
         label += '（已回退）'

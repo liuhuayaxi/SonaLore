@@ -554,6 +554,8 @@ async def reload_providers():
 
 @app.post("/api/resolve-url")
 async def resolve_provider_url(data: ResolveUrlRequest):
+    if not provider_registry.is_enabled(data.provider_id):
+        raise HTTPException(400, "该课程来源已停用，请在设置中启用")
     provider = get_provider(data.provider_id)
     if provider is None:
         raise HTTPException(404, f"未找到课程来源插件：{data.provider_id}")
@@ -1040,7 +1042,7 @@ def category_for(name, profiles):
 
 async def consume_stream(local, path, entry, **kwargs):
     complete = None
-    async with local.stream("POST", WORKBENCH + path, **kwargs) as response:
+    async with local.stream("POST", WORKBENCH + path, headers={"Origin": WORKBENCH}, **kwargs) as response:
         if response.status_code != 200:
             raise SmartClassError(f"文件转写服务返回 HTTP {response.status_code}")
         async for line in response.aiter_lines():
@@ -1096,7 +1098,7 @@ async def poll_course_stream(local, ident):
 
 async def import_stream(local, group, config, entry, run_options: dict | None = None):
     """The decoder blocks only on durable upload, while the main server runs ASR."""
-    headers = {"X-SonaLore-Client": "smartclass"}
+    headers = {"X-SonaLore-Client": "smartclass", "Origin": WORKBENCH}
     provider_id = str(
         (run_options or {}).get("provider_id")
         or group.get("provider_id")
@@ -1143,7 +1145,7 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
     # Only this download uses the provider's current media URLs and request headers.
     archived_sources = archive_source_metadata(sources)
     response = await local.post(WORKBENCH + "/api/course-streams", json={
-        "key": group["id"], "duration": group["duration"], "config": config,
+        "key": group["id"], "duration": group.get("duration", 0), "config": config,
         "sources": archived_sources,
     }, headers=headers)
     if response.status_code == 404:
@@ -1575,6 +1577,17 @@ async def extract_group_video(group, options, entry, import_mode, files):
     save_imports()
 
 
+async def submit_course_summary(local, record_id, payload):
+    response = await local.post(
+        WORKBENCH + f"/api/recordings/{record_id}/summary-jobs",
+        headers={"Origin": WORKBENCH}, json=payload,
+    )
+    response.raise_for_status()
+    receipt = response.json()
+    if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
+        raise ValueError("笔记任务未确认")
+
+
 async def import_group_direct_video(group: dict, options: dict, entry: dict, *, import_mode: str):
     files = getattr(app.state, "course_file_api", None)
     if files is None:
@@ -1630,15 +1643,7 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
                     "summary_system_prompt": options.get("summary_system_prompt", ""),
                     "abstract_system_prompt": options.get("abstract_system_prompt", ""),
                 }
-                resp = await local.post(
-                    WORKBENCH + f"/api/recordings/{entry['record_id']}/summary-jobs",
-                    headers={"Origin": WORKBENCH},
-                    json=summary_body,
-                )
-                resp.raise_for_status()
-                receipt = resp.json()
-                if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
-                    raise ValueError("笔记任务未确认")
+                await submit_course_summary(local, entry["record_id"], summary_body)
             update_import_phase(entry, "summary", 20, "视频图文笔记已提交到后台", "running")
         except (httpx.HTTPError, ValueError):
             entry.update(state="interrupted", summary_generated=False,
@@ -1737,7 +1742,7 @@ async def import_group(group: dict, run_options: dict | None = None):
                   "ai": {"summary_provider": options.get("summary_provider", {}),
                          "correction_provider": options.get("correction_provider") or options.get("summary_provider", {}),
                          "system_prompt": profile.get("ai_system_prompt", "")}}
-        if group["duration"] > 7200:
+        if group.get("duration", 0) > 7200:
             raise SmartClassError("两节回放合计超过 2 小时，超出现有文件转写上限")
         if options.get("generate_summary", True) and not options.get("summary_provider", {}).get("model"):
             raise SmartClassError("请在笔记设置中填写 AI 模型，或从语音工作台的课程回放入口同步设置")
@@ -1842,9 +1847,8 @@ async def import_group(group: dict, run_options: dict | None = None):
                 }
                 if vga_enabled and (entry.get("vga") or {}).get("status") == "completed":
                     summary_body["preserve_review_materials"] = True
-                response = await local.post(WORKBENCH + f"/api/recordings/{complete['id']}/summary-jobs", json=summary_body)
-                response.raise_for_status()
-            except httpx.HTTPError:
+                await submit_course_summary(local, complete["id"], summary_body)
+            except (httpx.HTTPError, ValueError):
                 # A failure of this optional task does not undo ASR completion
                 # or consume a course-ingestion slot indefinitely.
                 entry.update(state="interrupted", summary_generated=False, message="转写已归档，笔记提交尚未确认；可在任务中心重试此课次")
@@ -1927,6 +1931,7 @@ async def run_queue(*, retry_interrupted=True):
                 save_queue()
             await import_group(group, item["options"])
             item["state"] = "completed"
+            pending_cache.clear()
             for hook in import_completed_hooks:
                 try:
                     hook(imports.get(group["id"]) or {})
@@ -2018,6 +2023,8 @@ async def run_queue(*, retry_interrupted=True):
 async def start_import(data: Selection):
     global job
     provider_id = data.provider_id or SCHOOL
+    if not provider_registry.is_enabled(provider_id):
+        raise HTTPException(400, "该课程来源已停用，请在设置中启用")
     groups = groups_for(provider_id)
     catalog = catalog_for(provider_id)
     if data.lessons:
@@ -2062,6 +2069,16 @@ async def start_import(data: Selection):
         raise HTTPException(409, "账号已切换，请刷新后重新选择")
     if any(not selected(ident) for ident in data.ids):
         raise HTTPException(400, "课次列表已更新，请重新选择")
+    # Import and queue journals share lesson IDs across all providers.
+    queued = {item["group"]["id"]: item for item in journal["items"]}
+    for ident in data.ids:
+        previous = queued.get(ident)
+        if previous:
+            source = (previous.get("options") or {}).get("provider_id") or previous["group"].get("provider_id")
+            if (source or SCHOOL) != provider_id:
+                raise HTTPException(409, "不同课程来源的课次标识重复，请为课次使用独立标识")
+        if ident in imports and (imports[ident].get("provider_id") or SCHOOL) != provider_id:
+            raise HTTPException(409, "不同课程来源的课次标识重复，请为课次使用独立标识")
     is_external_provider = bool(data.provider_id and data.provider_id != "njupt_smartclass") or any(
         (selected(ident) or {}).get("provider_id", "njupt_smartclass") != "njupt_smartclass"
         for ident in data.ids
@@ -2073,7 +2090,7 @@ async def start_import(data: Selection):
     message = "已保存课次，等待连接或恢复队列，可在任务中心重试" if deferred else "已加入入库队列"
     added = []
     for ident in dict.fromkeys(data.ids):
-        item = next((i for i in queue_state["items"] if i["group"]["id"] == ident), None)
+        item = queued.get(ident)
         # HTTP retries and overlapping selections must not reset a live task.
         if item and item["state"] in {"queued", "running"}:
             continue
@@ -2100,7 +2117,7 @@ async def start_import(data: Selection):
             item_opts = {**item_opts, "category": data.category}
         item.update(state=state, options=item_opts)
         entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
-        entry.update(state=state, message=message)
+        entry.update(state=state, message=message, provider_id=item_opts["provider_id"])
         if group.get("videos"):
             entry["video_ids"] = video_ids(group)
         added.append(ident)

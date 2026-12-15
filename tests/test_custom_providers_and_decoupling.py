@@ -208,6 +208,8 @@ class CustomSourceProviderTestCase(unittest.TestCase):
         # 2. Remote JSON manifest URL
         json_items = provider.resolve_query("https://course.example.com/course.json", category="信号与系统")
         self.assertEqual(len(json_items), 2)
+        self.assertEqual(json_items[0].course_key, json_items[1].course_key)
+        self.assertNotEqual(json_items[0].id, json_items[1].id)
         self.assertIn("第1讲", json_items[0].title)
         m1 = provider.resolve_media(json_items[0], mode="audio_asr_plus_vga")
         self.assertEqual(m1.audio_segments[0]["url"], "https://cdn.example.com/ss/lec01.m4a")
@@ -231,6 +233,15 @@ class CustomSourceProviderTestCase(unittest.TestCase):
         assert jump is not None
         self.assertEqual(jump["provider_id"], "custom_direct")
         self.assertIn("t=95", jump["url"])
+
+    def test_direct_duration_probe_does_not_mask_oversized_audio(self):
+        video = self.state_dir / "lecture.mp4"
+        video.touch()
+        with patch("av.open") as op:
+            op.return_value.__enter__.return_value.duration = 7201_000_000
+            self.assertEqual(CustomSourceProvider._probe_media_duration(str(video)), 7201)
+            op.return_value.__enter__.return_value.duration = None
+            self.assertEqual(CustomSourceProvider._probe_media_duration(str(video)), 0)
 
     def test_webhook_and_command_resolvers(self) -> None:
         captured_webhook: dict[str, Any] = {}

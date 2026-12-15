@@ -567,6 +567,10 @@ class CustomSourceProvider(CourseProvider):
                     )
                 )
             if items:
+                # The picker sends a single course key for all selected episodes.
+                _, digest = self._derive_title_and_id(origin_query)
+                for item in items:
+                    item.course_key = f"{self.provider_id}:{digest}"
                 return items
 
         video_url = str(
@@ -620,9 +624,10 @@ class CustomSourceProvider(CourseProvider):
         if not target:
             return 0.0
         parsed = urlparse(target)
-        if parsed.scheme not in ("", "http", "https", "file"):
+        local_drive = bool(Path(target).drive)
+        if not local_drive and parsed.scheme not in ("", "http", "https", "file"):
             return 0.0
-        if parsed.scheme in ("", "file"):
+        if local_drive or parsed.scheme in ("", "file"):
             local_path = Path(unquote(parsed.path)) if parsed.scheme == "file" else Path(target)
             if not local_path.is_file():
                 return 0.0
@@ -636,7 +641,7 @@ class CustomSourceProvider(CourseProvider):
                     options["headers"] = "\r\n".join(f"{k}: {v}" for k, v in headers.items()) + "\r\n"
             with av.open(target, options=options or None, timeout=5.0) as container:
                 if container.duration and container.duration > 0:
-                    return round(min(7200.0, float(container.duration) / 1_000_000.0), 2)
+                    return round(float(container.duration) / 1_000_000.0, 2)
         except Exception:
             return 0.0
         return 0.0
