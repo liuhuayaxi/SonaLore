@@ -17,46 +17,6 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from .request_security import http_request_allowed, service_header
 
-VOLATILE_CACHE_TTLS = {
-    '/course/api/pending': 120,
-    '/course/api/lessons': 120,
-    '/api/ideashell/status': 120,
-}
-
-
-def cached_response_fresh(url, cache, *, now=None):
-    """Return False when an explicit refresh is requested or a volatile cached entry has expired."""
-    parsed = urlsplit(url)
-    query = parse_qs(parsed.query)
-    if any(v.lower() in {'1', 'true', 'yes'} for v in query.get('refresh', [])):
-        return False
-    path = parsed.path
-    default_ttl = VOLATILE_CACHE_TTLS.get(path)
-    if default_ttl is None and path.endswith('/models'):
-        default_ttl = 120
-    key = hashlib.sha256(url.encode()).hexdigest()
-    meta_path = cache / (key + '.json')
-    body_path = cache / (key + '.body')
-    if not meta_path.is_file() or not body_path.is_file():
-        return False
-    try:
-        entry = json.loads(meta_path.read_text())
-    except (OSError, ValueError):
-        return False
-    ttl = entry.get('ttl', default_ttl)
-    if ttl is None:
-        return True
-    saved_at = entry.get('saved_at')
-    if not isinstance(saved_at, (int, float)):
-        return False
-    current = time.time() if now is None else float(now)
-    if current - saved_at >= ttl or current < saved_at:
-        return False
-    if path == '/course/api/pending':
-        if time.localtime(saved_at)[:3] != time.localtime(current)[:3]:
-            return False
-    return True
-
 TYPES = {'.html':'text/html; charset=utf-8', '.js':'text/javascript', '.mjs':'text/javascript',
          '.css':'text/css', '.json':'application/json', '.png':'image/png', '.webp':'image/webp',
          '.svg':'image/svg+xml', '.woff':'font/woff', '.woff2':'font/woff2', '.ttf':'font/ttf',
@@ -67,22 +27,29 @@ COURSE_CACHE_TTL = 120
 COURSE_LISTS = {'/course/api/pending', '/course/api/lessons'}
 
 
+def volatile_response(path):
+    path = unquote(path)
+    return path in COURSE_LISTS or path == '/api/ideashell/status' or path.endswith('/models')
+
+
 def cached_response(cache, url):
     """A miss must leave the request on the socket for the restored server."""
     parsed = urlsplit(url)
-    course_list = unquote(parsed.path) in COURSE_LISTS
-    if course_list and 'refresh' in parse_qs(parsed.query, keep_blank_values=True):
+    volatile = volatile_response(parsed.path)
+    if 'refresh' in parse_qs(parsed.query, keep_blank_values=True):
         return None
     key = hashlib.sha256(url.encode()).hexdigest()
     try:
         entry = json.loads((cache / (key + '.json')).read_text())
-        if course_list:
+        if not isinstance(entry, dict) or not (cache / (key + '.body')).is_file():
+            return None
+        if volatile:
             created = float(entry['generated_at'])
             now = time.time()
             # The pending window rolls over at midnight in China (UTC+8).
             if not 0 <= now - created < COURSE_CACHE_TTL:
                 return None
-            if (created + 8 * 3600) // 86400 != (now + 8 * 3600) // 86400:
+            if unquote(parsed.path) in COURSE_LISTS and (created + 8 * 3600) // 86400 != (now + 8 * 3600) // 86400:
                 return None
         return key, entry
     except (OSError, ValueError, KeyError, TypeError):
