@@ -13,7 +13,7 @@ DISPOSABLE_NAMES = {
 
 
 def disposable_name(name):
-    return name in DISPOSABLE_NAMES or name.startswith(('.ideashell-audio-part-', '.playback-', '.convert-'))
+    return name in DISPOSABLE_NAMES or name.startswith(('.ideashell-audio-part-', '.playback-'))
 
 
 async def file_worker(function, *args, **kwargs):

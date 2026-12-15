@@ -121,6 +121,9 @@ def inventory(sources: list[BackupSource]):
                 children = []
                 for name in sorted(directories):
                     path = Path(root) / name
+                    if (name.startswith(".convert-") and not is_backup_link(path)
+                            and ((path / ".sonalore-conversion").is_file() or (path / "office-profile").is_dir())):
+                        continue
                     if include(path) and entry(path):
                         children.append(name)
                 directories[:] = children

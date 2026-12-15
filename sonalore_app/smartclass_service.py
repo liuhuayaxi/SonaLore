@@ -648,6 +648,7 @@ async def connect(username, password, save, replay_only=False):
             pending_cache.clear()
             status["account_revision"] = time.time_ns()
         client.use_account(username, user, cookies)
+        status["temporary_login"] = not save
         return identity
 
     try:
@@ -733,6 +734,8 @@ async def forget_account(data: SavedAccountSelection):
     accounts = SavedAccounts(STATE_DIR)
     if data.username in accounts.accounts:
         accounts.forget(data.username)
+        if data.username == client.username:
+            status["temporary_login"] = True
     return {"forgotten": True}
 
 
@@ -2073,11 +2076,12 @@ async def start_import(data: Selection):
     queued = {item["group"]["id"]: item for item in journal["items"]}
     for ident in data.ids:
         previous = queued.get(ident)
+        source = None
         if previous:
             source = (previous.get("options") or {}).get("provider_id") or previous["group"].get("provider_id")
-            if (source or SCHOOL) != provider_id:
-                raise HTTPException(409, "不同课程来源的课次标识重复，请为课次使用独立标识")
-        if ident in imports and (imports[ident].get("provider_id") or SCHOOL) != provider_id:
+        history = imports.get(ident, {}).get("provider_id")
+        if ((previous and (source or history or SCHOOL) != provider_id)
+                or (ident in imports and (history or source or SCHOOL) != provider_id)):
             raise HTTPException(409, "不同课程来源的课次标识重复，请为课次使用独立标识")
     is_external_provider = bool(data.provider_id and data.provider_id != "njupt_smartclass") or any(
         (selected(ident) or {}).get("provider_id", "njupt_smartclass") != "njupt_smartclass"

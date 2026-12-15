@@ -108,6 +108,19 @@ class VGAFilterTests(unittest.TestCase):
             self.assertIn('作业讲解', pdf[1].get_text())
             self.assertEqual(len(pdf[1].get_images()), 1)
 
+    def test_identical_pages_with_different_timestamps_have_distinct_asset_content(self):
+        slides = self.slides([fixture()])
+        output = self.root / 'slides.pdf'
+        for enabled in (True, False):
+            result = filter_slides(slides, enabled=enabled)
+            write_filtered_pdf(result, output)
+            first = output.read_bytes()
+            write_filtered_pdf(result, output)
+            self.assertEqual(output.read_bytes(), first)
+            result.pages[0].occurrences[0]['start_sec'] += 1
+            write_filtered_pdf(result, output)
+            self.assertNotEqual(output.read_bytes(), first)
+
     def test_near_duplicates_and_subset_keep_earlier_position(self):
         base = fixture()
         near = base.copy()

@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tempfile
 from collections import defaultdict
 from datetime import date
 from pathlib import Path
@@ -21,7 +22,7 @@ import pymupdf as fitz
 SKIP_TYPES = {"footer", "page_number", "header"}
 
 
-def _default_font() -> Path:
+def _default_font() -> Path | None:
     candidates = [
         Path("/System/Library/Fonts/Supplemental/Arial Unicode.ttf"),
         Path("/System/Library/Fonts/PingFang.ttc"),
@@ -30,15 +31,13 @@ def _default_font() -> Path:
         Path(r"C:\Windows\Fonts\simhei.ttf"),
         Path(r"C:\Windows\Fonts\simsun.ttc"),
         Path(r"C:\Windows\Fonts\arialuni.ttf"),
-        Path(r"C:\Windows\Fonts\arial.ttf"),
         Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"),
         Path("/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc"),
-        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
     ]
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    return candidates[0]
+    return None
 
 
 DEFAULT_FONT = _default_font()
@@ -227,6 +226,16 @@ def main() -> None:
     parser.add_argument("--middle-json", type=Path)
     args = parser.parse_args()
 
+    if args.font is None:
+        with tempfile.TemporaryDirectory(prefix="sonalore-font-") as raw:
+            args.font = Path(raw) / "cjk.ttf"
+            args.font.write_bytes(fitz.Font("cjk").buffer)
+            build_pdf(args)
+    else:
+        build_pdf(args)
+
+
+def build_pdf(args) -> None:
     if not args.font.is_file():
         raise FileNotFoundError(f"Unicode font not found: {args.font}")
 
