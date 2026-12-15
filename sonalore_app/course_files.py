@@ -110,39 +110,20 @@ class CourseFiles:
         _, directory = self.get(category, item["id"])
         atomic_json(directory / "asset.json", item)
 
-    def import_file(self, category, temporary, filename, kind, *, replace_same_name=False):
+    def import_file(self, category, temporary, filename, kind):
         if shared(self.settings):
-            return self.shared_store.import_file(category, temporary, filename, kind, replace_same_name=replace_same_name)
+            return self.shared_store.import_file(category, temporary, filename, kind)
         if kind not in KINDS:
             raise ValueError("文件类型无效")
         folder = self.folder(category, create=True)
         digest = digest_file(temporary)
-        existing = self.list(category)
-        for item in existing:
+        for item in self.list(category):
             if item["sha256"] == digest:
                 return item, True
         # Keep the extension even when a very long filename needs shortening.
         raw_name = str(filename or "文件").replace("\\", "/").rsplit("/", 1)[-1]
         suffix = re.sub(r"[^.\w+-]", "_", Path(raw_name).suffix[:16])
         name = safe_component(Path(raw_name).stem, "文件") + suffix
-        size = Path(temporary).stat().st_size
-        if replace_same_name:
-            for item in existing:
-                if item.get("kind") == kind and item.get("name") == name and item.get("size") == size:
-                    directory = folder / item["id"]
-                    original = directory / "原件" / name
-                    original.parent.mkdir(parents=True, exist_ok=True)
-                    staged = original.with_name('.replace-' + uuid.uuid4().hex + suffix)
-                    try:
-                        shutil.copyfile(temporary, staged)
-                        staged.replace(original)
-                    finally:
-                        staged.unlink(missing_ok=True)
-                    item["sha256"] = digest
-                    item["size"] = size
-                    item["conversion"] = {"status": "none"}
-                    atomic_json(directory / "asset.json", item)
-                    return item, True
         item = {"id": uuid.uuid4().hex, "name": name, "kind": kind,
                 "sha256": digest, "size": Path(temporary).stat().st_size,
                 "created_at": local_now(), "conversion": {"status": "none"}, "sync": []}

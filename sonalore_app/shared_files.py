@@ -214,34 +214,18 @@ class SharedCourseFiles:
         return self._path(folder, target.relative_to(folder))
 
     @serialized
-    def import_file(self, category, temporary, filename, kind, *, replace_same_name=False):
+    def import_file(self, category, temporary, filename, kind):
         from .course_files import KINDS, digest_file
         if kind not in KINDS:
             raise ValueError("文件类型无效")
         folder = self.folder(category, create=True)
         size = Path(temporary).stat().st_size
         digest = digest_file(temporary)
-        existing = self.scan(category)
-        for item in existing:
+        for item in self.scan(category):
             if item["size"] == size and (item.get('sha256') or digest_file(self._path(folder, item['relative_path']))) == digest:
                 return item, True
         raw = str(filename or "文件").replace('\\', '/').rsplit('/', 1)[-1]
         name = safe_component(Path(raw).stem, "文件") + Path(raw).suffix[:16]
-        if replace_same_name:
-            for item in existing:
-                if item.get("kind") == kind and item.get("name") == name and item.get("size") == size:
-                    target = self._path(folder, item["relative_path"])
-                    work = target.parent / ('.upload-' + uuid.uuid4().hex)
-                    try:
-                        shutil.copyfile(temporary, work)
-                        work.replace(target)
-                    finally:
-                        work.unlink(missing_ok=True)
-                    self.cache.clear()
-                    updated = next(it for it in self.scan(category) if it["relative_path"] == item["relative_path"])
-                    updated.update(kind=kind, sha256=digest)
-                    self.save(category, updated)
-                    return updated, True
         target = folder / name
         index = 2
         while target.exists():
