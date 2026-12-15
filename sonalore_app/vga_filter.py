@@ -240,8 +240,8 @@ def write_filtered_pdf(result, out_pdf, *, cancel=None):
                     page.insert_text((box.x0 + size * .3, box.y0 + size * 1.3), '作业讲解',
                                      fontname='china-s', fontsize=size, color=(.25, .25, .25), overlay=True)
             pdf.set_toc(toc)
-            pdf.set_metadata({})
             staged = Path(raw) / 'filtered.pdf'
-            pdf.save(staged, deflate=True)
+            # A random trailer ID would defeat content-based deduplication.
+            pdf.save(staged, deflate=True, no_new_id=True)
         staged.replace(destination)
     return result.manifest()

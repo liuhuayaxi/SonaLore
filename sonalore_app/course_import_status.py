@@ -3,7 +3,7 @@ import hashlib
 
 
 LABELS = {
-    'completed': '已入库', 'slides_ready': '仅课件已归档', 'partial': '部分入库', 'running': '入库中',
+    'completed': '已入库', 'partial': '部分入库', 'running': '入库中',
     'queued': '已排队', 'paused': '已暂停', 'interrupted': '待继续',
     'removed': '已移除', 'slides_only': '课件已归档', 'new': '',
 }

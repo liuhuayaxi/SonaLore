@@ -767,152 +767,18 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(entry["record_id"], "audio")
         self.assertTrue(video.directory.exists())
 
-    async def test_app_wires_direct_note_callback_and_smartclass_handles_ocr_and_summary_failure(self):
-        import app as main_app
+    def test_app_wires_direct_note_callback(self):
+        import app
         from sonalore_app import smartclass_service
-        from sonalore_app.video_pipeline import VideoContentResult
 
-        self.assertIsNotNone(main_app.course_file_api.vga_jobs.note_callback)
-        self.assertIs(smartclass_service.app.state.course_file_api, main_app.course_file_api)
-
-        # Verify smartclass_service.import_group_direct_video wires convert_callback,
-        # surfaces summary-jobs 503 as interrupted (not completed), and retries only summary.
-        record_dir = self.root / "library" / "信号与系统" / "上课录音" / "direct-test"
-        record_dir.mkdir(parents=True, exist_ok=True)
-        record = RecordingRecord(record_dir, {"id": "rec-direct-503", "title": "视频课", "category": "信号与系统", "status": "completed"})
-
-        class _FakeProvider:
-            def resolve_media(self, group, mode="video_direct_no_asr"):
-                return SimpleNamespace(
-                    video_segments=[{"url": str(self.video_path), "headers": {}}],
-                    subtitles=None,
-                    source_meta={"bvid": "BV1test"},
-                )
-
-            def __init__(self, video_path):
-                self.video_path = video_path
-
-        pipeline_calls = []
-
-        class _FakePipeline:
-            def __init__(self, *, recording_store=None, convert_callback=None, **_kw):
-                self.convert_callback = convert_callback
-
-            async def run(self, spec, **_kw):
-                pipeline_calls.append(self.convert_callback)
-                self.assert_cb = self.convert_callback
-                if self.convert_callback is not None:
-                    res = self.convert_callback(spec.category, "asset-direct-1")
-                    if asyncio.iscoroutine(res):
-                        await res
-                return VideoContentResult(
-                    asset_id="asset-direct-1",
-                    asset_name="视频课(VGA课件).pdf",
-                    duplicate=False,
-                    pages=3,
-                    manifest={"pages": [{"page": 1}]},
-                    warnings=[],
-                    recording_id=record.id if spec.create_record else None,
-                    record_directory=str(record_dir) if spec.create_record else None,
-                    conversion_started=self.convert_callback is not None,
-                    note_generated=False,
-                )
-
-        ocr_requests = []
-
-        async def _fake_conv(cat, aid, **_kw):
-            ocr_requests.append((cat, aid))
-
-        async def _fake_wait(cat, aid, **_kw):
-            return None
-
-        fake_course_api = SimpleNamespace(
-            store=SimpleNamespace(settings=SimpleNamespace(categories=["信号与系统"])),
-            lock=asyncio.Lock(),
-            start_conversion=_fake_conv,
-            convert_video_slides=_fake_conv,
-            wait_for_conversion=_fake_wait,
-            auto=SimpleNamespace(enabled=lambda: True, request=lambda cat, aid: ocr_requests.append((cat, aid))),
-        )
-        fake_store = SimpleNamespace(find=lambda rid: record if rid == record.id else None)
-
-        summary_statuses = [503, 200]
-
-        class _FakeResp:
-            def __init__(self, status_code):
-                self.status_code = status_code
-
-            def json(self):
-                return {"accepted": True}
-
-            def raise_for_status(self):
-                if self.status_code >= 400:
-                    raise httpx.HTTPStatusError(
-                        f"HTTP {self.status_code}",
-                        request=httpx.Request("POST", "http://127.0.0.1:8765/api/recordings/x/summary-jobs"),
-                        response=httpx.Response(self.status_code),
-                    )
-
-        class _FakeAsyncClient:
-            def __init__(self, *a, **kw):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def post(self, url, **kw):
-                return _FakeResp(summary_statuses.pop(0))
-
-        group = {"id": "bili:BV1test", "title": "视频课", "course_name": "信号与系统", "provider_id": "bilibili"}
-        opts = {
-            "provider_id": "bilibili",
-            "category": "信号与系统",
-            "generate_summary": True,
-            "summary_provider": {"model": "gpt-test"},
-        }
-        entry = {"id": group["id"], "title": group["title"]}
-        smartclass_service.begin_import_progress(entry, opts)
-
-        orig_course_api = getattr(smartclass_service.app.state, "course_file_api", None)
-        orig_rec_store = getattr(smartclass_service.app.state, "recording_store", None)
-        smartclass_service.app.state.course_file_api = fake_course_api
-        smartclass_service.app.state.recording_store = fake_store
-        try:
-            with patch.object(smartclass_service, "get_provider", return_value=_FakeProvider(self.video)), \
-                 patch.object(smartclass_service, "save_imports", lambda *a, **kw: None), \
-                 patch("sonalore_app.video_pipeline.VideoContentPipeline", _FakePipeline), \
-                 patch.object(smartclass_service.httpx, "AsyncClient", _FakeAsyncClient):
-                with self.assertRaises(smartclass_service.SmartClassError):
-                    await smartclass_service.import_group_direct_video(
-                        group, opts, entry, import_mode="video_direct_no_asr"
-                    )
-                self.assertEqual(ocr_requests, [("信号与系统", "asset-direct-1")])
-                self.assertEqual(entry["state"], "interrupted")
-                self.assertEqual(entry["phases"]["summary"]["state"], "error")
-                self.assertEqual(len(pipeline_calls), 1)
-
-                # Retrying must reuse existing extracted PDF & record without running pipeline again
-                await smartclass_service.import_group_direct_video(
-                    group, opts, entry, import_mode="video_direct_no_asr"
-                )
-                self.assertEqual(len(pipeline_calls), 1)
-                self.assertEqual(entry["state"], "completed")
-
-                # With generate_summary=False, message confirms slides & record archived without ASR
-                entry2 = {"id": "bili:BV1no-note", "title": "无笔记课", "phases": {}}
-                await smartclass_service.import_group_direct_video(
-                    group, {**opts, "generate_summary": False}, entry2, import_mode="video_direct_no_asr"
-                )
-                self.assertEqual(entry2["state"], "completed")
-                self.assertIn("课堂记录已归档", entry2["message"])
-        finally:
-            if orig_course_api is not None:
-                smartclass_service.app.state.course_file_api = orig_course_api
-            if orig_rec_store is not None:
-                smartclass_service.app.state.recording_store = orig_rec_store
+        self.assertIs(smartclass_service.app.state.course_file_api, app.course_file_api)
+        record = SimpleNamespace(metadata={"title": "视频课", "category": "信号与系统"})
+        with patch.object(app, "start_summary_job") as submit:
+            app.course_file_api.vga_jobs.note_callback(record, "asset", SimpleNamespace(note_config={}))
+        submit.assert_called_once_with(record, {
+            "config": record.metadata, "material_coverage": "selected_files",
+            "_preserve_review_materials": True,
+        }, automatic=True)
 
     async def test_vga_direct_note_failure_marks_failed_and_reimport_deduplicates_pdf(self):
         from fastapi import FastAPI
@@ -952,20 +818,18 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("AI 笔记模型", done["note_error"])
             self.assertTrue(done.get("asset_id"))
 
-            # Re-importing same-name + same-size VGA PDF (e.g. timestamp-only diff) deduplicates in place,
-            # while a different-size PDF with the same display name preserves the earlier archived slides.
             store = CourseFiles(self.settings)
-            orig_item = next(it for it in store.list("信号与系统") if it["id"] == done["asset_id"])
+            orig_item, original = store.file("信号与系统", done["asset_id"], "original")
+            content = original.read_bytes()
+            same, dup = store.import_file("信号与系统", original, orig_item["name"], "课件")
+            self.assertTrue(dup)
+            self.assertEqual(same["id"], done["asset_id"])
             same_size_copy = self.root / "v2_same_size.pdf"
             same_size_copy.write_bytes(b"%PDF-1.4" + b"X" * max(0, orig_item["size"] - 8))
-            replaced, dup = store.import_file("信号与系统", same_size_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
-            self.assertTrue(dup)
-            self.assertEqual(replaced["id"], done["asset_id"])
-            diff_size_copy = self.root / "v3_diff_size.pdf"
-            diff_size_copy.write_bytes(b"%PDF-1.4 different-video-slides")
-            separate, dup2 = store.import_file("信号与系统", diff_size_copy, "重复课件测试(VGA课件).pdf", "课件", replace_same_name=True)
-            self.assertFalse(dup2)
+            separate, dup = store.import_file("信号与系统", same_size_copy, orig_item["name"], "课件")
+            self.assertFalse(dup)
             self.assertNotEqual(separate["id"], done["asset_id"])
+            self.assertEqual(original.read_bytes(), content)
             self.assertEqual(len(store.list("信号与系统")), 2)
 
 

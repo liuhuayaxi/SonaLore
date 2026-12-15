@@ -52,10 +52,8 @@ class CoursewareAuto:
     def status(self):
         return {**self.settings.read(), 'env_disabled': env_disabled(), 'enabled': self.enabled(), 'pending': len(self.queue)}
 
-    def request(self, category, asset_id, *, force=False):
+    def request(self, category, asset_id):
         key = (category, asset_id)
-        if force:
-            self.seen.discard(key)
         if self.enabled() and key not in self.queue and key not in self.seen and key not in self.api.tasks:
             self.queue.append(key)
             self.wake()

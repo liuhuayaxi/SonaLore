@@ -195,15 +195,12 @@ class VGAJobs:
                     stop.set()
                     await asyncio.gather(worker, return_exceptions=True)
                     raise
-                direct_note_args = None
                 async with self.lock:
                     if stop.is_set():
                         job.update(status='cancelled', stage='已取消，未导入课件')
                     else:
                         job.update(progress=97, stage='正在保存课件到课程资料库')
-                        item, duplicate = self.store.import_file(
-                            job['category'], output, job['name'], '课件', replace_same_name=True
-                        )
+                        item, duplicate = self.store.import_file(job['category'], output, job['name'], '课件')
                         extraction_mode = job.get('extraction_mode', 'slides_pdf_only')
                         if extraction_mode == 'direct_note':
                             spec = VideoContentJobSpec(

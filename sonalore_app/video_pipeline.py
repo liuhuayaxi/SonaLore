@@ -509,9 +509,7 @@ class VideoContentPipeline:
                     if folder.is_symlink() or folder.resolve() != folder or folder.parent != root:
                         raise ValueError("课程目录必须在资料库内")
                     settings.add_category(spec.category)
-                item, duplicate = self.store.import_file(
-                    spec.category, output_pdf, clean_name, "课件", replace_same_name=True
-                )
+                item, duplicate = self.store.import_file(spec.category, output_pdf, clean_name, "课件")
                 return item, duplicate
 
             if lock is not None:

@@ -74,9 +74,7 @@ async def extract_courseware(sources, record, category, stop):
             from .video_pipeline import video_path_component
             title = video_path_component(record.metadata.get('title') or '课堂', '课堂')
             try:
-                item, _ = CourseFiles(app_settings).import_file(
-                    category, pdf, title + '(VGA课件).pdf', '课件', replace_same_name=True,
-                )
+                item, _ = CourseFiles(app_settings).import_file(category, pdf, title + '(VGA课件).pdf', '课件')
             except (ValueError, OSError) as exc:
                 raise CoursewareArchiveError('课件 PDF 无法归档到课程资料库') from exc
             return item['id']

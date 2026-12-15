@@ -98,6 +98,9 @@ class VGAFilterTests(unittest.TestCase):
         self.assertEqual(result.pages[0].kind, 'slide')
         output = self.root / 'sections.pdf'
         manifest = write_filtered_pdf(result, output)
+        repeated = self.root / 'repeated.pdf'
+        write_filtered_pdf(result, repeated)
+        self.assertEqual(output.read_bytes(), repeated.read_bytes())
         self.assertEqual(manifest['pages'][0]['section'], '课件')
         with pymupdf.open(output) as pdf:
             self.assertEqual([row[1] for row in pdf.get_toc()], ['课件', '作业讲解'])

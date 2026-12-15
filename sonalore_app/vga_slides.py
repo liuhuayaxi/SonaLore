@@ -181,6 +181,7 @@ def write_slides_pdf(slides, out_pdf):
         staged = Path(raw) / 'slides.pdf'
         for index, slide in enumerate(slides):
             with Image.open(slide.image_path) as image:
-                image.convert('RGB').save(staged, 'PDF', append=index > 0, resolution=72)
+                image.convert('RGB').save(staged, 'PDF', append=index > 0, resolution=72,
+                                          creationDate=None, modDate=None)
         staged.replace(destination)
     return {'pages': [slide.manifest() for slide in slides]}
