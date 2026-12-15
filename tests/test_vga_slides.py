@@ -69,6 +69,8 @@ class VGASlideTests(unittest.TestCase):
         self.assertGreater(progress[-1][1], progress[-1][0])
         pdf = self.root / 'slides.pdf'
         manifest = write_slides_pdf(slides, pdf)
+        self.assertNotIn(b'/CreationDate', pdf.read_bytes())
+        self.assertNotIn(b'/ModDate', pdf.read_bytes())
         self.assertEqual(pdf_operation('page_count', path=str(pdf)), 3)
         self.assertEqual(len(json.loads(json.dumps(manifest))['pages']), 3)
         self.assertEqual(len(extract_slides(video, skip_revisited=False)), 4)

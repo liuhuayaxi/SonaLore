@@ -287,6 +287,35 @@ class PluggableAsrProvidersTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+        # Verify real _transcribe_local -> load(force_local=True) starts the local worker
+        # even while provider is still configured as custom_api.
+        fake_model_dir = Path(self._tmp.name) / "fake-local-asr"
+        fake_model_dir.mkdir(parents=True, exist_ok=True)
+        real_manager = ModelManager(fake_model_dir)
+        real_manager.custom_model_path = fake_model_dir
+        starts = []
+
+        class _AliveWorker:
+            def is_alive(self):
+                return True
+
+        def fake_start():
+            starts.append(1)
+            real_manager.worker = _AliveWorker()
+
+        real_manager._start_worker_sync = fake_start
+        real_manager._infer_sync = lambda *_args, **_kwargs: ("真实回退加载成功", "Chinese")
+        real_manager.schedule_unload = lambda: None
+        text2, lang2, _ = await real_manager.transcribe(
+            np.zeros(1600, dtype=np.float32),
+            "zh",
+            "",
+            transport=httpx.MockTransport(failing_handler),
+        )
+        self.assertEqual(len(starts), 1)
+        self.assertEqual(text2, "真实回退加载成功")
+        self.assertEqual(lang2, "Chinese")
+
     async def test_switch_back_to_local_and_custom_local_model_path_override(self):
         import app
 

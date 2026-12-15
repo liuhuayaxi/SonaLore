@@ -50,8 +50,16 @@ def main():
                       "strategy": strategy}, ensure_ascii=False), flush=True)
     print(f"SonaLore MinerU {version} · tier={tier} · all pages", flush=True)
     print('SONALORE_STAGE parse', flush=True)
-    result = parse(args.source, tier=tier, ocr_mode=settings["ocr_mode"],
-                   image_analysis=settings["image_analysis"], page_range="all")
+    try:
+        result = parse(args.source, tier=tier, ocr_mode=settings["ocr_mode"],
+                       image_analysis=settings["image_analysis"], page_range="all")
+    except TypeError as exc:
+        if settings["ocr_mode"] == "auto" and "private_ranges" in str(exc):
+            print("SONALORE_NOTICE MinerU 4.0.10 auto 模式遇到原生文本层 private_ranges 兼容问题，自动切换 ocr 模式重试", flush=True)
+            result = parse(args.source, tier=tier, ocr_mode="ocr",
+                           image_analysis=settings["image_analysis"], page_range="all")
+        else:
+            raise
     args.output.mkdir(parents=True, exist_ok=True)
     print('SONALORE_STAGE save', flush=True)
     result.save(FileBasedDataWriter(str(args.output)))

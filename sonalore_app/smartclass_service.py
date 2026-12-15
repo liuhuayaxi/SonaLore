@@ -171,7 +171,9 @@ def select_account_queue(username, legacy_owner):
 def queue_view():
     return {"paused": queue_state.get("paused", False),
             "remaining": sum(i.get("state") != "completed" for i in queue_state["items"]),
-            "items": [{"id": i["group"]["id"], "title": i["group"]["title"], "state": i["state"]} for i in queue_state["items"]]}
+            "items": [{"id": i["group"]["id"], "title": i["group"]["title"], "state": i["state"],
+                       "message": imports.get(i["group"]["id"], {}).get("message", "")}
+                      for i in queue_state["items"]]}
 
 for item in imports.values():
     # The note PDF page-review phase was removed; older receipts may list it.
@@ -552,6 +554,8 @@ async def reload_providers():
 
 @app.post("/api/resolve-url")
 async def resolve_provider_url(data: ResolveUrlRequest):
+    if not provider_registry.is_enabled(data.provider_id):
+        raise HTTPException(400, "该课程来源已停用，请在设置中启用")
     provider = get_provider(data.provider_id)
     if provider is None:
         raise HTTPException(404, f"未找到课程来源插件：{data.provider_id}")
@@ -644,6 +648,8 @@ async def connect(username, password, save, replay_only=False):
             pending_cache.clear()
             status["account_revision"] = time.time_ns()
         client.use_account(username, user, cookies)
+        # Startup signs in with the preferred account without rewriting it.
+        status["temporary_login"] = accounts.credentials() != (username, password)
         return identity
 
     try:
@@ -729,6 +735,8 @@ async def forget_account(data: SavedAccountSelection):
     accounts = SavedAccounts(STATE_DIR)
     if data.username in accounts.accounts:
         accounts.forget(data.username)
+        if data.username == client.username:
+            status["temporary_login"] = True
     return {"forgotten": True}
 
 
@@ -1038,7 +1046,7 @@ def category_for(name, profiles):
 
 async def consume_stream(local, path, entry, **kwargs):
     complete = None
-    async with local.stream("POST", WORKBENCH + path, **kwargs) as response:
+    async with local.stream("POST", WORKBENCH + path, headers={"Origin": WORKBENCH}, **kwargs) as response:
         if response.status_code != 200:
             raise SmartClassError(f"文件转写服务返回 HTTP {response.status_code}")
         async for line in response.aiter_lines():
@@ -1094,7 +1102,7 @@ async def poll_course_stream(local, ident):
 
 async def import_stream(local, group, config, entry, run_options: dict | None = None):
     """The decoder blocks only on durable upload, while the main server runs ASR."""
-    headers = {"X-SonaLore-Client": "smartclass"}
+    headers = {"X-SonaLore-Client": "smartclass", "Origin": WORKBENCH}
     provider_id = str(
         (run_options or {}).get("provider_id")
         or group.get("provider_id")
@@ -1141,7 +1149,7 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
     # Only this download uses the provider's current media URLs and request headers.
     archived_sources = archive_source_metadata(sources)
     response = await local.post(WORKBENCH + "/api/course-streams", json={
-        "key": group["id"], "duration": group["duration"], "config": config,
+        "key": group["id"], "duration": group.get("duration", 0), "config": config,
         "sources": archived_sources,
     }, headers=headers)
     if response.status_code == 404:
@@ -1250,28 +1258,43 @@ async def import_stream(local, group, config, entry, run_options: dict | None = 
                     r.raise_for_status()
                     finished_input = True
             state = await poll_course_stream(local, ident)
-            expected = max(1, float(state.get("expected_seconds") or group["duration"]))
-            download_percent = min(100, 100 * state["download_seconds"] / expected)
-            asr_percent = min(100, 100 * state["asr_seconds"] / expected)
-            progress_message = f"获取 {download_percent:.0f}% · 转写 {asr_percent:.0f}%"
+            raw_expected = float(state.get("expected_seconds") or group.get("duration") or 0)
+            expected = raw_expected if raw_expected > 0 else 0.0
+            download_percent = 100 if state.get("download_complete") else (min(100, 100 * state["download_seconds"] / expected) if expected > 0 else (50 if state["download_seconds"] else 0))
+            asr_percent = 100 if state.get("asr_complete") or state["status"] == "completed" else (min(100, 100 * state["asr_seconds"] / expected) if expected > 0 else (50 if state["asr_seconds"] else 0))
+            progress_message = (
+                f"获取 {download_percent:.0f}% · 转写 {asr_percent:.0f}%"
+                if expected > 0
+                else f"已获取 {state['download_seconds']/60:.1f} 分钟 · 已转写 {state['asr_seconds']/60:.1f} 分钟"
+            )
             if "correction" in entry.get("phases", {}):
                 progress_message += f" · 精修 {state['corrected_segments']}/{state['segments']} 段"
             entry.update(download_seconds=state["download_seconds"], asr_seconds=state["asr_seconds"],
                          corrected_segments=state["corrected_segments"], segments=state["segments"],
                          ai_errors=state["ai_errors"], metrics=state.get("metrics", {}),
                          message=progress_message)
+            download_detail = (
+                f"{state['download_seconds']/60:.1f}/{expected/60:.1f} 分钟"
+                if expected > 0
+                else f"{state['download_seconds']/60:.1f} 分钟"
+            )
             update_import_phase(
                 entry,
                 "download",
                 100 if state.get("download_complete") else download_percent,
-                f"{state['download_seconds']/60:.1f}/{expected/60:.1f} 分钟" if state["download_seconds"] or finished_input else entry["phases"]["download"]["detail"],
+                download_detail if state["download_seconds"] or finished_input else entry["phases"]["download"]["detail"],
                 "completed" if state.get("download_complete") else entry["phases"]["download"]["state"],
+            )
+            asr_detail = (
+                '语音转写已保存 · '+str(state['segments'])+' 段'
+                if state.get('asr_complete')
+                else (f"{state['asr_seconds']/60:.1f}/{expected/60:.1f} 分钟" if expected > 0 else f"{state['asr_seconds']/60:.1f} 分钟")
             )
             update_import_phase(
                 entry,
                 "asr",
                 100 if state.get('asr_complete') or state["status"] == "completed" else asr_percent,
-                '语音转写已保存 · '+str(state['segments'])+' 段' if state.get('asr_complete') else f"{state['asr_seconds']/60:.1f}/{expected/60:.1f} 分钟",
+                asr_detail,
                 "completed" if state.get('asr_complete') or state["status"] == "completed" else "running",
             )
             if "correction" in entry.get("phases", {}):
@@ -1558,6 +1581,17 @@ async def extract_group_video(group, options, entry, import_mode, files):
     save_imports()
 
 
+async def submit_course_summary(local, record_id, payload):
+    response = await local.post(
+        WORKBENCH + f"/api/recordings/{record_id}/summary-jobs",
+        headers={"Origin": WORKBENCH}, json=payload,
+    )
+    response.raise_for_status()
+    receipt = response.json()
+    if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
+        raise ValueError("笔记任务未确认")
+
+
 async def import_group_direct_video(group: dict, options: dict, entry: dict, *, import_mode: str):
     files = getattr(app.state, "course_file_api", None)
     if files is None:
@@ -1613,15 +1647,7 @@ async def import_group_direct_video(group: dict, options: dict, entry: dict, *, 
                     "summary_system_prompt": options.get("summary_system_prompt", ""),
                     "abstract_system_prompt": options.get("abstract_system_prompt", ""),
                 }
-                resp = await local.post(
-                    WORKBENCH + f"/api/recordings/{entry['record_id']}/summary-jobs",
-                    headers={"Origin": WORKBENCH},
-                    json=summary_body,
-                )
-                resp.raise_for_status()
-                receipt = resp.json()
-                if not isinstance(receipt, dict) or receipt.get("accepted") is not True:
-                    raise ValueError("笔记任务未确认")
+                await submit_course_summary(local, entry["record_id"], summary_body)
             update_import_phase(entry, "summary", 20, "视频图文笔记已提交到后台", "running")
         except (httpx.HTTPError, ValueError):
             entry.update(state="interrupted", summary_generated=False,
@@ -1720,7 +1746,7 @@ async def import_group(group: dict, run_options: dict | None = None):
                   "ai": {"summary_provider": options.get("summary_provider", {}),
                          "correction_provider": options.get("correction_provider") or options.get("summary_provider", {}),
                          "system_prompt": profile.get("ai_system_prompt", "")}}
-        if group["duration"] > 7200:
+        if group.get("duration", 0) > 7200:
             raise SmartClassError("两节回放合计超过 2 小时，超出现有文件转写上限")
         if options.get("generate_summary", True) and not options.get("summary_provider", {}).get("model"):
             raise SmartClassError("请在笔记设置中填写 AI 模型，或从语音工作台的课程回放入口同步设置")
@@ -1825,9 +1851,8 @@ async def import_group(group: dict, run_options: dict | None = None):
                 }
                 if vga_enabled and (entry.get("vga") or {}).get("status") == "completed":
                     summary_body["preserve_review_materials"] = True
-                response = await local.post(WORKBENCH + f"/api/recordings/{complete['id']}/summary-jobs", json=summary_body)
-                response.raise_for_status()
-            except httpx.HTTPError:
+                await submit_course_summary(local, complete["id"], summary_body)
+            except (httpx.HTTPError, ValueError):
                 # A failure of this optional task does not undo ASR completion
                 # or consume a course-ingestion slot indefinitely.
                 entry.update(state="interrupted", summary_generated=False, message="转写已归档，笔记提交尚未确认；可在任务中心重试此课次")
@@ -1910,6 +1935,7 @@ async def run_queue(*, retry_interrupted=True):
                 save_queue()
             await import_group(group, item["options"])
             item["state"] = "completed"
+            pending_cache.clear()
             for hook in import_completed_hooks:
                 try:
                     hook(imports.get(group["id"]) or {})
@@ -1982,13 +2008,27 @@ async def run_queue(*, retry_interrupted=True):
             stop_event.set()
             await asyncio.gather(*active, return_exceptions=True)
     remaining = queue_view()["remaining"]
-    status.update(state="connected", message=f"还有 {remaining} 项已保存，可点击继续队列" if remaining else "回放导入已结束，后续笔记进度见任务中心")
+    interrupted_msg = next(
+        (imports.get(i["group"]["id"], {}).get("message", "")
+         for i in queue_state["items"]
+         if i.get("state") == "interrupted" and imports.get(i["group"]["id"], {}).get("message")),
+        "",
+    )
+    if remaining and interrupted_msg:
+        end_message = f"还有 {remaining} 项已保存，可点击继续队列（最近中断：{interrupted_msg}）"
+    elif remaining:
+        end_message = f"还有 {remaining} 项已保存，可点击继续队列"
+    else:
+        end_message = "回放导入已结束，后续笔记进度见任务中心"
+    status.update(state="connected", message=end_message)
 
 
 @app.post("/api/import")
 async def start_import(data: Selection):
     global job
     provider_id = data.provider_id or SCHOOL
+    if not provider_registry.is_enabled(provider_id):
+        raise HTTPException(400, "该课程来源已停用，请在设置中启用")
     groups = groups_for(provider_id)
     catalog = catalog_for(provider_id)
     if data.lessons:
@@ -2033,6 +2073,17 @@ async def start_import(data: Selection):
         raise HTTPException(409, "账号已切换，请刷新后重新选择")
     if any(not selected(ident) for ident in data.ids):
         raise HTTPException(400, "课次列表已更新，请重新选择")
+    # Import and queue journals share lesson IDs across all providers.
+    queued = {item["group"]["id"]: item for item in journal["items"]}
+    for ident in data.ids:
+        previous = queued.get(ident)
+        source = None
+        if previous:
+            source = (previous.get("options") or {}).get("provider_id") or previous["group"].get("provider_id")
+        history = imports.get(ident, {}).get("provider_id")
+        if ((previous and (source or history or SCHOOL) != provider_id)
+                or (ident in imports and (history or source or SCHOOL) != provider_id)):
+            raise HTTPException(409, "不同课程来源的课次标识重复，请为课次使用独立标识")
     is_external_provider = bool(data.provider_id and data.provider_id != "njupt_smartclass") or any(
         (selected(ident) or {}).get("provider_id", "njupt_smartclass") != "njupt_smartclass"
         for ident in data.ids
@@ -2044,7 +2095,7 @@ async def start_import(data: Selection):
     message = "已保存课次，等待连接或恢复队列，可在任务中心重试" if deferred else "已加入入库队列"
     added = []
     for ident in dict.fromkeys(data.ids):
-        item = next((i for i in queue_state["items"] if i["group"]["id"] == ident), None)
+        item = queued.get(ident)
         # HTTP retries and overlapping selections must not reset a live task.
         if item and item["state"] in {"queued", "running"}:
             continue
@@ -2071,7 +2122,7 @@ async def start_import(data: Selection):
             item_opts = {**item_opts, "category": data.category}
         item.update(state=state, options=item_opts)
         entry = imports.setdefault(ident, {"id": ident, "title": group["title"]})
-        entry.update(state=state, message=message)
+        entry.update(state=state, message=message, provider_id=item_opts["provider_id"])
         if group.get("videos"):
             entry["video_ids"] = video_ids(group)
         added.append(ident)
@@ -2110,6 +2161,13 @@ async def resume_queue(lesson_id: str = ""):
                         and not stop_event.is_set() and not queue_state.get("paused"))
     if not append_to_runner:
         check_idle()
+    if not lesson_id:
+        # Move previously interrupted items after paused/queued items so a failing
+        # first item never blocks subsequent queued lessons on resume.
+        prioritized = [item for item in queue_state["items"] if item["state"] != "interrupted"]
+        interrupted_items = [item for item in queue_state["items"] if item["state"] == "interrupted"]
+        queue_state["items"] = prioritized + interrupted_items
+        items = queue_state["items"]
     for item in items:
         if item["state"] != "completed":
             item["state"] = "queued"

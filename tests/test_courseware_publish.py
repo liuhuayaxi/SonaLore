@@ -22,9 +22,10 @@ def git(repo, *args, env):
 
 class PublishTests(unittest.TestCase):
     def setUp(self):
-        self.root = Path(self.id().split('.')[-1])
-        # isolation already points private data at a temp dir; use another folder beside the links.
-        self.base = sp.ROOT.parent / 'publish-fixture' / self.root.name
+        slug = hashlib.sha256(self.id().encode()).hexdigest()[:10]
+        # isolation already points private data at a temp dir; use a short folder beside the links
+        # so 64-char SHA page paths stay well under Windows MAX_PATH (260 chars).
+        self.base = sp.ROOT.parent / 'pf' / slug
         if self.base.exists():
             import shutil
             shutil.rmtree(self.base)

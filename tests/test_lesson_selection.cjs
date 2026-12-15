@@ -4,6 +4,22 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {environment, group, deferred, submitVideoSlides} = require('./fixtures/course_page.cjs');
 
+test('queue-only changes remove stale retry actions and target the selected lesson', async () => {
+  const env = environment();
+  const status = env.status();
+  const item = {id: 'p1&2', title: '课堂', state: 'interrupted', message: '提交失败'};
+  env.status = () => ({...status, queue: {items: [item]}});
+  await env.api.refresh();
+  const result = env.element('result');
+  const [retry, remove] = result.querySelectorAll('button');
+  await retry.onclick();
+  assert.ok(env.requests.some(r => r.url === '/api/resume?lesson_id=p1%262'));
+  env.status = () => ({...status, queue: {items: []}});
+  await remove.onclick();
+  assert.deepEqual(env.requests.find(r => r.url === '/api/queue/remove').body, {ids: [item.id]});
+  assert.equal(result.querySelectorAll('button').length, 0);
+});
+
 test('first Bilibili import updates the open lesson when the queue finishes', async () => {
   const course = 'bilibili:BV1ys411472E';
   const groups = ['p1', 'p2'].map(id => ({id, bvid:'BV1ys411472E', course_key:course,
@@ -123,6 +139,22 @@ test('provider endpoint and status polling honor disabled sources, order and an 
   assert.equal(env.element('urlInputControls').hidden, true);
   assert.equal(env.element('catalogCourseControls').hidden, true);
   assert.equal(env.element('import').disabled, true);
+});
+
+test('external catalogs never offer saved school accounts and refresh their own session', async () => {
+  const env = environment();
+  const providers = [{id: 'campus', kind: 'catalog'}];
+  const status = env.status();
+  env.status = () => ({...status, state:'idle', providers, saved_accounts:[{username:'school'}]});
+  env.providers = {providers};
+  await env.api.loadProviders();
+  await env.api.refresh();
+  assert.equal(env.element('savedAccountControls').hidden, true);
+  assert.equal(env.element('login').hidden, false);
+  await env.api.checkSession();
+  assert.equal(env.requests.find(r => r.url === '/api/ensure-session').body.provider_id, 'campus');
+  await env.element('refresh').onclick();
+  assert.ok(env.requests.some(r => r.url === '/api/refresh?provider_id=campus'));
 });
 
 test('manual lesson refresh bypasses standby and retains the selected catalog provider', async () => {

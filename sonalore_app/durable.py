@@ -2,10 +2,22 @@
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from .database import _hook_os_replace, get_db, is_managed_json_path
 from .platform_support import fsync_directory
+
+
+def _replace_with_retry(src, dst):
+    for attempt in range(5):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if os.name != "nt" or attempt == 4:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def atomic_bytes(path: Path, value: bytes):
@@ -22,7 +34,7 @@ def atomic_bytes(path: Path, value: bytes):
             output.write(value)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(name, path)
+        _replace_with_retry(name, path)
         fsync_directory(path.parent)
     finally:
         Path(name).unlink(missing_ok=True)

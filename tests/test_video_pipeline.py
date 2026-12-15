@@ -182,6 +182,30 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source_json["vga_asset_id"], result.asset_id)
         self.assertFalse("private-test-value" in json.dumps(source_json))
 
+    async def test_numbered_slides_reused_on_reextraction_but_keep_distinct_timelines(self):
+        store = CourseFiles(self.settings)
+        pipeline = VideoContentPipeline(store, manifest_root=self.private_root / "vga-slides")
+        spec = VideoContentJobSpec(
+            provider_id="local", category="信号与系统", title="第一讲",
+            video_segments=[VideoSegmentInput(source=self.video)],
+            extraction_mode="slides_pdf_only", emphasis_enabled=False,
+        )
+        path = self.root / "page.png"
+        fixture().save(path)
+        slides = [Slide(1, 0, 8, 7, path)]
+        with patch("sonalore_app.vga_slides.extract_slides", return_value=slides):
+            first = await pipeline.run(spec)
+            slides[0].end_sec = 12
+            second = await pipeline.run(spec)
+            repeated = await pipeline.run(spec)
+        self.assertNotEqual(first.asset_id, second.asset_id)
+        self.assertIn("（2）", second.asset_name)
+        self.assertTrue(repeated.duplicate)
+        self.assertEqual(second.asset_id, repeated.asset_id)
+        for result, end in ((first, 8), (second, 12)):
+            manifest = pipeline.manifest_root / f"{result.asset_id}.json"
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["pages"][0]["end_sec"], end)
+
     async def test_generate_direct_video_note_updates_record_and_markdown(self):
         store = CourseFiles(self.settings)
         pipeline = VideoContentPipeline(store, manifest_root=self.private_root / "vga-slides")
@@ -460,6 +484,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
 
         def post(request):
             requests.append(request)
+            self.assertEqual(service.imports["p1"]["vga"]["ocr"], "completed")
             self.assertEqual(request.headers.get("origin"), service.WORKBENCH)
             return httpx.Response(503 if len(requests) == 1 else 200, json={"accepted": len(requests) == 3})
 
@@ -766,6 +791,86 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
                                            "vga_extract": False})
         self.assertEqual(entry["record_id"], "audio")
         self.assertTrue(video.directory.exists())
+
+    def test_app_wires_direct_note_callback(self):
+        import app
+        from sonalore_app import smartclass_service
+
+        self.assertIs(smartclass_service.app.state.course_file_api, app.course_file_api)
+        record = SimpleNamespace(metadata={"title": "视频课", "category": "信号与系统"})
+        with patch.object(app, "start_summary_job") as submit:
+            app.course_file_api.vga_jobs.note_callback(record, "asset", SimpleNamespace(note_config={}))
+        submit.assert_called_once_with(record, {
+            "config": record.metadata, "material_coverage": "selected_files",
+            "_preserve_review_materials": True,
+        }, automatic=True)
+
+    async def test_cancelled_conversion_keeps_saved_asset_status(self):
+        from threading import Event
+        from sonalore_app.vga_jobs import VGAJobs
+
+        async def cancel(*args, stop):
+            stop.set()
+            raise ValueError("已取消")
+
+        store = CourseFiles(self.settings)
+        jobs = VGAJobs(store, asyncio.Lock(), {}, self.root / 'jobs', start_conversion=cancel)
+        job = {'category': '信号与系统', 'name': '已保存.pdf', 'video_path': str(self.video),
+               'extraction_mode': 'slides_ocr_pdf', 'emphasis_enabled': False}
+        await jobs.run(job, Event())
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertIn('课件已保存', job['stage'])
+        self.assertTrue(store.file(job['category'], job['asset_id'], 'original')[1].is_file())
+
+    async def test_vga_direct_note_failure_marks_failed_and_reimport_deduplicates_pdf(self):
+        from fastapi import FastAPI
+        import httpx
+        from sonalore_app.course_file_routes import CourseFileAPI
+        from sonalore_app.course_files import CourseFiles
+        def failing_note_callback(record, asset_id, spec):
+            raise RuntimeError("请先在设置中配置 AI 笔记模型")
+
+        api = CourseFileAPI(self.settings, None, None, asyncio.Lock(), note_callback=failing_note_callback)
+        api.vga_jobs.start_conversion = AsyncMock()
+        service = FastAPI()
+        service.include_router(api.router)
+
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=service),
+            base_url="http://127.0.0.1:8765",
+            headers={"Origin": "http://127.0.0.1:8765", "X-SonaLore-Client": "course-files"},
+        ) as client:
+            res = await client.post(
+                "/api/course-files/from-vga",
+                json={
+                    "category": "信号与系统",
+                    "video_path": str(self.video),
+                    "display_name": "重复课件测试",
+                    "extraction_mode": "direct_note",
+                },
+            )
+            self.assertEqual(res.status_code, 200, res.text)
+            ident = res.json()["id"]
+            await asyncio.gather(*list(api.tasks.values()))
+            done = (await client.get(f"/api/course-files/from-vga/{ident}")).json()
+            self.assertEqual(done["status"], "failed", done)
+            self.assertFalse(done["note_job_submitted"])
+            self.assertIn("AI 笔记模型", done["note_error"])
+            self.assertTrue(done.get("asset_id"))
+
+            store = CourseFiles(self.settings)
+            orig_item, original = store.file("信号与系统", done["asset_id"], "original")
+            content = original.read_bytes()
+            same, dup = store.import_file("信号与系统", original, orig_item["name"], "课件")
+            self.assertTrue(dup)
+            self.assertEqual(same["id"], done["asset_id"])
+            same_size_copy = self.root / "v2_same_size.pdf"
+            same_size_copy.write_bytes(b"%PDF-1.4" + b"X" * max(0, orig_item["size"] - 8))
+            separate, dup = store.import_file("信号与系统", same_size_copy, orig_item["name"], "课件")
+            self.assertFalse(dup)
+            self.assertNotEqual(separate["id"], done["asset_id"])
+            self.assertEqual(original.read_bytes(), content)
+            self.assertEqual(len(store.list("信号与系统")), 2)
 
 
 if __name__ == "__main__":

@@ -39,7 +39,7 @@ BILIBILI_USER_AGENT = (
 
 class _AccessLimited(ProviderError):
     def __init__(self):
-        super().__init__("B 站暂时限制了访问（HTTP 412），请稍后重试，或在浏览器中打开视频检查访问状态。")
+        super().__init__("B 站暂时限制了访问（HTTP 412），请稍后重试、填写 SESSDATA Cookie，或在浏览器中打开视频检查访问状态。")
 
 
 class BilibiliProvider(CourseProvider):
@@ -226,7 +226,10 @@ class BilibiliProvider(CourseProvider):
             if resp.status_code == 412:
                 raise _AccessLimited()
             resp.raise_for_status()
-            return resp.json()
+            data = resp.json()
+            if isinstance(data, dict) and data.get("code") == -412:
+                raise _AccessLimited()
+            return data
 
     def _download_headers(self, url: str, *, include_login: bool = True) -> dict[str, str]:
         target = urlparse(url)
@@ -292,6 +295,8 @@ class BilibiliProvider(CourseProvider):
                 "https://api.bilibili.com/x/web-interface/view",
                 params={"bvid": bvid},
             )
+        except ProviderError:
+            raise
         except Exception as exc:
             raise ProviderError(f"请求 Bilibili 视频信息失败 ({bvid}): {exc}") from exc
 

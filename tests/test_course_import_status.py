@@ -116,3 +116,33 @@ class StatusRoutesTests(unittest.IsolatedAsyncioTestCase):
                 status = await service.get_status(key)
                 self.assertEqual(status['lesson_statuses'][group['id']]['label'], '待继续')
                 read_videos.assert_called_once()
+
+    def test_slides_only_completed_without_recording_is_slides_ready_not_removed(self):
+        groups = lesson_groups([video('a', '2026-09-03 13:45:00', '2026-09-03 14:30:00', 6)], COURSE)
+        gid = groups[0]['id']
+        slides_imports = {
+            gid: {
+                'id': gid,
+                'state': 'completed',
+                'import_mode': 'slides_only',
+                'video_ids': ['a'],
+                'vga': {'status': 'completed', 'asset_id': 'asset-1'},
+            }
+        }
+        status = lesson_import_statuses(groups, [], slides_imports, [])
+        self.assertEqual(status[gid]['state'], 'slides_only')
+        self.assertEqual(status[gid]['label'], '课件已归档')
+        self.assertTrue(status[gid].get('vga_ready'))
+
+        deleted_recording_imports = {
+            gid: {
+                'id': gid,
+                'state': 'completed',
+                'import_mode': 'audio_asr_plus_vga',
+                'record_id': 'deleted-rec',
+                'video_ids': ['a'],
+            }
+        }
+        removed_status = lesson_import_statuses(groups, [], deleted_recording_imports, [])
+        self.assertEqual(removed_status[gid]['state'], 'removed')
+        self.assertEqual(removed_status[gid]['label'], '已移除')
