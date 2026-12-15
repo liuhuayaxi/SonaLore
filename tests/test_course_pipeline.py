@@ -395,20 +395,43 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
                 if path == '/api/recordings/saved-class':
                     return httpx.Response(200, json={'session': {**slim, 'directory': directory}})
                 if path.endswith('/summary-jobs'):
-                    return httpx.Response(200, json={'accepted': True})
+                    self.assertEqual(request.headers.get('origin'), service.WORKBENCH)
+                    return httpx.Response(200, json={'accepted': seen.count(('POST', path)) > 1})
                 if path.endswith('/summary-status'):
                     return httpx.Response(200, json={'running': False, 'status': 'completed'})
                 self.fail('Already transcribed audio must not be imported again: ' + path)
-            client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-            with patch.object(service.httpx, 'AsyncClient', return_value=client), \
+            client = httpx.AsyncClient
+            with patch.object(service.httpx, 'AsyncClient', side_effect=lambda **kw: client(
+                    transport=httpx.MockTransport(handler), **kw)), \
                  patch.object(service, 'import_stream', AsyncMock()) as stream, \
                  patch.object(service, 'consume_stream', AsyncMock()) as file_resume:
+                with self.assertRaisesRegex(SmartClassError, '尚未确认'):
+                    await service.import_group(group, {'generate_summary': True, 'summary_provider': {'model': 'saved'}})
+                self.assertEqual(service.imports['A']['state'], 'interrupted')
                 await service.import_group(group, {'generate_summary': True, 'summary_provider': {'model': 'saved'}})
             stream.assert_not_awaited()
             file_resume.assert_not_awaited()
             self.assertIn(('POST', '/api/recordings/saved-class/summary-jobs'), seen)
             self.assertEqual(service.imports['A']['state'], 'completed')
             self.assertEqual(service.imports['A']['directory'], directory)
+
+    async def test_provider_collision_does_not_reassign_an_interrupted_import(self):
+        service.imports['A'] = {'id': 'A', 'state': 'interrupted', 'record_id': 'saved'}
+        with patch.object(service, 'provider_groups', {'demo': self.groups}):
+            with self.assertRaises(service.HTTPException) as failed:
+                await service.start_import(service.Selection(ids=['B', 'A'], provider_id='demo'))
+        self.assertEqual(failed.exception.status_code, 409)
+        self.assertEqual(service.queue_state['items'], [])
+        self.assertEqual(list(service.imports), ['A'])
+        self.assertEqual(service.imports['A']['record_id'], 'saved')
+
+    async def test_disabled_source_cannot_resolve_or_queue_cached_lessons(self):
+        with patch.object(service.provider_registry, 'is_enabled', return_value=False):
+            with self.assertRaisesRegex(service.HTTPException, '已停用'):
+                await service.start_import(service.Selection(ids=['A']))
+            with self.assertRaisesRegex(service.HTTPException, '已停用'):
+                await service.resolve_provider_url(service.ResolveUrlRequest(query='lesson'))
+        self.assertFalse(service.queue_state['items'])
 
     async def test_append_during_transcription_preserves_runner_options_and_bounds(self):
         downloaded, transcribing = asyncio.Event(), asyncio.Event()

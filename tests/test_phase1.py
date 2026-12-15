@@ -116,6 +116,30 @@ class SchedulingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class DurableCourseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_missing_duration_stream_retains_fallback_across_chunks(self):
+        with tempfile.TemporaryDirectory() as root:
+            model = model_stub()
+            providers = iter([('local', True), ('custom_api', False)])
+            def transcribe(*args, on_provider, metrics, **kwargs):
+                provider, fallback = next(providers)
+                on_provider({'provider': provider, 'state': 'running', 'fallback': fallback})
+                metrics.update(provider=provider, fallback=fallback)
+                return '上课', 'Chinese', .01
+            model.transcribe.side_effect = transcribe
+            manager = manager_for(root, model)
+            self.addAsyncCleanup(manager.close)
+            payload = request('A', [source('A')])
+            del payload['duration']
+            state = await manager.create(payload)
+            self.assertEqual(state['expected_seconds'], 0)
+            job = manager.jobs[state['id']]
+            for index in range(2):
+                await job.accept(index, bytes(3 * 16000 * 2), {'source': index, 'samples': 0})
+            await job.finish_input(2)
+            await asyncio.wait_for(job.task, 5)
+            self.assertEqual(job.state['asr_execution']['provider'], 'custom_api')
+            self.assertTrue(job.state['asr_execution']['fallback'])
+
     async def test_ten_concurrent_submissions_have_one_task_and_restart_snapshot(self):
         with tempfile.TemporaryDirectory() as root:
             model = model_stub()

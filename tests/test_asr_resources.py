@@ -24,6 +24,15 @@ def recording(provider='remote_preferred', segments=None, **stream):
 
 
 class PlacementTests(unittest.TestCase):
+    def test_online_provider_is_not_reported_as_local_after_fallback(self):
+        record = recording(segments=[{'metrics': {'provider': 'local', 'fallback': True}}],
+                           asr_execution={'provider': 'custom_api', 'fallback': True})
+        value, _ = resources.execution(record)
+        self.assertEqual(value['label'], '自定义 API 转写（已回退）')
+        record.metadata['course_stream'].pop('asr_execution')
+        record.segments.append({'metrics': {'provider': 'openai_api'}})
+        self.assertEqual(resources.execution(record)[0]['provider'], 'openai_api')
+
     def test_actual_segment_wins_over_preference_and_fallback_is_explicit(self):
         record = recording(segments=[{'metrics': {'provider': 'local', 'fallback': True}}])
         value, config = resources.execution(record)
