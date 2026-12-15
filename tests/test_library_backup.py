@@ -138,6 +138,23 @@ class BackupContentsTests(unittest.TestCase):
             for name in invalid:
                 self.assertIn(name, str(caught.exception))
 
+    def test_limits_include_manifest_and_only_rebased_json_is_size_limited(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            source = root / 'library'
+            source.mkdir()
+            (source / 'dataset.json').write_bytes(b'[1, 2]')
+            sources = [BackupSource(source, '资料库')]
+            destination = root / 'backup.zip'
+            with patch.object(restore, 'MAX_ENTRIES', 3), self.assertRaisesRegex(ValueError, '数量超'):
+                build_backup(sources, destination, lambda **kw: self.fail('开始打包'))
+            with patch.object(restore, 'MAX_DOCUMENT', 4):
+                build_backup(sources, destination, lambda **kw: None)
+                (source / 'session.json').write_bytes(b'{"id":1}')
+                with self.assertRaisesRegex(ValueError, 'session.json'):
+                    build_backup(sources, destination, lambda **kw: None)
+                self.assertEqual(restore.inspect_zip(destination)['files'], 1)
+
     def test_restore_validation_failure_preserves_previous_zip(self):
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)

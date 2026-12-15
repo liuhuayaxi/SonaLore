@@ -91,10 +91,23 @@ def manifest(archive):
             continue
         if len(names) < 2 or name not in expected or expected[name]["bytes"] != entry.file_size:
             raise ValueError("文件与清单不匹配")
+        if entry.file_size > MAX_DOCUMENT and needs_rebase(names, expected[name]):
+            raise ValueError(f"单个 JSON 文档过大：{name}")
         actual.add(name)
     if actual != expected.keys() or not any(key == "资料库" or key.startswith("资料库/") for key in seen):
         raise ValueError("备份缺少资料库或清单中的文件")
     return data, expected
+
+
+def needs_rebase(names, row):
+    if not names[-1].endswith(".json"):
+        return False
+    if names[0] == "资料库":
+        return row.get("virtual") or names[-1] in ("session.json", "课程来源.json", "asset.json")
+    if names[0] == "配置":
+        return names[1:] == ["app-settings.json"] or (
+            len(names) == 3 and names[1] == "private" and names[2] in PREFERENCES | {"note-library.json"})
+    return True
 
 
 def copy_checked(archive, name, row, writer, progress):
@@ -190,12 +203,7 @@ def restore_zip(path, base, *, preferences=False, progress=lambda n: None):
                 with open(target, "xb") as out:
                     os.chmod(target, 0o600)
                     copy_checked(archive, name, row, out, progress)
-                if target.suffix == ".json" and not target.is_relative_to(root / "inactive"):
-                    if row["bytes"] > MAX_DOCUMENT:
-                        raise ValueError("单个 JSON 文档过大")
-                    if target.is_relative_to(library) and not row.get("virtual") and target.name not in (
-                            "session.json", "课程来源.json", "asset.json"):
-                        continue  # Do not rewrite third-party documents.
+                if not target.is_relative_to(root / "inactive") and needs_rebase(parts(name), row):
                     raw = target.read_bytes()
                     new = portable.rebase_json(raw, moves)
                     if target == root / "private" / "note-library.json":

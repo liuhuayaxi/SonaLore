@@ -78,6 +78,10 @@ def backup_sources(settings, recordings, notes) -> list[BackupSource]:
 
 def _stamp(path):
     info = path.lstat()
+    # Windows lstat and fstat can report different metadata for the same file.
+    if os.name == "nt" and info.st_dev != -1 and stat.S_ISREG(info.st_mode) and not is_backup_link(path):
+        with path.open("rb") as source:
+            info = os.fstat(source.fileno())
     return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
 
 
@@ -105,6 +109,8 @@ def inventory(sources: list[BackupSource]):
             except ValueError as exc:
                 errors.append(f"{name}（{exc}）")
                 return False
+            if len(entries) + 3 > restore.MAX_ENTRIES:  # This entry, manifest and restore instructions.
+                raise ValueError(f"备份文件数量超出上限（{restore.MAX_ENTRIES}）")
             entries.append((path, name, stamp))
             return True
 
