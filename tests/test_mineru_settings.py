@@ -223,7 +223,7 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
         from sonalore_app.library_backup import BackupSource, inventory
         from sonalore_app.media_retention import disposable_name
 
-        self.assertTrue(disposable_name('.convert-g4z68_9r'))
+        self.assertFalse(disposable_name('.convert-g4z68_9r'))
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
             stale = root / 'PDF' / '.convert-leftover' / 'office-profile' / 'lu.tmp'
@@ -231,9 +231,16 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
             stale.write_bytes(b'tmp')
             keep = root / 'PDF' / 'slides(AI).pdf'
             keep.write_bytes(b'%PDF-1.4')
+            (root / '.convert-notes.txt').touch()
+            (root / '.convert-archive').mkdir()
+            (root / '.convert-archive/notes.txt').touch()
+            (root / '.convert-work').mkdir()
+            (root / '.convert-work/.sonalore-conversion').touch()
             names = [name for _, name, _ in inventory([BackupSource(root, '资料库')])]
             self.assertIn('资料库/PDF/slides(AI).pdf', names)
-            self.assertFalse(any('.convert-' in name for name in names))
+            self.assertIn('资料库/.convert-notes.txt', names)
+            self.assertIn('资料库/.convert-archive/notes.txt', names)
+            self.assertFalse(any('.convert-leftover' in name or '.convert-work' in name for name in names))
 
             source = root / 'deck.pptx'
             source.write_bytes(b'pptx')

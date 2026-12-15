@@ -111,6 +111,7 @@ def convert(source, destination, progress=lambda stage, percent: None, stop=None
     work = Path(tempfile.mkdtemp(prefix=".convert-", dir=destination.parent))
     office_profile_dir: Path | None = None
     try:
+        (work / ".sonalore-conversion").touch()
         base = work / (source.stem + ".pdf")
         progress("正在准备 PDF 页面", None)
         if suffix == ".pdf":

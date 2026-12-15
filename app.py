@@ -343,6 +343,8 @@ def standby_blockers():
         'inference':bool(model_manager.active_jobs or model_manager.connected_clients),
         'backup':bool(backup_manager.busy or backup_manager.downloads or drive_backup_manager.busy),
         'authorization':bool(drive_backup_manager.pending_auth),
+        'temporary_course_login':bool(smartclass_service.status.get('temporary_login')
+                                      and smartclass_service.status.get('authenticated')),
         'course_file':course_file_api.lock.locked(), 'pdf':pdf_ai_lock.locked(),
         'yuketang':bool(yuketang_service.running),
         'knowledge':bool(knowledge_service.job_manager._active_job_id or knowledge_service.job_manager._queue.qsize()

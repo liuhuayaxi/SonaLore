@@ -425,6 +425,17 @@ class PipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(list(service.imports), ['A'])
         self.assertEqual(service.imports['A']['record_id'], 'saved')
 
+    async def test_legacy_unstarted_import_inherits_queued_provider(self):
+        group = dict(self.groups['A'], provider_id='demo')
+        service.imports['A'] = {'id': 'A', 'state': 'paused'}
+        service.queue_state['items'].append({'group': group, 'state': 'paused', 'options': {}})
+        with patch.object(service, 'provider_groups', {'demo': {'A': group}}), \
+             patch.object(service, 'import_group', AsyncMock()):
+            result = await service.start_import(service.Selection(ids=['A'], provider_id='demo'))
+            await service.job
+        self.assertEqual(result['added'], ['A'])
+        self.assertEqual(service.imports['A']['provider_id'], 'demo')
+
     async def test_disabled_source_cannot_resolve_or_queue_cached_lessons(self):
         with patch.object(service.provider_registry, 'is_enabled', return_value=False):
             with self.assertRaisesRegex(service.HTTPException, '已停用'):

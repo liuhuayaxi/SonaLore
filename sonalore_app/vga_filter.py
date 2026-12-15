@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import hashlib
+import json
 from pathlib import Path
 import tempfile
 
@@ -208,9 +210,12 @@ def _filter_slides(slides, enabled, keep_homework, cancel, cache):
 def write_filtered_pdf(result, out_pdf, *, cancel=None):
     if not result.pages:
         raise ValueError('过滤后没有可保存的课件画面，请检查录屏内容或关闭过滤')
+    # The timestamp sidecar is keyed by PDF asset ID, not by source video.
+    manifest = result.manifest()
+    timeline = hashlib.sha256(json.dumps(manifest['pages'], sort_keys=True).encode()).hexdigest()
     if not result.enabled and not any(page.important for page in result.pages):
-        write_slides_pdf([page.slide for page in result.pages], out_pdf)
-        return result.manifest()
+        write_slides_pdf([page.slide for page in result.pages], out_pdf, timeline=timeline)
+        return manifest
     destination = Path(out_pdf)
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.vga-filter-', dir=destination.parent) as raw:
@@ -240,8 +245,9 @@ def write_filtered_pdf(result, out_pdf, *, cancel=None):
                     page.insert_text((box.x0 + size * .3, box.y0 + size * 1.3), '作业讲解',
                                      fontname='china-s', fontsize=size, color=(.25, .25, .25), overlay=True)
             pdf.set_toc(toc)
+            pdf.set_metadata({'subject': timeline})
             staged = Path(raw) / 'filtered.pdf'
             # A random trailer ID would defeat content-based deduplication.
             pdf.save(staged, deflate=True, no_new_id=True)
         staged.replace(destination)
-    return result.manifest()
+    return manifest

@@ -182,6 +182,30 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(source_json["vga_asset_id"], result.asset_id)
         self.assertFalse("private-test-value" in json.dumps(source_json))
 
+    async def test_numbered_slides_reused_on_reextraction_but_keep_distinct_timelines(self):
+        store = CourseFiles(self.settings)
+        pipeline = VideoContentPipeline(store, manifest_root=self.private_root / "vga-slides")
+        spec = VideoContentJobSpec(
+            provider_id="local", category="信号与系统", title="第一讲",
+            video_segments=[VideoSegmentInput(source=self.video)],
+            extraction_mode="slides_pdf_only", emphasis_enabled=False,
+        )
+        path = self.root / "page.png"
+        fixture().save(path)
+        slides = [Slide(1, 0, 8, 7, path)]
+        with patch("sonalore_app.vga_slides.extract_slides", return_value=slides):
+            first = await pipeline.run(spec)
+            slides[0].end_sec = 12
+            second = await pipeline.run(spec)
+            repeated = await pipeline.run(spec)
+        self.assertNotEqual(first.asset_id, second.asset_id)
+        self.assertIn("（2）", second.asset_name)
+        self.assertTrue(repeated.duplicate)
+        self.assertEqual(second.asset_id, repeated.asset_id)
+        for result, end in ((first, 8), (second, 12)):
+            manifest = pipeline.manifest_root / f"{result.asset_id}.json"
+            self.assertEqual(json.loads(manifest.read_text(encoding="utf-8"))["pages"][0]["end_sec"], end)
+
     async def test_generate_direct_video_note_updates_record_and_markdown(self):
         store = CourseFiles(self.settings)
         pipeline = VideoContentPipeline(store, manifest_root=self.private_root / "vga-slides")
@@ -460,6 +484,7 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
 
         def post(request):
             requests.append(request)
+            self.assertEqual(service.imports["p1"]["vga"]["ocr"], "completed")
             self.assertEqual(request.headers.get("origin"), service.WORKBENCH)
             return httpx.Response(503 if len(requests) == 1 else 200, json={"accepted": len(requests) == 3})
 

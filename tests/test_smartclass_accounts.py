@@ -79,6 +79,15 @@ class AccountSwitchTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(HTTPException):
             await service.reconnect(service.ReconnectOptions(username='A'))
 
+    async def test_standby_does_not_discard_temporary_course_login(self):
+        import app
+        await service.connect('B', 'temporary-secret', False, replay_only=True)
+        self.assertIn('temporary_course_login', app.standby_blockers())
+        await service.connect('A', 'old-secret', True, replay_only=True)
+        self.assertNotIn('temporary_course_login', app.standby_blockers())
+        await service.forget_account(service.SavedAccountSelection(username='A'))
+        self.assertIn('temporary_course_login', app.standby_blockers())
+
     async def test_pending_scan_started_before_switch_cannot_overwrite_new_cache(self):
         service.status['identity'] = {'name': 'A'}
         service.course_rows['old'] = {}

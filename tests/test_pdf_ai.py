@@ -46,6 +46,20 @@ class PdfAiNamingTests(unittest.TestCase):
 
 
 class PdfAiPackagingTests(unittest.TestCase):
+    def test_no_system_font_uses_bundled_searchable_chinese(self):
+        from scripts import build_ai_friendly_pdf as builder
+
+        def render(args):
+            with fitz.open() as document:
+                page = document.new_page()
+                builder.add_hidden_transcript(page, '中文课件', args.font)
+                self.assertIn('中文课件', page.get_text())
+
+        with patch.object(builder, 'DEFAULT_FONT', None), patch.object(builder, 'build_pdf', side_effect=render), \
+             patch.object(sys, 'argv', ['build', '--source', 'input', '--markdown', 'md',
+                                       '--content-list', 'items', '--output', 'out', '--title', 'title']):
+            builder.main()
+
     def test_builder_keeps_original_page_and_adds_unicode_latex_layer(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             folder = Path(raw)

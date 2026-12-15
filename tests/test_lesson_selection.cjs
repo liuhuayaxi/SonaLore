@@ -141,6 +141,22 @@ test('provider endpoint and status polling honor disabled sources, order and an 
   assert.equal(env.element('import').disabled, true);
 });
 
+test('external catalogs never offer saved school accounts and refresh their own session', async () => {
+  const env = environment();
+  const providers = [{id: 'campus', kind: 'catalog'}];
+  const status = env.status();
+  env.status = () => ({...status, state:'idle', providers, saved_accounts:[{username:'school'}]});
+  env.providers = {providers};
+  await env.api.loadProviders();
+  await env.api.refresh();
+  assert.equal(env.element('savedAccountControls').hidden, true);
+  assert.equal(env.element('login').hidden, false);
+  await env.api.checkSession();
+  assert.equal(env.requests.find(r => r.url === '/api/ensure-session').body.provider_id, 'campus');
+  await env.element('refresh').onclick();
+  assert.ok(env.requests.some(r => r.url === '/api/refresh?provider_id=campus'));
+});
+
 test('manual lesson refresh bypasses standby and retains the selected catalog provider', async () => {
   const env = environment();
   env.providers = {providers: [{id: 'campus', kind: 'catalog'}]};

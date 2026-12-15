@@ -170,7 +170,7 @@ def extract_slides(video_path, *, sample_interval=0.5, min_stable_sec=1.0,
         raise
 
 
-def write_slides_pdf(slides, out_pdf):
+def write_slides_pdf(slides, out_pdf, *, timeline=None):
     """Write image-only pages incrementally; return a JSON-able page manifest."""
     if not slides:
         raise ValueError('No slides to write')
@@ -182,6 +182,6 @@ def write_slides_pdf(slides, out_pdf):
         for index, slide in enumerate(slides):
             with Image.open(slide.image_path) as image:
                 image.convert('RGB').save(staged, 'PDF', append=index > 0, resolution=72,
-                                          creationDate=None, modDate=None)
+                                          creationDate=None, modDate=None, subject=timeline)
         staged.replace(destination)
     return {'pages': [slide.manifest() for slide in slides]}
