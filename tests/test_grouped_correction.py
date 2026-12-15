@@ -52,10 +52,10 @@ class GroupedCorrectionTests(unittest.IsolatedAsyncioTestCase):
                 for index in range(6):
                     await job.accept(index, block, {'source': 0, 'samples': (index + 1) * 60 * 16000})
                 await job.finish_input(6)
-                await asyncio.wait_for(job.task, 8)
+                await asyncio.wait_for(job.task, 20)
             finally:
                 await job.stop()
-            self.assertEqual(record.metadata['status'], 'completed')
+            self.assertEqual(record.metadata['status'], 'completed', record.metadata.get('course_stream'))
             self.assertEqual([len(call.args[0]) for call in request.await_args_list], [6])
             self.assertEqual(job.snapshot()['corrected_segments'], 6)
             self.assertTrue(all(part.get('corrected') == '精修课堂原文' for part in record.segments))

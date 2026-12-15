@@ -21,6 +21,7 @@ IMAGES = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 SUPPORTED = OFFICE | TEXT | IMAGES | {".pdf"}
 ROOT = Path(__file__).resolve().parent.parent
 ENGINE = "mineru-4-v1"
+WINDOWS = os.name == "nt"
 _RETRYABLE_FILE_ERRNOS = {11, getattr(errno, "EDEADLK", 35), getattr(errno, "EAGAIN", 11)}
 
 
@@ -38,8 +39,13 @@ def _copy_file_retry(source: Path, destination: Path) -> None:
 
 def office_binary():
     app_binary = Path("Applications/LibreOffice.app/Contents/MacOS/soffice")
-    candidates = [os.getenv("SONALORE_SOFFICE"), shutil.which("soffice"),
+    candidates = [os.getenv("SONALORE_SOFFICE"), shutil.which("soffice"), shutil.which("soffice.exe"),
                   Path.home() / app_binary, Path("/") / app_binary]
+    if WINDOWS:
+        for root in (os.getenv("ProgramFiles"), os.getenv("ProgramFiles(x86)"),
+                     r"C:\Program Files", r"C:\Program Files (x86)"):
+            if root:
+                candidates.append(Path(root) / "LibreOffice" / "program" / "soffice.exe")
     return next((str(Path(p).expanduser()) for p in candidates if p and Path(p).expanduser().is_file() and os.access(Path(p).expanduser(), os.X_OK)), None)
 
 
@@ -59,6 +65,37 @@ def _image_pdf(source, destination):
     pdf_operation('image_pdf', path=str(source), output=str(destination))
 
 
+def _windows_long_path(path: Path) -> str:
+    raw = str(path.resolve())
+    if WINDOWS and not raw.startswith("\\\\?\\"):
+        if raw.startswith("\\\\"):
+            return "\\\\?\\UNC\\" + raw[2:]
+        return "\\\\?\\" + raw
+    return raw
+
+
+def _rmtree_best_effort(path: Path) -> None:
+    if not path.exists():
+        return
+    target = _windows_long_path(path) if WINDOWS else str(path)
+
+    def _on_error(func, failed_path, _exc_info):
+        try:
+            os.chmod(failed_path, 0o700)
+        except OSError:
+            pass
+        func(failed_path)
+
+    for attempt in range(4):
+        try:
+            shutil.rmtree(target, onerror=_on_error)
+            return
+        except OSError:
+            if attempt < 3:
+                time.sleep(0.15 * (attempt + 1))
+    shutil.rmtree(target, ignore_errors=True)
+
+
 def convert(source, destination, progress=lambda stage, percent: None, stop=None, settings=None, inference_config=None, receipt_path=None, local_guard=None):
     check_stopped(stop)
     source, destination = Path(source), Path(destination)
@@ -71,8 +108,10 @@ def convert(source, destination, progress=lambda stage, percent: None, stop=None
     if not find_mineru_binary():
         raise ValueError("未找到 MinerU，请先配置工作台原有的 AI 友好 PDF 功能")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix=".convert-", dir=destination.parent) as raw:
-        work = Path(raw)
+    work = Path(tempfile.mkdtemp(prefix=".convert-", dir=destination.parent))
+    office_profile_dir: Path | None = None
+    try:
+        (work / ".sonalore-conversion").touch()
         base = work / (source.stem + ".pdf")
         progress("正在准备 PDF 页面", None)
         if suffix == ".pdf":
@@ -85,7 +124,10 @@ def convert(source, destination, progress=lambda stage, percent: None, stop=None
             binary = office_binary()
             if not binary:
                 raise ValueError("Office 转 PDF 需要 LibreOffice；安装后可重新转换")
-            profile = (work / "office-profile").as_uri()
+            # Keep LibreOffice's deeply nested UserInstallation outside the
+            # library tree so Windows MAX_PATH (260 chars) is never exceeded.
+            office_profile_dir = Path(tempfile.mkdtemp(prefix="sl-lo-"))
+            profile = office_profile_dir.as_uri()
             _run_checked([binary, f"-env:UserInstallation={profile}", "--headless",
                 "--convert-to", "pdf", "--outdir", str(work), str(source)],
                 work / "office.log", stop=stop, timeout=300)
@@ -103,6 +145,10 @@ def convert(source, destination, progress=lambda stage, percent: None, stop=None
         pages, total_chars, uncertain_pages = stats['pages'], stats['text_chars'], stats['uncertain_pages']
         check_stopped(stop)
         result.replace(destination)
+    finally:
+        if office_profile_dir is not None:
+            _rmtree_best_effort(office_profile_dir)
+        _rmtree_best_effort(work)
     warnings = ["MinerU 已生成转写；科学符号、表格单元格及图表估计值未逐项核验。原图为核对依据，图表估计值不能作为事实数据。"]
     if uncertain_pages:
         warnings.append("生成 PDF 的这些页含无法还原的字符（�），请对照原页核对：" + "、".join(map(str, uncertain_pages)))

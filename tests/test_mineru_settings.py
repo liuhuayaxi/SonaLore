@@ -108,6 +108,63 @@ class SettingsTests(unittest.TestCase):
             self.assertTrue(runtime_info(binary)['compatible'])
             self.assertFalse(runtime_info(None)['compatible'])
 
+    def test_windows_trampoline_exe_and_uv_tool_venv_version_and_python_discovery(self):
+        from sonalore_app.mineru_settings import find_mineru_python
+        from sonalore_app import course_file_conversion
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            trampoline = root / '.local/bin/mineru-kit.exe'
+            trampoline.parent.mkdir(parents=True)
+            # PE-like non-UTF8 bytes must never raise UnicodeDecodeError
+            trampoline.write_bytes(b'MZ\x90\x00\xff\xfe\x00\x00')
+            uv_tool_dir = root / 'uv_tools'
+            venv_python = uv_tool_dir / 'mineru/Scripts/python.exe'
+            venv_python.parent.mkdir(parents=True)
+            venv_python.write_bytes(b'MZ\x90\x00')
+            (uv_tool_dir / 'mineru/Lib/site-packages/mineru-4.0.10.dist-info').mkdir(parents=True)
+            with patch.dict('os.environ', {'UV_TOOL_DIR': str(uv_tool_dir)}):
+                self.assertEqual(find_mineru_python(trampoline), venv_python)
+                info = runtime_info(trampoline)
+                self.assertEqual(info['version'], '4.0.10')
+                self.assertTrue(info['compatible'])
+            # CLI --version fallback when dist-info is absent
+            fake_proc = type('Proc', (), {'returncode': 0, 'stdout': 'MinerU version: 4.0.10\n', 'stderr': ''})()
+            with patch.dict('os.environ', {'UV_TOOL_DIR': str(root / 'empty')}), \
+                 patch('sonalore_app.mineru_settings._uv_tool_mineru_roots', return_value=[]), \
+                 patch('sonalore_app.mineru_settings.subprocess.run', return_value=fake_proc):
+                info2 = runtime_info(trampoline)
+                self.assertEqual(info2['version'], '4.0.10')
+                self.assertTrue(info2['compatible'])
+                fake_proc.returncode = 1
+                fake_proc.stderr = "requires version 4.0.10"
+                self.assertFalse(runtime_info(trampoline)['compatible'])
+            # Windows LibreOffice discovery checks ProgramFiles\LibreOffice\program\soffice.exe
+            pf = root / 'ProgramFiles'
+            soffice = pf / 'LibreOffice/program/soffice.exe'
+            soffice.parent.mkdir(parents=True)
+            soffice.write_bytes(b'MZ')
+            soffice.chmod(0o755)
+            with patch.object(course_file_conversion, 'WINDOWS', True), \
+                 patch.dict('os.environ', {'ProgramFiles': str(pf), 'SONALORE_SOFFICE': ''}), \
+                 patch.object(course_file_conversion.shutil, 'which', return_value=None):
+                self.assertEqual(course_file_conversion.office_binary(), str(soffice))
+
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX virtualenv symlinks')
+    def test_version_uses_virtualenv_not_symlink_target(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            binary = root / 'bin/mineru-kit'
+            binary.parent.mkdir()
+            python = root / 'venv/bin/python'
+            python.parent.mkdir(parents=True)
+            python.symlink_to(os.sys.executable)
+            binary.write_text(f'#!{python}\n')
+            (root / 'venv/lib/python3.12/site-packages/mineru-4.0.10.dist-info').mkdir(parents=True)
+            with patch('sonalore_app.mineru_settings.subprocess.run') as cli:
+                self.assertEqual(runtime_info(binary)['version'], '4.0.10')
+                cli.assert_not_called()
+
 
 class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
     async def test_queued_job_and_retry_keep_frozen_profile(self):
@@ -160,6 +217,58 @@ class JobSettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn('reused', created)
             self.assertEqual(item['conversion']['mineru_settings'], new)
             api.run_conversion.assert_awaited_once()
+
+    def test_office_conversion_uses_short_temp_profile_and_backup_excludes_convert_dirs(self):
+        from sonalore_app import course_file_conversion as cfc
+        from sonalore_app.library_backup import BackupSource, inventory
+        from sonalore_app.media_retention import disposable_name
+
+        self.assertFalse(disposable_name('.convert-g4z68_9r'))
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            stale = root / 'PDF' / '.convert-leftover' / 'office-profile' / 'lu.tmp'
+            stale.parent.mkdir(parents=True)
+            stale.write_bytes(b'tmp')
+            keep = root / 'PDF' / 'slides(AI).pdf'
+            keep.write_bytes(b'%PDF-1.4')
+            (root / '.convert-notes.txt').touch()
+            (root / '.convert-archive').mkdir()
+            (root / '.convert-archive/notes.txt').touch()
+            (root / '.convert-work').mkdir()
+            (root / '.convert-work/.sonalore-conversion').touch()
+            names = [name for _, name, _ in inventory([BackupSource(root, '资料库')])]
+            self.assertIn('资料库/PDF/slides(AI).pdf', names)
+            self.assertIn('资料库/.convert-notes.txt', names)
+            self.assertIn('资料库/.convert-archive/notes.txt', names)
+            self.assertFalse(any('.convert-leftover' in name or '.convert-work' in name for name in names))
+
+            source = root / 'deck.pptx'
+            source.write_bytes(b'pptx')
+            dest = root / 'PDF' / 'deck(AI).pdf'
+            seen_cmds = []
+
+            def fake_run(cmd, _log, **_kwargs):
+                seen_cmds.append(cmd)
+                outdir = Path(cmd[cmd.index('--outdir') + 1])
+                (outdir / 'deck.pdf').write_bytes(b'%PDF-1.4')
+
+            def fake_ai(base, **_kwargs):
+                out = base.with_name('deck(AI).pdf')
+                out.write_bytes(b'%PDF-ai')
+                return out
+
+            with patch.object(cfc, 'find_mineru_binary', return_value=Path('/bin/mineru')), \
+                 patch.object(cfc, 'office_binary', return_value='/bin/soffice'), \
+                 patch.object(cfc, '_run_checked', side_effect=fake_run), \
+                 patch.object(cfc, 'convert_pdf_to_ai', side_effect=fake_ai), \
+                 patch.object(cfc, 'pdf_operation', side_effect=lambda op, **kw: 1 if op == 'validate' else {'pages': 1, 'text_chars': 10, 'uncertain_pages': []}):
+                result = cfc.convert(source, dest)
+            self.assertEqual(result['pages'], 1)
+            self.assertTrue(dest.is_file())
+            self.assertEqual(len(seen_cmds), 1)
+            profile_arg = next(a for a in seen_cmds[0] if a.startswith('-env:UserInstallation='))
+            self.assertNotIn(str(dest.parent), profile_arg)
+            self.assertIn('sl-lo-', profile_arg)
 
 
 if __name__ == '__main__': unittest.main()

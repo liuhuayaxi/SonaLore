@@ -225,10 +225,13 @@ pdf_ai_background_tasks = pdf_jobs.tasks
 
 def submit_vga_note(record, asset_id, spec):
     start_summary_job(record, {
-        "config": spec.note_config,
+        "config": spec.note_config or {
+            "title": record.metadata.get("title", ""),
+            "category": record.metadata.get("category", "未分类"),
+        },
         "material_coverage": "selected_files",
         "_preserve_review_materials": True,
-    })
+    }, automatic=True)
 
 
 course_file_api = CourseFileAPI(app_settings, recording_store, ideashell_manager, pdf_ai_lock,
@@ -340,6 +343,8 @@ def standby_blockers():
         'inference':bool(model_manager.active_jobs or model_manager.connected_clients),
         'backup':bool(backup_manager.busy or backup_manager.downloads or drive_backup_manager.busy),
         'authorization':bool(drive_backup_manager.pending_auth),
+        'temporary_course_login':bool(smartclass_service.status.get('temporary_login')
+                                      and smartclass_service.status.get('authenticated')),
         'course_file':course_file_api.lock.locked(), 'pdf':pdf_ai_lock.locked(),
         'yuketang':bool(yuketang_service.running),
         'knowledge':bool(knowledge_service.job_manager._active_job_id or knowledge_service.job_manager._queue.qsize()
@@ -4182,10 +4187,24 @@ async def batch_transcription_stream(
                             event_task.cancel()
                             await asyncio.gather(event_task, return_exceptions=True)
                 raw, language, seconds = inference_task.result()
-                record.metadata['inference']['metrics'].update(
-                    dtype=getattr(model_manager, 'dtype', 'bfloat16'),
-                    device=getattr(model_manager, 'device', 'Apple Silicon MLX'),
+                inf = record.metadata['inference']
+                if metrics.get('provider'):
+                    inf['provider'] = metrics['provider']
+                if metrics.get('fallback'):
+                    inf['fallback'] = True
+                    if metrics.get('primary_provider'):
+                        inf['primary_provider'] = metrics['primary_provider']
+                    if metrics.get('fallback_error'):
+                        inf['fallback_reason'] = metrics['fallback_error']
+                        inf['fallback_error'] = metrics['fallback_error']
+                if metrics.get('config_snapshot'):
+                    inf['config_snapshot'] = metrics['config_snapshot']
+                inf['metrics'].update(
+                    model=metrics.get('model') or inf['metrics'].get('model'),
+                    dtype=metrics.get('dtype') or getattr(model_manager, 'dtype', 'bfloat16'),
+                    device=metrics.get('device') or getattr(model_manager, 'device', 'Apple Silicon MLX'),
                 )
+                record.metadata['inference_attempts'][-1]['actual'] = inf
                 if has_repetitive_tail(raw):
                     if block_duration > 35:
                         raise RuntimeError("检测到异常重复输出")

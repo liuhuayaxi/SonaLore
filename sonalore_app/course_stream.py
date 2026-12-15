@@ -331,7 +331,8 @@ class CourseStreamJob:
                     self.record.save_metadata()
                     metrics = {}
                     def on_provider(value):
-                        self.state['asr_execution'] = {**value, 'updated_at': time.time()}
+                        fallback = value.get('fallback') or (self.state.get('asr_execution') or {}).get('fallback')
+                        self.state['asr_execution'] = {**value, 'fallback': bool(fallback), 'updated_at': time.time()}
                         self.record.save_metadata()
                     inference = asyncio.create_task(self.model.transcribe(
                         audio[start:end], self.config.get("language"),
@@ -343,9 +344,11 @@ class CourseStreamJob:
                     ))
                     try:
                         text, language, latency = await asyncio.shield(inference)
-                        if metrics.get('provider') in {'local', 'remote'}:
+                        if metrics.get('provider') in {'local', 'remote', 'openai_api', 'custom_api'}:
+                            prev_fallback = bool((self.state.get('asr_execution') or {}).get('fallback'))
                             self.state['asr_execution'] = {'provider': metrics['provider'], 'state': 'observed',
-                                                         'fallback': bool(metrics.get('fallback')), 'updated_at': time.time()}
+                                                         'fallback': prev_fallback or bool(metrics.get('fallback')),
+                                                         'updated_at': time.time()}
                         if has_repetitive_tail(text):
                             if seconds > 35:
                                 raise ValueError("检测到重复输出")
@@ -528,7 +531,7 @@ class CourseStreamManager:
             duration = float(data.get("duration", 0))
         except (TypeError, ValueError):
             raise HTTPException(400, "课次时长无效")
-        if not key or len(key) > 100 or not 0 < duration <= 7200:
+        if not key or len(key) > 100 or not 0 <= duration <= 7200:
             raise HTTPException(400, "课次标识或时长无效")
         supplied = data.get("sources") or []
         if not isinstance(supplied, list) or len(supplied) > 500 or any(
@@ -543,7 +546,7 @@ class CourseStreamManager:
                 if record.id in self.busy_ids or self.is_record_busy(record.id):
                     raise HTTPException(409, "第一节仍在处理中，请完成后再补齐")
                 self.busy_ids.add(record.id)
-                preparation = asyncio.create_task(asyncio.to_thread(supplement, record, sources, key, float(data["duration"]), config.get("title", "课程回放")))
+                preparation = asyncio.create_task(asyncio.to_thread(supplement, record, sources, key, duration, config.get("title", "课程回放")))
                 try:
                     await asyncio.shield(preparation)
                 except asyncio.CancelledError:
@@ -575,7 +578,7 @@ class CourseStreamManager:
                     self.settings.storage_root, recorded_at=starts[0] if starts else None)
                 record.metadata.update(kind="upload", status="processing", source_filename=filename,
                                        course_time=config.get('course_time') or {},
-                                       course_stream={"chunks": [], "completed_chunks": 0, "expected_seconds": float(data["duration"]),
+                                       course_stream={"chunks": [], "completed_chunks": 0, "expected_seconds": duration,
                                                       "sources": sources, "keys": [key], "automatic_title": config.get("title")},
                                        course_settings={"asr_prompt": config.get("context", ""), "terminology": config.get("terminology", []),
                                                         "asr_params": config["asr_params"], "ai_system_prompt": config.get("ai", {}).get("system_prompt", "")})

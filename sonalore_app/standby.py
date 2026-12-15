@@ -27,22 +27,29 @@ COURSE_CACHE_TTL = 120
 COURSE_LISTS = {'/course/api/pending', '/course/api/lessons'}
 
 
+def volatile_response(path):
+    path = unquote(path)
+    return path in COURSE_LISTS or path == '/api/ideashell/status' or path.endswith('/models')
+
+
 def cached_response(cache, url):
     """A miss must leave the request on the socket for the restored server."""
     parsed = urlsplit(url)
-    course_list = unquote(parsed.path) in COURSE_LISTS
-    if course_list and 'refresh' in parse_qs(parsed.query, keep_blank_values=True):
+    volatile = volatile_response(parsed.path)
+    if 'refresh' in parse_qs(parsed.query, keep_blank_values=True):
         return None
     key = hashlib.sha256(url.encode()).hexdigest()
     try:
         entry = json.loads((cache / (key + '.json')).read_text())
-        if course_list:
+        if not isinstance(entry, dict) or not (cache / (key + '.body')).is_file():
+            return None
+        if volatile:
             created = float(entry['generated_at'])
             now = time.time()
             # The pending window rolls over at midnight in China (UTC+8).
             if not 0 <= now - created < COURSE_CACHE_TTL:
                 return None
-            if (created + 8 * 3600) // 86400 != (now + 8 * 3600) // 86400:
+            if unquote(parsed.path) in COURSE_LISTS and (created + 8 * 3600) // 86400 != (now + 8 * 3600) // 86400:
                 return None
         return key, entry
     except (OSError, ValueError, KeyError, TypeError):

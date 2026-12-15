@@ -105,6 +105,28 @@ time.sleep(60)
                 patch.object(control.os, 'kill', side_effect=PermissionError(13, 'Access is denied')):
             self.assertFalse(control.terminate_processes({7}, dict(snapshot), grace_seconds=1))
 
+        winerror_87 = OSError(22, 'The parameter is incorrect')
+        winerror_87.winerror = 87
+        snapshots = iter([snapshot, snapshot, {}])
+        with patch.object(control, 'WINDOWS', True), \
+                patch.object(control, 'request_console_break', return_value=False), \
+                patch.object(control, 'process_snapshot', side_effect=lambda: next(snapshots, {})), \
+                patch.object(control.os, 'kill', side_effect=winerror_87):
+            self.assertFalse(control.terminate_processes({7}, dict(snapshot), grace_seconds=1))
+
+    def test_explicit_start_epoch_after_stop_is_not_cancelled_by_parent_process_time(self):
+        with tempfile.TemporaryDirectory() as raw:
+            run = Path(raw) / 'services'
+            run.mkdir(parents=True)
+            control._record_stop_request(run)
+            after_stop = time.time() + 0.05
+            with patch.dict(os.environ, {'SONALORE_START_EPOCH': str(after_stop)}), \
+                    patch.object(control, 'WINDOWS', True), \
+                    patch.object(control.time, 'time', return_value=after_stop + 0.01):
+                epoch = control._launch_epoch()
+            self.assertGreaterEqual(epoch, after_stop)
+            self.assertFalse(control._stop_requested_since(run, epoch))
+
     def test_missing_process_is_already_stopped(self):
         with patch.object(control, 'process_snapshot', return_value={}), patch.object(control.os, 'kill') as kill:
             control.stop_services({'workbench': {'pid': 12345, 'token': 'old'}})

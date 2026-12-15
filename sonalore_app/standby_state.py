@@ -4,7 +4,7 @@ import os
 import time
 from urllib.parse import unquote
 
-from .standby import COURSE_LISTS
+from .standby import volatile_response
 
 SAFE_GETS = {'/api/health', '/api/config', '/api/library', '/api/session', '/api/tasks',
             '/api/ai-tasks', '/api/ai/settings', '/api/ai/secrets',
@@ -27,10 +27,7 @@ def cacheable(path):
 def refreshable(path):
     # A passive page must not make a fresh external model/OAuth/smartclass probe
     # just because the local workbench is preparing to release its runtime.
-    return cacheable(path) and not (
-        path.endswith('/models')
-        or path == '/api/ideashell/status' or unquote(path) in COURSE_LISTS
-    )
+    return cacheable(path) and not volatile_response(path)
 
 
 def save_response(url,status,headers,body):
@@ -48,10 +45,10 @@ def save_response(url,status,headers,body):
     key=hashlib.sha256(url.encode()).hexdigest()
     fields=[(k,v) for k,v in headers if k.lower() not in {'content-encoding','transfer-encoding','set-cookie'}]
     entry = {'status': status, 'headers': fields}
-    path = unquote(url.partition('?')[0])
-    if path in COURSE_LISTS:
+    path = url.partition('?')[0]
+    if volatile_response(path):
         entry['generated_at'] = time.time()
-        if path == '/course/api/pending':
+        if unquote(path) == '/course/api/pending':
             # A hit in the live service's own cache must not restart the TTL.
             import json
             from datetime import datetime

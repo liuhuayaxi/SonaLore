@@ -356,6 +356,16 @@ class BilibiliProviderTestCase(unittest.TestCase):
         self.assertEqual(target["label"], "Bilibili")
         self.assertEqual(target["url"], "https://www.bilibili.com/video/BV1xx411c7mD?p=2&t=128")
 
+    def test_412_anti_bot_error_prompts_sessdata_cookie(self) -> None:
+        transport = httpx.MockTransport(lambda req: httpx.Response(412, text="Precondition Failed"))
+        provider = BilibiliProvider(state_dir=self.state_dir, transport=transport)
+        with self.assertRaises(ProviderError) as ctx:
+            provider.resolve_query("BV1xx411c7mD")
+        msg = str(ctx.exception)
+        self.assertIn("SESSDATA", msg)
+        self.assertIn("412", msg)
+        self.assertNotIn("developer.mozilla.org", msg)
+
 
 class TemplateUniversityProviderTestCase(unittest.TestCase):
     def test_template_university_contract(self) -> None:

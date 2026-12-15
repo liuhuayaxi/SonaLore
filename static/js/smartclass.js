@@ -99,8 +99,12 @@ function applyProviderUI(provider = getActiveProvider()) {
   $('discoveryHeading').textContent = !provider ? '请在设置中启用课程来源' : urlMode ? '解析课程视频与分 P' : '选择课程与课次';
   if (!provider?.capabilities?.supports_pending) $('pendingPanel').hidden = true;
   if (urlMode) {
-    if (provider.url_input?.placeholder) $('provider-url-input').placeholder = provider.url_input.placeholder;
-    if (provider.url_input?.button_label) $('resolveProviderUrl').textContent = provider.url_input.button_label;
+    const urlCfg = provider.url_input || {};
+    if ($('providerUrlLabel')) $('providerUrlLabel').textContent = urlCfg.label || (provider.id === 'bilibili' ? '视频链接或 BV 号' : '课程 / 视频链接');
+    if (urlCfg.placeholder) $('provider-url-input').placeholder = urlCfg.placeholder;
+    else if (provider.id !== 'bilibili') $('provider-url-input').placeholder = '输入视频直链（MP4/M3U8）或页面链接';
+    if (urlCfg.button_label) $('resolveProviderUrl').textContent = urlCfg.button_label;
+    else $('resolveProviderUrl').textContent = provider.id === 'bilibili' ? '解析视频与分 P' : '解析视频链接';
   }
   renderProviderSwitcher();
   if (window.courseStatus || urlMode || !provider) renderAccounts(window.courseStatus || {});
@@ -464,14 +468,49 @@ function renderCourseState(s) {
     $('correctionModel').value = correction.model || '';
     optionsLoaded = true;
   }
-  const importsVersion = JSON.stringify(s.imports);
+  const queueItems = s.queue?.items || [];
+  const importsVersion = queueItems.length ? JSON.stringify({imports: s.imports, queue: queueItems}) : JSON.stringify(s.imports);
   if (importsVersion !== importsSignature) {
     importsSignature = importsVersion;
     $('result').replaceChildren();
     const activeImports = s.imports.filter(j => ['running', 'queued'].includes(j.state));
-    if (!activeImports.length) {
+    const failedIds = new Set();
+    const failedItems = [];
+    for (const q of (s.queue?.items || [])) {
+      if (['interrupted', 'paused', 'error'].includes(q.state) && !failedIds.has(q.id)) {
+        const imp = (s.imports || []).find(j => j.id === q.id);
+        failedIds.add(q.id);
+        failedItems.push({id: q.id, title: q.title || imp?.title || q.id, state: q.state, message: q.message || imp?.message || ''});
+      }
+    }
+    for (const j of (s.imports || [])) {
+      if (['interrupted', 'error'].includes(j.state) && !failedIds.has(j.id)) {
+        failedIds.add(j.id);
+        failedItems.push({id: j.id, title: j.title || j.id, state: j.state, message: j.message || ''});
+      }
+    }
+    if (!activeImports.length && !failedItems.length) {
       const empty = document.createElement('p'); empty.className = 'muted';
       empty.textContent = '暂无运行任务'; $('result').append(empty);
+    }
+    for (const item of failedItems) {
+      const box = document.createElement('div'); box.className = 'job job-interrupted';
+      const head = document.createElement('div'); head.className = 'job-head';
+      const title = document.createElement('strong'), badge = document.createElement('span'), message = document.createElement('p');
+      title.textContent = item.title; badge.className = 'job-percent';
+      badge.textContent = item.state === 'paused' ? '已暂停' : '已中断';
+      message.textContent = item.message || '导入中断，可重试或移出队列';
+      head.append(title, badge); box.append(head, message);
+      const inQueue = (s.queue?.items || []).some(q => q.id === item.id);
+      if (inQueue) {
+        const actions = document.createElement('div'); actions.className = 'job-actions';
+        const retryBtn = document.createElement('button'); retryBtn.type = 'button'; retryBtn.className = 'ui-button secondary'; retryBtn.textContent = '重试';
+        retryBtn.onclick = async () => { try { await post('/api/resume?' + new URLSearchParams({lesson_id: item.id}), {}); await refresh(); } catch (e) { notice(e.message); } };
+        const removeBtn = document.createElement('button'); removeBtn.type = 'button'; removeBtn.className = 'ui-button secondary'; removeBtn.textContent = '移出队列';
+        removeBtn.onclick = async () => { try { await post('/api/queue/remove', {ids: [item.id]}); await refresh(); } catch (e) { notice(e.message); } };
+        actions.append(retryBtn, removeBtn); box.append(actions);
+      }
+      $('result').append(box);
     }
     for (const j of activeImports) {
       const box = document.createElement('div'); box.className = 'job';
@@ -536,7 +575,16 @@ function renderAccounts(s = {}) {
   }
   if (isUrlInputProvider()) {
     const provider = getActiveProvider();
+    const isBili = provider.id === 'bilibili';
+    const firstField = (provider.auth_fields || [])[0] || {};
+    const credLabel = firstField.label || (isBili ? 'SESSDATA Cookie（可选，用于高清画质与 AI 字幕）' : 'Cookie / 访问凭证（可选）');
+    const credPlaceholder = firstField.placeholder || (isBili ? '粘贴浏览器 bilibili.com 下的 SESSDATA 值（可选）' : '如需鉴权可粘贴 Cookie 或令牌（可选）');
+    const credHint = firstField.help || (isBili ? '公开课程视频可直接免登录解析与提取；配置 SESSDATA Cookie 可解锁 1080P 高清画质与 B 站 AI 字幕。' : '公开直链可直接免登录解析与提取；若视频来源需要鉴权，可在此保存 Cookie 或访问凭证。');
     $('accountLabel').textContent = (provider.short_label || provider.name || '视频来源') + ' 账号凭证（可选）';
+    if ($('providerCookieHint')) $('providerCookieHint').textContent = credHint;
+    if ($('providerCookieLabel')) $('providerCookieLabel').textContent = credLabel;
+    if ($('provider-sessdata-input')) $('provider-sessdata-input').placeholder = credPlaceholder;
+    if ($('saveProviderAuth')) $('saveProviderAuth').textContent = isBili ? '保存 SESSDATA' : '保存凭证';
     $('savedAccountControls').hidden = true;
     $('login').hidden = true;
     $('accountFeedback').hidden = true;
@@ -544,7 +592,7 @@ function renderAccounts(s = {}) {
     const pAuth = s.provider_auth?.[activeProviderId] || provider.auth || {};
     const hasCookie = Boolean(pAuth.authenticated || pAuth.credentials_saved);
     $('connectedAccount').hidden = false;
-    $('connectedAccount').textContent = hasCookie ? '已配置 SESSDATA Cookie' : '免登录直连模式';
+    $('connectedAccount').textContent = hasCookie ? (isBili ? '已配置 SESSDATA Cookie' : '已保存访问凭证') : '免登录直连模式';
     return;
   }
   $('accountLabel').textContent = '统一身份认证';

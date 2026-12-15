@@ -6,9 +6,7 @@ $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $Root
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $env:PYTHONUTF8 = '1'
-if (-not $env:SONALORE_START_EPOCH) {
-  $env:SONALORE_START_EPOCH = ([DateTimeOffset](Get-Process -Id $PID).StartTime.ToUniversalTime()).ToUnixTimeMilliseconds() / 1000.0
-}
+$env:SONALORE_START_EPOCH = ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0).ToString([Globalization.CultureInfo]::InvariantCulture)
 if ($null -eq $env:SONALORE_CLASSROOM_EDITION) {
   $env:SONALORE_CLASSROOM_EDITION = if ($env:QWEN_ASR_CLASSROOM_EDITION) { $env:QWEN_ASR_CLASSROOM_EDITION } else { '1' }
 }

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi import HTTPException
 
@@ -78,6 +78,26 @@ class AccountSwitchTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await service.get_status())['credentials_saved'])
         with self.assertRaises(HTTPException):
             await service.reconnect(service.ReconnectOptions(username='A'))
+
+    async def test_startup_login_with_preferred_account_allows_standby(self):
+        import app
+        with patch.multiple(service, load_courses=AsyncMock(), defaults=AsyncMock(),
+                            stop_event=Mock(), queue_wakeup=asyncio.Event()):
+            async with service.lifespan(Mock()):
+                await service.job
+                self.assertTrue(service.status['authenticated'])
+                self.assertNotIn('temporary_course_login', app.standby_blockers())
+
+    async def test_standby_does_not_discard_temporary_course_login(self):
+        import app
+        await service.connect('A', 'changed-secret', False, replay_only=True)
+        self.assertIn('temporary_course_login', app.standby_blockers())
+        await service.connect('B', 'temporary-secret', False, replay_only=True)
+        self.assertIn('temporary_course_login', app.standby_blockers())
+        await service.connect('A', 'old-secret', True, replay_only=True)
+        self.assertNotIn('temporary_course_login', app.standby_blockers())
+        await service.forget_account(service.SavedAccountSelection(username='A'))
+        self.assertIn('temporary_course_login', app.standby_blockers())
 
     async def test_pending_scan_started_before_switch_cannot_overwrite_new_cache(self):
         service.status['identity'] = {'name': 'A'}
