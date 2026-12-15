@@ -27,6 +27,23 @@ class StandbyStateTests(unittest.TestCase):
         self.assertFalse(standby.refreshable('/course/api/lessons'))
         self.assertTrue(standby.refreshable('/api/recordings/a/summary-status'))
 
+    def test_volatile_reads_use_real_idle_cache_and_expire_without_a_refresh(self):
+        from sonalore_app.paths import PRIVATE_ROOT
+        from sonalore_app.standby import cached_response
+
+        cache = PRIVATE_ROOT / 'services/http-cache'
+        for url in ['/api/ideashell/status', '/api/ai/classroom-chat/models', '/api/ai/%6dodels']:
+            with self.subTest(url=url):
+                with patch('time.time', return_value=1000):
+                    for suffix in ['', '?refresh=true']:
+                        self.assertTrue(standby.save_response(url + suffix, 200, [], b'{}'))
+                with patch('time.time', return_value=1119):
+                    self.assertIsNotNone(cached_response(cache, url))
+                    self.assertIsNone(cached_response(cache, url + '?refresh=true'))
+                for now in (999, 1120):
+                    with patch('time.time', return_value=now):
+                        self.assertIsNone(cached_response(cache, url))
+
     def test_compressed_body_and_sensitive_headers_are_safe_for_idle_reads(self):
         from sonalore_app.paths import PRIVATE_ROOT
         url='/api/library?synthetic=compressed'
