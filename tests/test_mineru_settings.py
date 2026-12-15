@@ -135,6 +135,9 @@ class SettingsTests(unittest.TestCase):
                 info2 = runtime_info(trampoline)
                 self.assertEqual(info2['version'], '4.0.10')
                 self.assertTrue(info2['compatible'])
+                fake_proc.returncode = 1
+                fake_proc.stderr = "requires version 4.0.10"
+                self.assertFalse(runtime_info(trampoline)['compatible'])
             # Windows LibreOffice discovery checks ProgramFiles\LibreOffice\program\soffice.exe
             pf = root / 'ProgramFiles'
             soffice = pf / 'LibreOffice/program/soffice.exe'
@@ -145,6 +148,22 @@ class SettingsTests(unittest.TestCase):
                  patch.dict('os.environ', {'ProgramFiles': str(pf), 'SONALORE_SOFFICE': ''}), \
                  patch.object(course_file_conversion.shutil, 'which', return_value=None):
                 self.assertEqual(course_file_conversion.office_binary(), str(soffice))
+
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX virtualenv symlinks')
+    def test_version_uses_virtualenv_not_symlink_target(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            binary = root / 'bin/mineru-kit'
+            binary.parent.mkdir()
+            python = root / 'venv/bin/python'
+            python.parent.mkdir(parents=True)
+            python.symlink_to(os.sys.executable)
+            binary.write_text(f'#!{python}\n')
+            (root / 'venv/lib/python3.12/site-packages/mineru-4.0.10.dist-info').mkdir(parents=True)
+            with patch('sonalore_app.mineru_settings.subprocess.run') as cli:
+                self.assertEqual(runtime_info(binary)['version'], '4.0.10')
+                cli.assert_not_called()
 
 
 class JobSettingsTests(unittest.IsolatedAsyncioTestCase):

@@ -91,7 +91,7 @@ def _uv_tool_mineru_roots() -> list[Path]:
         try:
             proc = subprocess.run(
                 [uv_bin, "tool", "dir"],
-                capture_output=True, text=True, timeout=5, check=False,
+                capture_output=True, text=True, errors="replace", timeout=5, check=False,
             )
             if proc.returncode == 0 and proc.stdout.strip():
                 add(Path(proc.stdout.strip().splitlines()[0]) / "mineru")
@@ -143,17 +143,18 @@ def runtime_info(binary: Path | None):
     if not versions:
         python_bin = find_mineru_python(resolved)
         if python_bin is not None:
-            versions = _dist_info_versions(python_bin.resolve().parent.parent)
+            # A virtualenv's interpreter can be a symlink to system Python.
+            versions = _dist_info_versions(python_bin.parent.parent)
     version = versions[0] if len(set(versions)) == 1 else ""
     if not version:
         try:
             proc = subprocess.run(
                 [str(resolved), "--version"],
-                capture_output=True, text=True, timeout=10, check=False,
+                capture_output=True, text=True, errors="replace", timeout=10, check=False,
             )
             output = (proc.stdout or "") + "\n" + (proc.stderr or "")
-            match = re.search(r"(\d+\.\d+(?:\.\d+)*)", output)
-            if match:
+            match = re.search(r"(?im)^\s*(?:mineru(?:-kit)?[, :]+)?(?:version[: ]+)?v?(\d+\.\d+(?:\.\d+)*)\b", output)
+            if proc.returncode == 0 and match:
                 version = match.group(1)
         except (OSError, subprocess.SubprocessError):
             version = ""

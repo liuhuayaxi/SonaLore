@@ -201,6 +201,7 @@ class VGAJobs:
                     else:
                         job.update(progress=97, stage='正在保存课件到课程资料库')
                         item, duplicate = self.store.import_file(job['category'], output, job['name'], '课件')
+                        job.update(asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         extraction_mode = job.get('extraction_mode', 'slides_pdf_only')
                         if extraction_mode == 'direct_note':
                             spec = VideoContentJobSpec(
@@ -229,7 +230,6 @@ class VGAJobs:
                             )
                             manifest['recording_id'] = record.id
                             job.update(recording_id=record.id, record_directory=str(record.directory))
-                        job.update(asset_id=item['id'], duplicate=duplicate, pages=len(manifest['pages']))
                         try:
                             atomic_json(self.root / (item['id'] + '.json'), manifest)
                         except OSError:
@@ -273,7 +273,8 @@ class VGAJobs:
             raise
         except Exception as exc:
             if stop.is_set():
-                job.update(status='cancelled', stage='已取消，未导入课件')
+                stage = '已取消后续步骤，课件已保存' if job.get('asset_id') else '已取消，未导入课件'
+                job.update(status='cancelled', stage=stage)
             else:
                 logging.exception('VGA extraction failed')
                 stage = '课件已保存，后续处理失败' if job.get('asset_id') else 'VGA 提取失败'

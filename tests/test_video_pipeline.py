@@ -780,13 +780,28 @@ class VideoPipelineTests(unittest.IsolatedAsyncioTestCase):
             "_preserve_review_materials": True,
         }, automatic=True)
 
+    async def test_cancelled_conversion_keeps_saved_asset_status(self):
+        from threading import Event
+        from sonalore_app.vga_jobs import VGAJobs
+
+        async def cancel(*args, stop):
+            stop.set()
+            raise ValueError("已取消")
+
+        store = CourseFiles(self.settings)
+        jobs = VGAJobs(store, asyncio.Lock(), {}, self.root / 'jobs', start_conversion=cancel)
+        job = {'category': '信号与系统', 'name': '已保存.pdf', 'video_path': str(self.video),
+               'extraction_mode': 'slides_ocr_pdf', 'emphasis_enabled': False}
+        await jobs.run(job, Event())
+        self.assertEqual(job['status'], 'cancelled')
+        self.assertIn('课件已保存', job['stage'])
+        self.assertTrue(store.file(job['category'], job['asset_id'], 'original')[1].is_file())
+
     async def test_vga_direct_note_failure_marks_failed_and_reimport_deduplicates_pdf(self):
         from fastapi import FastAPI
         import httpx
         from sonalore_app.course_file_routes import CourseFileAPI
         from sonalore_app.course_files import CourseFiles
-        from sonalore_app.storage import RecordingStore
-
         def failing_note_callback(record, asset_id, spec):
             raise RuntimeError("请先在设置中配置 AI 笔记模型")
 
