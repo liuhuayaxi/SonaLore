@@ -648,7 +648,8 @@ async def connect(username, password, save, replay_only=False):
             pending_cache.clear()
             status["account_revision"] = time.time_ns()
         client.use_account(username, user, cookies)
-        status["temporary_login"] = not save
+        # Startup signs in with the preferred account without rewriting it.
+        status["temporary_login"] = accounts.credentials() != (username, password)
         return identity
 
     try:
