@@ -1,0 +1,22 @@
+name: Audit source snapshot
+on:
+  push:
+    branches: ['audit/security-and-data-safety-20261216']
+    paths: ['.github/workflows/audit-source-snapshot.yml']
+permissions:
+  contents: read
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive tracked source only
+        run: git archive --format=tar HEAD > "$RUNNER_TEMP/audit-source.tar"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit-source
+          path: ${{ runner.temp }}/audit-source.tar
+          retention-days: 1
+          if-no-files-found: error
