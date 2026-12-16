@@ -1,0 +1,31 @@
+name: Apply reviewed audit changes
+on:
+  push:
+    branches: ['audit/security-and-data-safety-20261216']
+    paths: ['.github/audit-review.patch', '.github/workflows/audit-apply.yml']
+permissions:
+  contents: write
+jobs:
+  apply:
+    if: github.ref == 'refs/heads/audit/security-and-data-safety-20261216'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Apply only the reviewed patch and remove temporary audit helpers
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo '15420a41193654e615471e98dd91408b5f0737839a5a2753dc1091256d268ac7  .github/audit-review.patch' | sha256sum -c -
+          git apply --check .github/audit-review.patch
+          git apply .github/audit-review.patch
+          python -m py_compile sonalore_app/backup_targets.py sonalore_app/ideashell_attachments.py sonalore_app/ideashell_note_assets.py tests/test_audit_boundaries.py
+          git rm .github/audit-review.patch .github/workflows/audit-apply.yml .github/workflows/audit-source-snapshot.yml
+          git add sonalore_app/backup_targets.py sonalore_app/ideashell_attachments.py sonalore_app/ideashell_note_assets.py tests/test_audit_boundaries.py
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'fix: enforce portable backup paths and bounded attachment reads'
+          git push origin HEAD:refs/heads/audit/security-and-data-safety-20261216
