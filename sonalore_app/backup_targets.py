@@ -10,10 +10,11 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import mimetypes
+import ntpath
 import os
 import re
 import tempfile
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -76,12 +77,19 @@ def _clean_relative_prefix(value: str, default: str = DEFAULT_ROOT_FOLDER) -> st
 
 
 def _validate_relative_item_path(relative: str) -> PurePosixPath:
-    if not relative or "\x00" in relative:
+    # Validate before PurePosixPath normalizes dot/empty components. A POSIX
+    # component is later joined to a native Path, where Windows interprets
+    # backslashes, drive letters, devices and alternate data streams specially.
+    if not isinstance(relative, str) or not relative:
         raise DriveError("备份文件路径无效")
-    posix = PurePosixPath(relative)
-    if posix.is_absolute() or any(part in {".", ".."} for part in posix.parts):
+    parts = relative.split("/")
+    if (any(ord(char) < 32 or ord(char) == 127 for char in relative)
+            or any(char in relative for char in '\\:<>"|?*')
+            or any(part in {"", ".", ".."} or part.rstrip(" .") != part
+                   or (ntpath.isreserved(part) if hasattr(ntpath, "isreserved")
+                       else PureWindowsPath(part).is_reserved()) for part in parts)):
         raise DriveError("备份文件相对路径不安全")
-    return posix
+    return PurePosixPath(relative)
 
 
 def validate_webdav_config(raw: dict, existing: dict | None = None) -> dict:

@@ -21,7 +21,9 @@ def attachment_preview(item):
 def _attachment(path, name, limit):
     if path.stat().st_size > limit:
         raise ValueError(f'附件“{name}”超过闪念贝壳单文件 {limit // 1024 // 1024} MB 限制；未忽略附件')
-    data = path.read_bytes()
+    # The file can grow after stat(); cap the actual read as well.
+    with path.open("rb") as source:
+        data = source.read(limit + 1)
     if len(data) > limit:
         raise ValueError(f'附件“{name}”超过闪念贝壳大小限制，请重新预览')
     if not data:
