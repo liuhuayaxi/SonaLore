@@ -143,15 +143,15 @@ def audio_file_metadata(path: Path, *, filename: str | None = None) -> dict[str,
     """Read and validate one local audio file for an IdeaShell upload."""
     path = Path(path)
     try:
-        data = path.read_bytes()
+        with path.open("rb") as source:
+            data = source.read(MAX_AUDIO_BYTES + 1)
     except OSError as exc:
         raise ValueError(f"无法读取录音文件：{exc}") from exc
     if not data:
         raise ValueError("录音文件为空，无法推送到闪念贝壳")
     if len(data) > MAX_AUDIO_BYTES:
         limit_mb = MAX_AUDIO_BYTES / (1024 * 1024)
-        actual_mb = len(data) / (1024 * 1024)
-        raise ValueError(f"录音文件为 {actual_mb:.1f} MB，超过闪念贝壳单个录音附件 {limit_mb:.0f} MB 限制")
+        raise ValueError(f"录音文件超过闪念贝壳单个录音附件 {limit_mb:.0f} MB 限制")
     name = filename or path.name
     return {
         "name": name,
