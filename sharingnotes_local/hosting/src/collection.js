@@ -1,4 +1,9 @@
 import {isTestReader} from './auth.js';
+import {takeSlot,clientAddress} from './rate-limit.js';
+
+// Batches per 10 minutes. Anonymous readers share their address, so a class
+// behind one school NAT still fits; one browser or script cannot flood D1.
+const COLLECT_WINDOW=10*60000,COLLECT_PER_READER=300,COLLECT_PER_ADDRESS=1500;
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -14,6 +19,12 @@ export async function collectForReader(request,env,user,origin){
  if(env.PUBLISH_SECRET)headers.set('X-SN-Collect-Key',env.PUBLISH_SECRET);
  if(request.cf?.country)headers.set('CF-IPCountry',request.cf.country);
  let body;
+ if(request.method==='POST'&&!discard){
+  let slot={};
+  try{slot=await takeSlot(env,user?'collect:reader:'+user.id:'collect:ip:'+clientAddress(request),user?COLLECT_PER_READER:COLLECT_PER_ADDRESS,COLLECT_WINDOW);}
+  catch{/* Statistics stay available if the counter cannot be read. */}
+  if(slot.limited)return Response.json({error:'limited'},{status:429,headers:{'Retry-After':String(slot.retryAfter)}});
+ }
  if(request.method==='POST'){
   if(Number(request.headers.get('Content-Length')||0)>16000)return new Response('Request too large',{status:413});
   try{
