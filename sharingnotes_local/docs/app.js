@@ -1099,10 +1099,16 @@ function openDrawer(mode, sourceId = "") {
     $("personal-note").focus();
   }
 }
+const PERSONAL_NOTE_LIMIT = 100000;
 function flushPersonal() {
   if (!state.current || $("drawer").hidden || $("personal-panel").hidden)
     return;
   clearTimeout(saveTimer);
+  if ($("personal-note").value.length > PERSONAL_NOTE_LIMIT) {
+    $("personal-status").textContent =
+      "标注超过 10 万字，这次改动没有保存，删减后会自动保存";
+    return;
+  }
   try {
     if (
       sync.get("annotation", state.current.id)?.text !==

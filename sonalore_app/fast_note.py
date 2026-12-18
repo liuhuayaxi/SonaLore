@@ -35,11 +35,27 @@ LOCATOR = re.compile(r'!\[[^\]]*\]\(\.?/?figures/([a-f0-9]{32})_p(\d+)\.png\)')
 def abstract_from(markdown: str) -> str:
     """Library one-liner without another AI call: first real prose sentence."""
     for line in markdown.splitlines():
-        text = re.sub(r'[#>*_`\[\]()!]|\(#source-\d+\)', '', line).strip()
+        if line.lstrip().startswith(('#', '|')):
+            continue
+        # Citation links and images first, so their labels and anchors leave no residue.
+        text = re.sub(r'\s*\[[^\]]*\]\(#source-[^)]*\)', '', line)
+        text = re.sub(r'!\[[^\]]*\]\([^)]*\)', '', text)
+        text = re.sub(r'\[([^\]]*)\]\([^)]*\)', r'\1', text)
+        # Then quote, list and emphasis markers.
+        text = re.sub(r'^\s*(?:>\s*|[-*+]\s+|\d+[.)]\s+)*', '', text)
+        text = re.sub(r'[*_`★☆]', '', text).strip()
         if len(text) >= 12 and not text.startswith(('课程：', '课次：', '新旧内容判断', '图')):
             text = re.split(r'(?<=[。！？])', text)[0]
             return text[:98]
     return ''
+
+
+def strip_leading_title(markdown: str) -> str:
+    """Drop the writer's own `# 标题` line; the note's title lives in its metadata."""
+    markdown = markdown.lstrip()
+    if markdown.startswith('# '):
+        markdown = markdown.partition('\n')[2].lstrip()
+    return markdown
 
 
 def _pages(package, *, complete=False):
@@ -234,7 +250,7 @@ async def generate_fast(record, config):
     markdown, cleaning = note_prompts.clean(markdown)
     markdown = note_prompts.readable_ranges(markdown if blocks else note_prompts.material_only(markdown))
     task['cleaning'] = cleaning
-    markdown = markdown.lstrip()
+    markdown = strip_leading_title(markdown)
     if questions:
         from .yuketang.retrieval import ensure_section, normalize_section, resolve_markers
         markdown = resolve_markers(normalize_section(ensure_section(markdown, questions)))

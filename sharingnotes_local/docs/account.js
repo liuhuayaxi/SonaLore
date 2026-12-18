@@ -98,7 +98,9 @@ function render() {
       ? "改动已保存在本机，页面在前台时每分钟同步一次"
       : state === "重试"
         ? "暂时无法连接，下一分钟自动重试"
-        : "";
+        : state === "未保存"
+          ? "有改动超出保存上限，服务器没有保存"
+          : "";
   $("sync-status").dataset.state =
     state === "已同步"
       ? "synced"

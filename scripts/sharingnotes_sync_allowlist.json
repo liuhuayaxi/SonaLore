@@ -1,8 +1,8 @@
 {
   "ai-quota.js": {
     "reason": "本地无站点赠送 AI 额度，调整 site_ai_not_configured 提示文案",
-    "local_sha256": "798fa67984bc6931c0bdc9a0e44bfc349677d172c65ebf54dccb956bdaf9c43a",
-    "upstream_sha256": "cb47d0c322843cff27c2b3da54cad0d3e7e9401f7a76c95b8d20163599a8e54d"
+    "local_sha256": "334f2f88bb3d29a3406fb0432914f9f375ac138d998f85f8955589e090f49682",
+    "upstream_sha256": "76ee2fc779b7b65efbc3bd5a16e7c92b86646217f93a5eb70faf19da284130c1"
   },
   "ai-shares.js": {
     "reason": "本地阅读器挂载在 /sharingnotes 路径前缀下，文案为本机只读快照",
@@ -26,8 +26,8 @@
   },
   "auth.js": {
     "reason": "本地单用户模式精简为 authResponse / isTestReader 桩函数，不含 Cloudflare D1/JWT/OAuth",
-    "local_sha256": "770c6b661849974e518c6d5026c55be3aa2af78c5820831ad8801000baaa1467",
-    "upstream_sha256": "1d868bc04a4476d8700e2abb3c45ce47ab128717328726f29535fb131df9f27b"
+    "local_sha256": "8200615c6ad7dd229056afadf0d93633ae80cddbf3a66c45ae307fc131e67704",
+    "upstream_sha256": "c9f312cc692eb818c5d62bd07d5995c7212ba11234f285f1b8841421beb4bd50"
   },
   "credentials.js": {
     "reason": "本地版无南邮学校凭据存储，readerAIQuota 在 LOCAL_READER 下短路；已同步上游 credentialModels",
@@ -36,13 +36,13 @@
   },
   "mcp.js": {
     "reason": "本地 Bearer token 模式不含 hosted readingAccess 与 OAuth resource_metadata；已同步 1.4.0、check_mcp_version 及 noteUrl 修复",
-    "local_sha256": "4fc368fc3d6985e382bd0b546c74e044f019b1849bc2278a1575327052894ffa",
-    "upstream_sha256": "efea16e37e28f17f8120bfecdede5ff8dbf8f11fba1e5abe41a7140a780a6590"
+    "local_sha256": "7ebb489e019595024f7bd11c2104baed3a90575d7660303ebebd502652473469",
+    "upstream_sha256": "2f40845361bc36f3260bc8c649d547b9821d56dfa35569a4810db1680639dcec"
   },
   "note-reader.js": {
     "reason": "本地 search 调用 env.refreshSearch()，课件链接使用 readerUrl(/sharingnotes/...)",
-    "local_sha256": "1455b3b70464c4165a0bf254b39f604873cbb2b9c256618ba7c8d212f1ff1bca",
-    "upstream_sha256": "83b8f1ede9d5a4c7439b55c65effb960c756d414bab5533e9d2a8bda648ddf28"
+    "local_sha256": "19a55d7b211052999381f27ea7b17381d7dd2df07d0283780e5e8d89f5eaa3bf",
+    "upstream_sha256": "81205da22d4270d6f49db3b709195b4aa680c7e5858319cc6a3281ba94e21530"
   },
   "origin.js": {
     "reason": "本地版用 AsyncLocalStorage 动态解析请求 origin 与 /sharingnotes 前缀",
