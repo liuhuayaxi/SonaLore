@@ -14,7 +14,6 @@ from fastapi.responses import StreamingResponse
 from sonalore_app.categories import change_category
 from sonalore_app.pdf_ai import find_mineru_binary
 from sonalore_app.request_security import service_header
-from sonalore_app.shared_library import discover_courses
 from sonalore_app.storage import safe_component
 
 
@@ -36,7 +35,7 @@ def register_library_routes(host) -> APIRouter:
 
         if offset < 0 or not 0 <= limit <= 100 or len(chapter) > 120 or (date and not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date)):
             raise HTTPException(400, '分页或日期参数无效')
-        discover_courses(host.app_settings)
+        host.discover_courses(host.app_settings)
         visit = (
             getattr(host.recording_store, 'iter_list_items', None)
             or getattr(host.recording_store, 'iter_records', host.recording_store.list_records)

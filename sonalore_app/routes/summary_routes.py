@@ -455,7 +455,7 @@ def register_summary_routes(host) -> APIRouter:
             )
             result = {"title": title, "summary": summary, "summary_source": "ai"}
             if payload.get("apply") is True:
-                updated = apply_recording_title(record, title)
+                updated = host.apply_recording_title(record, title)
                 host.ideashell_edit_push.note_edited(updated)
                 result["session"] = updated.public(include_segments=False)
             return result
@@ -527,7 +527,7 @@ def register_summary_routes(host) -> APIRouter:
                     current_title=str(record.metadata.get("title") or ""),
                     category=str(record.metadata.get("category") or ""),
                 )
-                record = apply_recording_title(record, title)
+                record = host.apply_recording_title(record, title)
                 summary = record.metadata["ai_note_summary"]
             except Exception as exc:
                 record = host.recording_store.find(session_id) or record
