@@ -11,7 +11,7 @@ import { authResponse } from './src/auth.js';
 import { aiHistory } from './src/ai-history.js';
 import { manageAIShare, publicAIShare } from './src/ai-shares.js';
 import { readerAIUsage } from './src/ai-usage.js';
-import { credentials, proxyAI, readerAIQuota } from './src/credentials.js';
+import { credentialModels, credentials, proxyAI, readerAIQuota } from './src/credentials.js';
 import { annotationsApi } from './src/annotations.js';
 import { collectForReader } from './src/collection.js';
 import { collect } from '../analytics/src/collect.js';
@@ -101,6 +101,7 @@ export async function readerAPI(DB, secret, upstream = fetch) {
     };
     if (path === '/mcp') return serveMCP(request, env, user, ctx);
     if (path === '/api/search') return searchApi(request, env, user);
+    if (path === '/api/credentials/models') return credentialModels(request, env, user, upstream);
     if (path === '/api/ai') return proxyAI(request, env, user, upstream, ctx);
     if (path === '/api/collect') return collectForReader(request, env, user, origin);
     const share = /^\/(ai-share|api\/ai-shared)\/([a-f0-9-]{36})$/.exec(path);

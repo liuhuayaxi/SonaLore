@@ -207,6 +207,67 @@ export async function credentials(request, env, user) {
     );
   }
 }
+export async function credentialModels(request, env, user, fetcher = fetch) {
+  if (request.method !== "POST") return authResponse({ error: "method" }, 405);
+  if (!sameOrigin(request)) return authResponse({ error: "origin" }, 403);
+
+  let baseUrl, key;
+  try {
+    const body = await readJSON(request, 8192);
+    if (body?.userId !== user.id) return authResponse({ error: "账号已切换，请重新打开设置" }, 409);
+    if (typeof body.baseUrl !== "string") throw Error("endpoint");
+    baseUrl = validateEndpoint(body.baseUrl.trim());
+    const rawKey = body.apiKey ?? "";
+    if (typeof rawKey !== "string" || rawKey.length > 2048 || /[\u0000-\u001f\u007f]/.test(rawKey.trim()))
+      return authResponse({ error: "密钥格式无效" }, 400);
+    key = rawKey.trim();
+  } catch (error) {
+    return authResponse({ error: error.message === "endpoint" ? "API 地址无效" : "模型检测请求无效" }, 400);
+  }
+  if (!key) {
+    try {
+      const row = await credentialRow(env, user.id);
+      const saved = validateEndpoint(publicCredentials(row).ai.baseUrl);
+      if (new URL(saved).origin !== new URL(baseUrl).origin || !row.ai_ciphertext)
+        return authResponse({ error: "请填写该服务商的 API Key" }, 400);
+      key = await unseal(row.ai_ciphertext, env.READER_CREDENTIAL_SECRET, user.id, "ai");
+    } catch {
+      return authResponse({ error: "无法读取已保存的 API Key，请重新填写" }, 400);
+    }
+  }
+
+  try {
+    const response = await fetcher(baseUrl + "/models", {
+      method: "GET",
+      redirect: "manual",
+      headers: { Authorization: "Bearer " + key, Accept: "application/json" },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      let message = "服务商暂时无法返回模型列表，请重试";
+      if (response.status === 401 || response.status === 403) message = "服务商拒绝访问，请检查 API Key 和权限";
+      else if (response.status >= 300 && response.status < 400) message = "模型接口发生重定向，请填写最终 API 地址";
+      else if ([404, 405, 501].includes(response.status)) message = "此 API 地址未提供模型列表，可以手动填写模型";
+      else if (response.status === 429) message = "模型列表请求过于频繁，请稍后重试";
+      return authResponse({ error: message }, 502);
+    }
+    const list = (await readJSON(response, 1024 * 1024))?.data;
+    if (!Array.isArray(list))
+      return authResponse({ error: "服务商返回的模型列表格式无效，可以手动填写模型" }, 502);
+    const models = [...new Set(list
+      .map(model => model?.id)
+      .filter(id => typeof id === "string" && id.length <= 160 && id.trim() === id && id && id !== key
+        && !(key.length >= 8 && id.includes(key))
+        && !/[\u0000-\u001f\u007f]/.test(id)))].sort((a, b) => a.localeCompare(b));
+    return authResponse({ models });
+  } catch (error) {
+    const message = error.name === "TimeoutError" || error.name === "AbortError"
+      ? "检测模型超时，请重试"
+      : "无法读取服务商的模型列表，可以手动填写模型";
+    return authResponse({ error: message }, 502);
+  }
+}
 export async function readerAIQuota(request, env, user) {
   if (request.method !== "GET") return authResponse({ error: "method" }, 405);
   try {

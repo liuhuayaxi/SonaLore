@@ -1425,6 +1425,9 @@ async def test_ai_connection(config: dict[str, Any], mode: str) -> dict[str, Any
             "latency_ms": round((time.monotonic() - started) * 1000), "message": "连接成功 · 文本与 JSON 输出正常"}
 
 
+test_ai_connection.__test__ = False
+
+
 async def summarize_note_abstract(
     detailed_markdown: str,
     config: dict[str, Any],

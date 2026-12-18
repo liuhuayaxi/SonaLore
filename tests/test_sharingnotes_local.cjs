@@ -101,9 +101,29 @@ test('local MCP credentials enforce scopes and can be revoked', async t => {
   assert.equal(response.status, 200);
   const names = (await response.json()).result.tools.map(tool => tool.name);
   assert.ok(names.includes('read_note'));
+  assert.ok(names.includes('check_mcp_version'));
   assert.ok(!names.includes('create_annotation') && !names.includes('list_ai_conversations'));
+  const versionCall = await run('/mcp', 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'check_mcp_version', arguments: {} } }, authorized);
+  assert.equal(versionCall.status, 200);
+  const versionPayload = JSON.parse((await versionCall.json()).result.content[0].text);
+  assert.equal(versionPayload.status, 'current');
+  assert.equal(versionPayload.server_version, '1.4.0');
   assert.equal((await run('/api/connections', 'POST', { id })).status, 200);
   assert.equal((await run('/mcp', 'POST', listTools, authorized)).status, 401);
+});
+
+test('local Sharing Notes lists models from personal AI provider via /api/credentials/models', async t => {
+  const { run } = await fixture(t, async (url, options) => {
+    assert.equal(url, 'https://provider.example.com/v1/models');
+    assert.equal(options.headers.Authorization, 'Bearer fixture-key');
+    return Response.json({ data: [{ id: 'gpt-4o-mini' }, { id: 'qwen-plus' }] });
+  });
+  const response = await run('/api/credentials/models', 'POST', {
+    baseUrl: 'https://provider.example.com/v1',
+    apiKey: 'fixture-key',
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).models, ['gpt-4o-mini', 'qwen-plus']);
 });
 
 test('account sync exposes Windows 503 limitation detail instead of generic retry', async () => {
