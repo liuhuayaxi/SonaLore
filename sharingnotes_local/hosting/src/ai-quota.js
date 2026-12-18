@@ -27,11 +27,14 @@ const quotaState = `
       COALESCE(e.daily_tokens,p.daily_tokens)+CASE WHEN e.bonus_day=a.day THEN e.bonus_tokens ELSE 0 END AS user_tokens,
       COALESCE(e.cooldown_seconds,p.cooldown_seconds) AS user_cooldown,
       COALESCE(e.concurrency,p.concurrency) AS user_concurrency,
-      (SELECT COUNT(*) FROM site_ai_calls c WHERE c.day=a.day AND c.state<>'released') AS calls_site,
-      (SELECT COALESCE(SUM(c.tokens),0) FROM site_ai_calls c WHERE c.day=a.day AND c.state<>'released') AS tokens_site,
+      -- A refunded early stop (released with tokens>0) is free for the reader
+      -- but the upstream was still called, so it counts for the site budget
+      -- and the cooldown.
+      (SELECT COUNT(*) FROM site_ai_calls c WHERE c.day=a.day AND (c.state<>'released' OR c.tokens>0)) AS calls_site,
+      (SELECT COALESCE(SUM(c.tokens),0) FROM site_ai_calls c WHERE c.day=a.day AND (c.state<>'released' OR c.tokens>0)) AS tokens_site,
       (SELECT COUNT(*) FROM site_ai_calls c WHERE c.day=a.day AND c.user_id=a.user_id AND c.state<>'released' AND c.failover=0) AS calls_user,
       (SELECT COALESCE(SUM(c.tokens),0) FROM site_ai_calls c WHERE c.day=a.day AND c.user_id=a.user_id AND c.state<>'released' AND c.failover=0) AS tokens_user,
-      (SELECT MAX(c.started_at) FROM site_ai_calls c WHERE c.user_id=a.user_id AND c.state<>'released') AS last_start,
+      (SELECT MAX(c.started_at) FROM site_ai_calls c WHERE c.user_id=a.user_id AND (c.state<>'released' OR c.tokens>0)) AS last_start,
       (SELECT COUNT(*) FROM site_ai_calls c WHERE c.state<>'released' AND c.expires_at>0 AND c.expires_at>a.now) AS active_site,
       -- A settled failover or completed answer frees the reader at once;
       -- uncertain upstream work can still hold a site lease.
@@ -174,13 +177,32 @@ export async function markQuotaFailover(env, attempt) {
   if (result.meta.changes !== 1) throw new QuotaError("site_ai_changed", 409);
 }
 
+// Each reader may stop this many already-sent requests per day before the
+// first visible text and have them refunded. Later early stops are billed like
+// any other sent request, so repeating send-and-stop cannot spend the site's
+// model budget for free.
+export const EARLY_STOP_REFUNDS = 3;
+
 export async function settleQuota(env, attempt, { sent, usage, outcome, awaitingUpstream = false, release = false }) {
-  const released = !sent || release;
   const measured = Number.isSafeInteger(usage) && usage > 0;
-  const state = released ? "released" : measured ? "measured" : "estimated";
+  const counted = measured ? "measured" : "estimated";
+  if (!sent) {
+    await env.DB.prepare(`
+      UPDATE site_ai_calls SET state='released',tokens=0,outcome=?,expires_at=0
+      WHERE attempt_id=? AND state='reserved'`)
+      .bind(outcome, attempt).run();
+    return;
+  }
+  // A sent request always keeps its tokens. An early stop within the daily
+  // allowance is released (free for the reader); its tokens>0 marks that the
+  // upstream was called, which keeps it in the site totals and cooldown.
   await env.DB.prepare(`
-    UPDATE site_ai_calls SET state=?,tokens=COALESCE(?,tokens),outcome=?,
+    UPDATE site_ai_calls SET
+      state=CASE WHEN ? AND (SELECT COUNT(*) FROM site_ai_calls r WHERE r.user_id=site_ai_calls.user_id
+        AND r.day=site_ai_calls.day AND r.state='released' AND r.tokens>0)<? THEN 'released' ELSE ? END,
+      tokens=MAX(1,COALESCE(?,tokens)),outcome=?,
       expires_at=CASE WHEN ? THEN expires_at ELSE 0 END
     WHERE attempt_id=? AND state='reserved'`)
-    .bind(state, released ? 0 : measured ? usage : null, outcome, Number(!released && awaitingUpstream), attempt).run();
+    .bind(Number(release), EARLY_STOP_REFUNDS, counted, measured ? usage : null, outcome,
+      Number(awaitingUpstream && !release), attempt).run();
 }

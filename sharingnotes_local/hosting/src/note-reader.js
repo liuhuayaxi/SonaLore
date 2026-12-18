@@ -27,22 +27,57 @@ export class NoteReader{
  async list({course='',chapter='',offset=0,limit=20}={}){const c=await this.catalog();course=await this.resolveCourse(course);chapter=resolveChapter(c,course,chapter);const notes=c.notes.filter(n=>(!course||n.course===course)&&(!chapter||(n.chapters||[]).includes(chapter)));return {publishedAt:c.publishedAt,total:notes.length,notes:notes.slice(offset,offset+limit).map(short),next_offset:offset+limit<notes.length?offset+limit:null};}
  async search(args){await this.env.refreshSearch?.();return searchNotes(this,args);}
  async read({id,offset=0,max_chars=60000}){const {meta,note}=await this.note(id);const total=note.markdown.length;if(offset>0&&offset>=total)throw Error('offset 超出正文长度：这篇笔记共 '+total+' 个字符，请从 0 开始读取');return {...short(meta),markdown:note.markdown.slice(offset,offset+max_chars),offset,total_chars:total,next_offset:offset+max_chars<total?offset+max_chars:null,version:note.version,outline:outline(note.markdown).map(section=>({...section,url:noteUrl(meta.id)+'#'+section.id})),sources:(note.sources||[]).map(s=>({id:s.id,start:s.start,end:s.end,corrected:s.corrected})),images:(note.images||[]).map(i=>({sha256:i.sha256,caption:i.caption||i.alt||''}))};}
- async source({id,source_id}){const {meta,note}=await this.note(id);const s=(note.sources||[]).find(s=>String(s.id)===source_id);if(!s)throw Error('这篇笔记没有这个课堂原文编号：请使用 read_note 返回的 sources[].id');return {note:short(meta),source_id:s.id,start:s.start,end:s.end,corrected:s.corrected,text:await decodeTranscript(s.cipher,note.id,'source-'+s.id,'note')};}
+ async source({id,source_id,source_ids}){
+  const {meta,note}=await this.note(id);
+  const normalize=v=>String(v||'').trim().replace(/^(?:#?source-|课堂\s*S?|[Ss])\s*(?=\d)/i,'');
+  const decodeOne=async raw=>{
+   const sid=normalize(raw);
+   const s=(note.sources||[]).find(x=>String(x.id)===sid||String(x.id)===String(raw||'').trim());
+   if(!s)throw Error('这篇笔记没有这个课堂原文编号：请使用 read_note 返回的 sources[].id');
+   return {source_id:s.id,start:s.start,end:s.end,corrected:s.corrected,text:await decodeTranscript(s.cipher,note.id,'source-'+s.id,'note')};
+  };
+  if(Array.isArray(source_ids)&&source_ids.length){
+   const items=await Promise.all(source_ids.slice(0,20).map(decodeOne));
+   return {note:short(meta),sources:items};
+  }
+  const item=await decodeOne(source_id);
+  return {note:short(meta),...item};
+ }
  async image({id,sha256}){const {note}=await this.note(id);const entry=(note.images||[]).find(i=>i.sha256===sha256);if(!entry||!/^data\/images\/[a-f0-9]{64}\.png$/.test(entry.src))throw Error('这幅图片未登记在该笔记中：请使用 read_note 返回的 images[].sha256');return this.imageResponse('/'+entry.src,'image/png');}
  async imageResponse(path,mime){const r=await this.object(path);const bytes=await r.arrayBuffer();if(bytes.byteLength>3*1024**2)throw Error('配图超过读取限制');return {type:'image',mimeType:mime,data:base64(bytes)};}
  async materials({note_id='',course=''}={}){course=await this.resolveCourse(course);const r=await this.json('/data/resources.json');if(note_id&&!/^[a-f0-9]{20}$/.test(note_id))throw Error('笔记编号无效：请使用 search_notes 或 list_notes 返回的 20 位 id');const ids=note_id?new Set(r.noteMaterials?.[note_id]||[]):null;return {materials:r.pdfs.filter(p=>(!course||p.course===course)&&(!ids||ids.has(p.id))).map(material)};}
- async materialPage({material_id,page}){
+ async materialPage({material_id,page,include_image=true}){
   const resources=await this.json('/data/resources.json');
-  const pdf=resources.pdfs.find(p=>p.id===material_id);
+  const norm=v=>String(v||'').trim().replace(/^[《`]+|[》`]+$/g,'').replace(/\.pdf$/i,'').replace(/\s+/g,' ').toLowerCase();
+  const key=norm(material_id);
+  const pdf=resources.pdfs.find(p=>p.id===material_id||p.sha256===material_id||(key&&norm(p.title)===key));
   if(!pdf)throw Error('没有这份资料：请使用 list_materials 返回的 id');
   if(pdf.pending)throw Error('该资料尚未同步，暂不可读取');
   if(!Number.isInteger(page)||page<1||page>pdf.pages)throw Error('页码超出范围：该资料共 '+pdf.pages+' 页，页码从 1 开始');
-  const result={material_id:pdf.id,title:pdf.title,page,source_page:null,url:materialViewerUrl(pdf,page)};
+  const result={material_id:pdf.id,title:pdf.title,page,source_page:pdfCoverPages(pdf)?(page===1?null:page-1):null,url:materialViewerUrl(pdf,page)};
   if(pdf.pageImages===false)return result;
   let manifest;try{manifest=await this.json('/data/pages/'+pdf.sha256+'/manifest.json');}catch{throw Error('该资料尚无已发布分页图');}
   if(manifest.pdf_sha256!==pdf.sha256||page>manifest.pages)throw Error('该资料尚无已发布分页图');
   const ext=manifest.format==='webp'?'webp':'png';
-  return {...result,source_page:manifest.source_pages?.[page-1]||null,image:await this.imageResponse('/data/pages/'+pdf.sha256+'/'+page+'.'+ext,ext==='webp'?'image/webp':'image/png')};
+  return {...result,source_page:manifest.source_pages?.[page-1]??result.source_page,...(include_image?{image:await this.imageResponse('/data/pages/'+pdf.sha256+'/'+page+'.'+ext,ext==='webp'?'image/webp':'image/png')}: {})};
+ }
+ async linkedPages({id,heading='',offset=0,limit=15}){
+  const {meta}=await this.note(id);
+  const [links,resources]=await Promise.all([this.json('/data/page-links.json'),this.json('/data/resources.json')]);
+  const entry=links.notes?.[id];
+  const rows=links.enabled&&entry?.version===meta.version?(entry.sections||[]):[];
+  const all=rows.filter(row=>fold(row.heading).includes(fold(heading)));
+  const pdfs=new Map(resources.pdfs.map(pdf=>[pdf.id,pdf]));
+  return {note:short(meta),total:all.length,sections:all.slice(offset,offset+limit).map(row=>({
+   heading:row.heading,targets:row.targets.flatMap(target=>{
+    const pdf=pdfs.get(target.pdf);
+    if(!pdf||pdf.pending||pdf.sha256!==target.sha256)return [];
+    const start=target.viewer_page_start,end=target.viewer_page_end??start;
+    if(!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>pdf.pages)return [];
+    return [{material_id:pdf.id,title:pdf.title,page_start:start,page_end:end,
+     source_page_start:target.page_start,source_page_end:target.page_end,url:materialViewerUrl(pdf,start)}];
+   }),
+  })),next_offset:offset+limit<all.length?offset+limit:null};
  }
  async resolveCourse(course){
   if(!course)return '';const {courses}=await this.catalog();if(courses.includes(course))return course;

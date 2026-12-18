@@ -1,6 +1,6 @@
 # Windows runtime with local Qwen3-ASR on NVIDIA GPUs (CUDA 12.8 PyTorch wheels).
 # Regenerate: uv pip compile requirements-windows.in -c <requirements-core.lock without markers>
-#   --python-platform x86_64-pc-windows-msvc --python-version 3.12 --torch-backend cu128 --no-annotate
+#   --python-platform x86_64-pc-windows-msvc --python-version 3.14 --torch-backend cu128 --no-annotate
 # Install with --index-strategy unsafe-best-match (start_sonalore.ps1 does).
 --extra-index-url https://download.pytorch.org/whl/cu128
 accelerate==1.12.0
@@ -8,6 +8,7 @@ annotated-doc==0.0.5
 annotated-types==0.8.0
 anyio==4.15.1
 attrs==26.1.0
+audioop-lts==0.2.2
 av==18.1.1
 blinker==1.9.0
 brotli==1.2.1
@@ -31,6 +32,7 @@ gradio-client==2.5.0
 groovy==0.1.2
 h11==0.16.0
 hf-gradio==0.4.1
+hf-xet==1.8.2
 httpcore==1.0.9
 httpcore2==2.12.0
 httptools==0.8.0
