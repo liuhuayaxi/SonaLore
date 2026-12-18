@@ -25,23 +25,7 @@ BASE_URL = f'http://127.0.0.1:{PORT}'
 ENDPOINTS = {'workbench': BASE_URL, 'courses': BASE_URL + '/course'}
 
 
-LOG_LIMIT = 20 * 1024 * 1024
-
-
-def rotate_log(path=None, limit=LOG_LIMIT):
-    """Rotate server.log -> .1 -> .2 before the service starts (never while it runs)."""
-    path = path or ROOT / 'server.log'
-    try:
-        if path.stat().st_size <= limit:
-            return False
-        older = path.with_name(path.name + '.2')
-        newer = path.with_name(path.name + '.1')
-        if newer.exists():
-            os.replace(newer, older)
-        os.replace(path, newer)
-        return True
-    except OSError:
-        return False
+from .log_setup import LOG_BACKUPS, LOG_LIMIT, rotate_log
 
 
 def cleanup_legacy_course_listener():

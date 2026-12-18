@@ -3,6 +3,8 @@ import io
 import logging.config
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -39,6 +41,57 @@ class ServiceHygieneTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         config = log_setup.log_config()
         self.assertTrue(all(f['fmt'].startswith('%(asctime)s ') for f in config['formatters'].values()))
+        self.assertTrue(
+            all(h['class'] == 'sonalore_app.log_setup.RotatingStreamHandler' for h in config['handlers'].values())
+        )
+
+    def test_runtime_rotation_caps_size_and_keeps_timestamps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'server.log'
+            script = (
+                "import logging, logging.config, sys\n"
+                "from pathlib import Path\n"
+                "from sonalore_app import log_setup\n"
+                f"rotator = log_setup.configure_runtime_rotation(Path({str(log)!r}), limit=400, backups=2)\n"
+                "rotator.check_every_bytes = 1\n"
+                "logging.config.dictConfig(log_setup.log_config())\n"
+                "log_setup.install_print_timestamps()\n"
+                "logger = logging.getLogger('uvicorn.error')\n"
+                "for i in range(40):\n"
+                "    print(f'print-line-{i:02d}-' + 'x' * 40, flush=True)\n"
+                "    logger.info('uvicorn-line-%02d-%s', i, 'y' * 40)\n"
+            )
+            with log.open('ab') as sink:
+                result = subprocess.run(
+                    [sys.executable, '-c', script],
+                    stdout=sink,
+                    stderr=subprocess.STDOUT,
+                    check=True,
+                )
+            self.assertEqual(result.returncode, 0)
+            self.assertTrue(log.exists())
+            self.assertTrue(Path(str(log) + '.1').exists())
+            self.assertTrue(Path(str(log) + '.2').exists())
+            self.assertFalse(Path(str(log) + '.3').exists())
+            # Each file stays bounded near the 400-byte limit.
+            for candidate in (log, Path(str(log) + '.1'), Path(str(log) + '.2')):
+                self.assertLess(candidate.stat().st_size, 1200)
+                lines = candidate.read_text(encoding='utf-8').splitlines()
+                self.assertTrue(lines)
+                self.assertTrue(all(re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', line) for line in lines))
+
+    def test_copytruncate_fallback_preserves_generations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'server.log'
+            log.write_text('first-generation\n')
+            self.assertTrue(log_setup._rotate_copytruncate(log, backups=2))
+            self.assertEqual(log.stat().st_size, 0)
+            self.assertEqual(Path(str(log) + '.1').read_text(), 'first-generation\n')
+            log.write_text('second-generation\n')
+            self.assertTrue(log_setup._rotate_copytruncate(log, backups=2))
+            self.assertEqual(log.stat().st_size, 0)
+            self.assertEqual(Path(str(log) + '.1').read_text(), 'second-generation\n')
+            self.assertEqual(Path(str(log) + '.2').read_text(), 'first-generation\n')
 
 
 if __name__ == '__main__':

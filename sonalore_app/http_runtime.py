@@ -256,6 +256,9 @@ class IdleServer(uvicorn.Server):
         self._exit_event=asyncio.Event();counter=0
         delay=float(os.getenv('SONALORE_STANDBY_SECONDS','5'))
         while not await self.on_tick(counter):
+            if counter % 600 == 0:
+                from .log_setup import maybe_rotate_runtime_log
+                maybe_rotate_runtime_log(force=True)
             if (self.enabled and self.started and time.monotonic()-self.activity.last_action>=delay
                     and self.can_standby() and await self.prepare_standby()):
                 break
@@ -282,36 +285,19 @@ class IdleServer(uvicorn.Server):
 
 def _rotate_server_log_if_needed():
     """Rotate server.log on standby exec transitions when stdout/stderr target it."""
+    from .log_setup import configure_runtime_rotation, maybe_rotate_runtime_log
     from .paths import ROOT
-    from .service_control import rotate_log
-    log_path = ROOT / 'server.log'
-    try:
-        log_stat = log_path.stat()
-        stdout_stat = os.fstat(1)
-        if stdout_stat.st_ino != log_stat.st_ino or stdout_stat.st_dev != log_stat.st_dev:
-            return
-        if not rotate_log(log_path):
-            return
-        sys.stdout.flush()
-        sys.stderr.flush()
-        fd = os.open(os.fspath(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-        try:
-            os.dup2(fd, 1)
-            stderr_stat = os.fstat(2)
-            if stderr_stat.st_ino == log_stat.st_ino and stderr_stat.st_dev == log_stat.st_dev:
-                os.dup2(fd, 2)
-        finally:
-            os.close(fd)
-    except OSError:
-        pass
+    configure_runtime_rotation(ROOT / 'server.log')
+    maybe_rotate_runtime_log(force=True)
 
 
 def run(args):
-    from .paths import PRIVATE_ROOT
+    from .paths import PRIVATE_ROOT, ROOT
     from .standby import mode
     mode_path=PRIVATE_ROOT/'services/mode.json';mode_path.parent.mkdir(parents=True,exist_ok=True)
     mode(mode_path,'active')
-    from .log_setup import log_config,install_print_timestamps
+    from .log_setup import configure_runtime_rotation, log_config, install_print_timestamps
+    configure_runtime_rotation(ROOT / 'server.log')
     config=uvicorn.Config(args.app,host=args.host,port=args.port,http='h11',log_config=log_config(),
                           timeout_graceful_shutdown=args.timeout_graceful_shutdown)
     # After uvicorn bound its handlers to the raw streams: its lines carry the

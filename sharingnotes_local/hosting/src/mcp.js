@@ -2,7 +2,7 @@ import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import {isJSONRPCErrorResponse,isJSONRPCRequest,isJSONRPCResultResponse} from '@modelcontextprotocol/sdk/types.js';
 import {z} from 'zod';
-import {NoteReader,MAX_SEARCH_OFFSET} from './note-reader.js';
+import {NoteReader,MAX_SEARCH_OFFSET,noteUrl} from './note-reader.js';
 import {authResponse,isTestReader} from './auth.js';
 import {listAIConversations,readAIConversation} from './ai-history.js';
 import {AnnotationService,AnnotationError,deepLink,requestUUID} from './annotations.js';
@@ -28,12 +28,15 @@ const CONVERSATION_GUIDE='\n站内 AI 对话（需用户授权 ai_history:read�
 const CREATE={readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false};
 const UPDATE={readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false};
 const ERRORS={ambiguous:'原句在笔记中出现多次，没有写入：请从 candidates 选一个，用 block_id、start、end 或 heading、prefix/suffix 重新指定',not_found:'批注不存在，或不属于当前账号',conflict:'批注已被修改：请用返回的最新 revision 重试',anchor_mismatch:'原文已变化，无法定位，请重新调用 resolve_anchor',note_unavailable:'没有找到这篇笔记',note_id:'笔记编号无效',request_id:'request_id 无效：使用 1–80 位字母、数字或 ._:-',annotation_id:'批注标识冲突',thread_taken:'批注标识冲突',revision:'缺少 expected_revision'};
+const LOCAL_MCP_VERSION='1.4.0';
+const LOCAL_VERSION_STATUS={status:'current',server_version:LOCAL_MCP_VERSION,installed_config_version:1,latest_config_version:1,message:'Sharing Notes 本地 MCP 连接已是最新配置。'};
 export function createMcpServer(env,toolNames=new Set(),{scopes=['notes:read'],readerId=''}={}){
  const reader=new NoteReader(env);const granted=new Set(scopes);const canRead=granted.has('annotations:read')||granted.has('annotations:write'),canWrite=granted.has('annotations:write');
  const canReadHistory=Boolean(readerId&&granted.has('ai_history:read'));
- const server=new McpServer({name:'sharingnotes',version:'1.2.0'},{instructions:GUIDE+(canRead&&readerId?ANNOTATION_GUIDE:'')+(canReadHistory?CONVERSATION_GUIDE:'')});
+ const server=new McpServer({name:'sharingnotes',version:LOCAL_MCP_VERSION},{instructions:GUIDE+(canRead&&readerId?ANNOTATION_GUIDE:'')+(canReadHistory?CONVERSATION_GUIDE:'')});
  function register(name,config,run){toolNames.add(name);server.registerTool(name,config,run);}
  function tool(name,description,inputSchema,run){register(name,{description,inputSchema,annotations},async args=>{try{return text(await run(args));}catch(error){return {isError:true,content:[{type:'text',text:error.message}]};}});}
+ tool('check_mcp_version','检查当前 Sharing Notes MCP 连接的配置版本。需要更新时，把返回的 message 和配置教程链接告诉用户。',{},()=>LOCAL_VERSION_STATUS);
  const course=z.string().max(80).optional().describe('课程名，可写简称，例如“通信原理”；不确定时先调用 list_courses');
  tool('list_courses','列出可阅读的课程、每门课的笔记数和章节名称。返回的课程名可直接用作其他工具的 course 参数。',{},()=>reader.courses());
  tool('list_notes','按课程、章节分页浏览笔记目录，返回标题、日期、章节和摘要。摘要只用于挑选笔记，不能代替正文。next_offset 非空时用它继续翻页。',{course,chapter:z.string().max(120).optional().describe('章节名，可写其中一部分，例如“第4章”'),offset:z.number().int().min(0).default(0),limit:z.number().int().min(1).max(50).default(20)},args=>reader.list(args));
@@ -152,7 +155,7 @@ function registerAnnotationTools({env,reader,register,granted,readerId,canWrite}
  tool('get_reading_context','读取用户在网页上主动“发给 AI”的当前选区（15 分钟内有效），用于“解释我现在选中的这段”。多个标签页同时共享时返回各自的 code，请让用户确认后带 code 再次调用。',{code:z.string().max(8).optional().describe('网页显示的 4 位共享码')},READ,'annotations:read',async args=>{const items=await service().readingContexts({code:args.code||''});
   if(!items.length)return {status:'none',hint:args.code?'这个共享码不存在或已过期':'用户还没有共享选区：请让用户在网页选中文字后点“发给 AI”'};
   if(items.length>1&&!args.code)return {status:'multiple',contexts:items.map(c=>({code:c.code,note_title:c.noteTitle,quote:c.anchor.quote.slice(0,80),device:c.device,shared_at:new Date(c.sharedAt).toISOString()})),hint:'有多个标签页在共享，请让用户确认 code 后再调用'};
-  const c=items[0];return {status:'ok',context:{code:c.code,note_id:c.noteId,note_title:c.noteTitle,course:c.course,url:ORIGIN+'/?note='+c.noteId,path:c.anchor.path,quote:c.anchor.quote,block_text:c.blockText,anchor:anchorView(c.anchor)},hint:'要把解释留在原文旁，调用 create_annotation 并传入 note_id 与 anchor 的 block_id、start、end'};});
+  const c=items[0];return {status:'ok',context:{code:c.code,note_id:c.noteId,note_title:c.noteTitle,course:c.course,url:noteUrl(c.noteId),path:c.anchor.path,quote:c.anchor.quote,block_text:c.blockText,anchor:anchorView(c.anchor)},hint:'要把解释留在原文旁，调用 create_annotation 并传入 note_id 与 anchor 的 block_id、start、end'};});
  if(!canWrite)return;
  for(const kind of ['note','highlight'])tool(kind==='note'?'create_reader_note':'create_highlight',kind==='note'?'在原句旁创建个人笔记，不调用模型。body_markdown 为笔记正文；定位同 resolve_anchor，request_id 在重试时保持不变。':'为原句创建持久高亮，不调用模型；定位同 resolve_anchor，request_id 在重试时保持不变。',{...locate,request_id:request,...(kind==='note'?{body_markdown:z.string().min(1).max(20000)}:{})},CREATE,'annotations:write',async args=>{const s=service(),r=await anchorFor(s,args);
   if(!r.anchor)throw new AnnotationError(r.status==='ambiguous'?'ambiguous':'anchor_mismatch',409,{candidates:r.candidates||[]});

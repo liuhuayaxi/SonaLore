@@ -1,0 +1,4 @@
+# Development and test dependencies for SonaLore.
+# Install with: uv pip install --python .venv/bin/python -r requirements-dev.txt
+-r requirements.txt
+pytest>=8,<10
