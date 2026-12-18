@@ -25,7 +25,7 @@ BASE_URL = f'http://127.0.0.1:{PORT}'
 ENDPOINTS = {'workbench': BASE_URL, 'courses': BASE_URL + '/course'}
 
 
-LOG_LIMIT = 50 * 1024 * 1024
+LOG_LIMIT = 20 * 1024 * 1024
 
 
 def rotate_log(path=None, limit=LOG_LIMIT):

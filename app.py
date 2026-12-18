@@ -369,7 +369,9 @@ def can_enter_standby():
 def standby_context():
     from sonalore_app.database import _RAW_OS_SCANDIR, _raw_is_dir
     root=app_settings.storage_root
-    watch=[ROOT,PRIVATE_ROOT,root]
+    # Watch the user's library directories (and sonalore.db via http_runtime),
+    # not the repo root or PRIVATE_ROOT where logs/locks churn unrelated to UI.
+    watch=[root]
     if _raw_is_dir(root):
         try:
             with _RAW_OS_SCANDIR(os.fspath(root)) as entries:
@@ -397,8 +399,9 @@ def standby_context():
             pass
     deadlines={}
     drive=drive_backup_manager
-    if drive.state['options']['automatic'] and drive.public()['connected']:
-        deadlines['drive']=time.time()+max(0,drive.next_run-time.monotonic())
+    drive_wake = drive.standby_wake_at()
+    if drive_wake is not None:
+        deadlines['drive'] = drive_wake
     for item in ideashell_auto_push.items:
         if item['status'] in {'waiting_retry','queued'} and item.get('next_attempt'):deadlines['push:'+item['id']]=item['next_attempt']
     for record in recording_store.iter_records():

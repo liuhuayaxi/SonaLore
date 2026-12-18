@@ -567,8 +567,24 @@ class RecordingRecord:
             recorded_at = manifest_time(directory)
             if recorded_at:
                 payload['recorded_at'] = recorded_at
-        from .note_legacy import normalize_legacy_note_pdf
-        normalize_legacy_note_pdf(payload)
+        note_summary = payload.get('ai_note_summary')
+        summary_job = payload.get('summary_job')
+        if isinstance(note_summary, dict) or isinstance(summary_job, dict):
+            from .note_legacy import LEGACY_NOTE_PDF_FIELDS, normalize_legacy_note_pdf
+            needs_norm = (
+                isinstance(note_summary, dict) and (
+                    bool(LEGACY_NOTE_PDF_FIELDS.intersection(note_summary))
+                    or 'layout_engine' in (note_summary.get('material_version') or {})
+                )
+            ) or (
+                isinstance(summary_job, dict) and (
+                    summary_job.get('resume_stage') == 'pdf'
+                    or 'pdf' in str(summary_job.get('phase') or '').lower()
+                    or '审查' in str(summary_job.get('phase') or '')
+                )
+            )
+            if needs_norm:
+                normalize_legacy_note_pdf(payload)
         apply_course_dates(payload, directory)
         if shared(app_settings) and directory.is_relative_to(app_settings.storage_root):
             payload['category'] = directory.relative_to(app_settings.storage_root).parts[0]
@@ -1105,8 +1121,11 @@ class RecordingRecord:
         return result
 
     def public(self, include_segments: bool = True) -> dict[str, Any]:
-        from .lesson_pdfs import lesson_pdfs
         from .chapters import labels_from_metadata
+        note_pdfs = []
+        if (self.directory / '.note-pdfs').is_dir():
+            from .lesson_pdfs import lesson_pdfs
+            note_pdfs = lesson_pdfs(self)
         library_summary, summary_source = self.library_summary()
         payload = {
             **self.metadata,
@@ -1114,7 +1133,7 @@ class RecordingRecord:
             "chapters": labels_from_metadata(self.metadata),
             "duration": round(self.duration, 1),
             "directory": str(self.directory),
-            "note_pdfs": lesson_pdfs(self),
+            "note_pdfs": note_pdfs,
             "library_summary": library_summary,
             "summary_source": summary_source,
             "library_summary_error": self.library_summary_error(),

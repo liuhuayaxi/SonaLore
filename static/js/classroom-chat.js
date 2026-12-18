@@ -359,12 +359,17 @@ export function createClassroomChat({ openSettings, toast }) {
     enabled: () => sessionId && classroomPanelVisible($('#chatPanel')),
     delay: () => loadedId !== sessionId || sessionActive || submitting.has(sessionId) || docFor(sessionId).running ? 4000 : 60000,
     events: ['sonalore:viewchange']});
-  const refreshModelCatalog = () => {
-    if (!document.hidden && settings && settings.saved_key !== false && Date.now() - modelsUpdatedAt >= 300000 &&
-        (classroomPanelVisible($('#chatPanel')) || $('#settingsDialog')?.open)) void loadModels();
-  };
-  setInterval(refreshModelCatalog, 60000);
-  document.addEventListener("visibilitychange", refreshModelCatalog);
+  const modelCatalogPoll = createVisiblePoll({
+    run: async () => {
+      if (settings && settings.saved_key !== false && Date.now() - modelsUpdatedAt >= 300000) {
+        await loadModels();
+      }
+    },
+    enabled: () => Boolean(settings && settings.saved_key !== false && (classroomPanelVisible($('#chatPanel')) || $('#settingsDialog')?.open)),
+    delay: () => 300000,
+    events: ['sonalore:viewchange'],
+  });
+  modelCatalogPoll.schedule();
   controls(); void loadSettings();
   return { showSession, loadSettings, refreshModels: () => { if (settings?.saved_key !== false) void loadModels(true, false); } };
 }

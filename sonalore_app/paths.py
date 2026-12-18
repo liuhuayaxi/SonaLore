@@ -136,6 +136,8 @@ def _rewrite_paths(root: Path, old: str, new: str, conflicts: set[str]) -> bool:
                 else:
                     fmt = plistlib.FMT_BINARY if data.startswith(b'bplist') else plistlib.FMT_XML
                     atomic_bytes(path, plistlib.dumps(updated, fmt=fmt))
+            except FileNotFoundError:
+                continue
             except (OSError, ValueError, plistlib.InvalidFileException) as exc:
                 logging.warning('旧版资料路径改写尚未完成：%s (%s)', path, type(exc).__name__)
                 ok = False
