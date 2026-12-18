@@ -1,4 +1,4 @@
-﻿# SonaLore launcher for Windows. Double-click start_sonalore.bat, or run:
+# SonaLore launcher for Windows. Double-click start_sonalore.bat, or run:
 #   powershell -ExecutionPolicy Bypass -File start_sonalore.ps1
 # Windows PowerShell turns native stderr into errors under 'Stop'; exit codes are checked instead.
 $ErrorActionPreference = 'Continue'
@@ -31,7 +31,7 @@ try {
     $Uv = if ($env:SONALORE_UV) { $env:SONALORE_UV } else { (Get-Command uv -ErrorAction SilentlyContinue).Source }
     if (-not $Uv -and (Test-Path -LiteralPath "$HOME\.local\bin\uv.exe")) { $Uv = "$HOME\.local\bin\uv.exe" }
     if (-not $Uv) { throw '未找到 uv。请先安装：https://docs.astral.sh/uv/' }
-    if (-not (Test-Path -LiteralPath $Python)) { & $Uv venv --python 3.12 .venv; if ($LASTEXITCODE) { throw 'uv venv 失败' } }
+    if (-not (Test-Path -LiteralPath $Python)) { & $Uv venv --python 3.14 .venv; if ($LASTEXITCODE) { throw 'uv venv 失败' } }
     $Requirements = & $Python -m sonalore_app.model_setup requirements
     # The CUDA PyTorch wheels come from the PyTorch index named in the lock.
     & $Uv pip install --python $Python --index-strategy unsafe-best-match -r $Requirements
