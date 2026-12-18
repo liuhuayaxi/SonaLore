@@ -234,9 +234,7 @@ async def generate_fast(record, config):
     markdown, cleaning = note_prompts.clean(markdown)
     markdown = note_prompts.readable_ranges(markdown if blocks else note_prompts.material_only(markdown))
     task['cleaning'] = cleaning
-    markdown = re.sub(r'^# [^\n]*\n?', '', markdown, count=1, flags=re.M) if markdown.lstrip().startswith('# ') else markdown
-    markdown = (f'# {record.metadata.get("title", "课堂复习笔记")}\n\n课程：{package["category"]}　课次：{note_prompts.human_date(package["lesson_date"])}\n\n'
-                + markdown.lstrip())
+    markdown = markdown.lstrip()
     if questions:
         from .yuketang.retrieval import ensure_section, normalize_section, resolve_markers
         markdown = resolve_markers(normalize_section(ensure_section(markdown, questions)))
@@ -277,7 +275,7 @@ async def generate_fast(record, config):
         raise ProposalKept('生成期间或此前正文被人工修改；新版已保留为候选，未覆盖人工编辑')
     record.metadata.update(current)
     record.metadata['ai_note_summary'] = note
-    record.save_all()
+    record.save_note()
     mark('total')
     stage(record, task, folder, '完成（暂缺配图）' if figures_pending else '完成', status='completed')
     record.metadata.pop('ai_note_summary_draft', None)

@@ -177,6 +177,10 @@ class IdleServer(uvicorn.Server):
                 if watch_directory.name == 'services' or 'services' in watch_directory.parts:
                     continue
                 paths.add(watch_directory)
+                # Watching an assets directory already catches new/removed images via
+                # KQ_NOTE_WRITE without opening thousands of immutable PNG descriptors.
+                if watch_directory.name == 'assets':
+                    continue
                 try:
                     with raw_scandir(os.fspath(watch_directory)) as dir_entries:
                         for entry in dir_entries:
@@ -276,6 +280,32 @@ class IdleServer(uvicorn.Server):
         if event is not None:event.set()
 
 
+def _rotate_server_log_if_needed():
+    """Rotate server.log on standby exec transitions when stdout/stderr target it."""
+    from .paths import ROOT
+    from .service_control import rotate_log
+    log_path = ROOT / 'server.log'
+    try:
+        log_stat = log_path.stat()
+        stdout_stat = os.fstat(1)
+        if stdout_stat.st_ino != log_stat.st_ino or stdout_stat.st_dev != log_stat.st_dev:
+            return
+        if not rotate_log(log_path):
+            return
+        sys.stdout.flush()
+        sys.stderr.flush()
+        fd = os.open(os.fspath(log_path), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            os.dup2(fd, 1)
+            stderr_stat = os.fstat(2)
+            if stderr_stat.st_ino == log_stat.st_ino and stderr_stat.st_dev == log_stat.st_dev:
+                os.dup2(fd, 2)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+
+
 def run(args):
     from .paths import PRIVATE_ROOT
     from .standby import mode
@@ -294,6 +324,7 @@ def run(args):
         for stream in sockets:os.set_inheritable(stream.fileno(),False)
     server.run(sockets=sockets)
     if server.standby_file and server.standby_sockets and not server.standby_cancelled:
+        _rotate_server_log_if_needed()
         _refresh_standby_watch(server.standby_file)
         environment=dict(os.environ,SONALORE_STANDBY_STATE=str(server.standby_file),
             SONALORE_LISTEN_FD=str(server.standby_sockets[0].fileno()),

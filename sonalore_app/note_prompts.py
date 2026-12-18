@@ -40,8 +40,24 @@ def fingerprint() -> str:
     with the new prompts instead of reusing a cached draft."""
     import hashlib
     digest = hashlib.sha256()
+    entries: list[tuple[str, Path]] = []
+    seen: set[Path] = set()
     for path in sorted(PROMPTS_DIR.rglob('*.md')):
-        digest.update(path.relative_to(PROMPTS_DIR).as_posix().encode() + b'\0' + path.read_bytes())
+        resolved = path.resolve()
+        if resolved not in seen:
+            seen.add(resolved)
+            entries.append((path.relative_to(PROMPTS_DIR).as_posix(), path))
+    for directory in _course_prompt_dirs():
+        if directory.resolve().is_relative_to(PROMPTS_DIR.resolve()):
+            continue
+        for path in sorted(directory.rglob('*.md')):
+            resolved = path.resolve()
+            if resolved not in seen:
+                seen.add(resolved)
+                label = f'provider/{directory.parent.name}/{path.relative_to(directory).as_posix()}'
+                entries.append((label, path))
+    for label, path in sorted(entries, key=lambda item: item[0]):
+        digest.update(label.encode() + b'\0' + path.read_bytes())
     return digest.hexdigest()[:16]
 
 

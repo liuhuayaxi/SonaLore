@@ -20,6 +20,7 @@ import secrets
 import stat
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import getproxies
@@ -54,6 +55,22 @@ TRANSCRIPTS = {"transcript.txt", "原始转写.txt", "AI修正后文本.txt", "t
 NOTES = {"课堂笔记.md", "AI总结.md"}
 EXCLUDED = {"private", "backups", "compat-backups", "repair-backups", "缓存", "历史备份", "node_modules", "models"}
 DEFAULTS = {"pdf": True, "transcripts": True, "notes": False, "yuketang": True, "automatic": False, "interval_minutes": 10}
+AUTO_REMOTE_VERIFY_SECONDS = 24 * 3600
+IDLE_BACKUP_WAKE_SECONDS = 6 * 3600
+
+
+def _verified_recently(entry: dict | None, now: float | None = None) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    verified_at = entry.get("verified_at")
+    if not isinstance(verified_at, str) or not verified_at:
+        return False
+    try:
+        ts = datetime.fromisoformat(verified_at).timestamp()
+    except ValueError:
+        return False
+    current = time.time() if now is None else now
+    return 0 <= current - ts < AUTO_REMOTE_VERIFY_SECONDS
 # 雨课堂题库: questions, answers, explanations, vision transcripts and slide
 # images plus the course bindings. Never the browser profile (cookies), the
 # job log, or raw API payloads (raw/ holds the student's name and number).
@@ -609,7 +626,20 @@ class DriveBackup:
                                "files": [x["relative"] for x in files[:40]], "at": local_now()}
         return self.public()
 
-    def start(self, *, sample=False):
+    def standby_wake_at(self) -> float | None:
+        if not (self.state["options"]["automatic"] and self.public()["connected"]):
+            return None
+        due = time.time() + max(0.0, self.next_run - time.monotonic())
+        # When the last backup succeeded cleanly with zero failures, avoid waking
+        # the full server from standby every 10 minutes just to re-scan unchanged
+        # files. Library directory kqueue watches already wake on local edits.
+        if self.job and self.job.get("status") == "completed" and not self.job.get("failed"):
+            floor = time.time() + max(self.state["options"]["interval_minutes"] * 60, IDLE_BACKUP_WAKE_SECONDS)
+            return max(due, floor)
+        return due
+
+    def start(self, *, sample=False, automatic=False):
+        automatic = automatic or bool(getattr(self, "_automatic_trigger", False))
         if self.busy:
             return self.public()
         self.require_idle()
@@ -619,10 +649,11 @@ class DriveBackup:
             raise DriveError("请先连接 Google Drive")
         self.stop_requested = False
         self.job = {"status": "scanning", "started_at": local_now(), "sample": sample,
+                    "automatic": automatic,
                     "total": 0, "completed": 0, "uploaded": 0, "skipped": 0,
                     "failed": 0, "errors": [], "current": "", "file_bytes": 0, "file_size": 0}
         self.save()
-        self.task = asyncio.create_task(self.run(sample))
+        self.task = asyncio.create_task(self.run(sample, automatic=automatic))
         self.task.add_done_callback(lambda _: self.schedule_changed.set())
         return self.public()
 
@@ -768,62 +799,80 @@ class DriveBackup:
             self.save()
             raise
 
-    async def _run_target_backup(self, backend: str, files: list[dict], sample: bool):
+    async def _run_target_backup(self, backend: str, files: list[dict], sample: bool, automatic: bool = False):
         bstate = self.state.setdefault("backends", {}).setdefault(backend, {"config": {}, "files": {}})
         tracked = bstate.setdefault("files", {})
-        async with self.http() as client:
-            target = self._make_target(backend, client if backend != "local_dir" else None)
-            for item in files:
-                self.check_stop()
-                self.job.update(status="uploading", current=item["relative"], file_bytes=0, file_size=item["size"])
-                try:
-                    entry = tracked.get(item["key"])
-                    if (
-                        entry
-                        and entry.get("stamp") == item["stamp"]
-                        and entry.get("sha256")
-                        and entry.get("relative") == item["relative"]
-                    ):
-                        self.job["status"] = "verifying"
-                        if await target.matches(item, entry):
-                            self.job["skipped"] += 1
-                            self.job["completed"] += 1
-                            continue
-                    self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    os.chmod(self.directory, 0o700)
-                    with tempfile.TemporaryDirectory(prefix="drive-file-", dir=self.directory) as tmp:
-                        snapshot_path = Path(tmp) / "document"
-                        hashes = await file_worker(snapshot, item, snapshot_path)
-                        self.job["status"] = "uploading"
-                        uploaded = await target.upload_file(item, snapshot_path, hashes)
-                        self.job["file_bytes"] = item["size"]
-                        self.job["status"] = "verifying"
-                        tracked[item["key"]] = {
-                            **hashes,
-                            "stamp": item["stamp"],
-                            "size": item["size"],
-                            "relative": item["relative"],
-                            "verified_at": local_now(),
-                        }
-                        self.job["uploaded" if uploaded else "skipped"] += 1
-                        self.job["completed"] += 1
-                        self.save()
-                except (DriveError, OSError) as exc:
-                    self.job["failed"] += 1
-                    if len(self.job["errors"]) < 30:
-                        self.job["errors"].append(
-                            {
-                                "file": item["relative"],
-                                "message": str(exc) if isinstance(exc, DriveError) else "本地文件无法读取或临时空间不足",
+        now = time.time()
+        pending = []
+        for item in files:
+            entry = tracked.get(item["key"])
+            if (
+                automatic
+                and entry
+                and entry.get("stamp") == item["stamp"]
+                and entry.get("sha256")
+                and entry.get("relative") == item["relative"]
+                and _verified_recently(entry, now)
+            ):
+                self.job["skipped"] += 1
+                self.job["completed"] += 1
+                continue
+            pending.append(item)
+        if pending:
+            async with self.http() as client:
+                target = self._make_target(backend, client if backend != "local_dir" else None)
+                for item in pending:
+                    self.check_stop()
+                    self.job.update(status="uploading", current=item["relative"], file_bytes=0, file_size=item["size"])
+                    try:
+                        entry = tracked.get(item["key"])
+                        if (
+                            entry
+                            and entry.get("stamp") == item["stamp"]
+                            and entry.get("sha256")
+                            and entry.get("relative") == item["relative"]
+                        ):
+                            self.job["status"] = "verifying"
+                            if await target.matches(item, entry):
+                                entry["verified_at"] = local_now()
+                                self.job["skipped"] += 1
+                                self.job["completed"] += 1
+                                continue
+                        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        os.chmod(self.directory, 0o700)
+                        with tempfile.TemporaryDirectory(prefix="drive-file-", dir=self.directory) as tmp:
+                            snapshot_path = Path(tmp) / "document"
+                            hashes = await file_worker(snapshot, item, snapshot_path)
+                            self.job["status"] = "uploading"
+                            uploaded = await target.upload_file(item, snapshot_path, hashes)
+                            self.job["file_bytes"] = item["size"]
+                            self.job["status"] = "verifying"
+                            tracked[item["key"]] = {
+                                **hashes,
+                                "stamp": item["stamp"],
+                                "size": item["size"],
+                                "relative": item["relative"],
+                                "verified_at": local_now(),
                             }
-                        )
-                    self.save()
+                            self.job["uploaded" if uploaded else "skipped"] += 1
+                            self.job["completed"] += 1
+                            self.save()
+                    except (DriveError, OSError) as exc:
+                        self.job["failed"] += 1
+                        if len(self.job["errors"]) < 30:
+                            self.job["errors"].append(
+                                {
+                                    "file": item["relative"],
+                                    "message": str(exc) if isinstance(exc, DriveError) else "本地文件无法读取或临时空间不足",
+                                }
+                            )
+                        self.save()
         self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
         if not self.job["failed"] and not sample:
             bstate["last_success"] = self.job["finished_at"]
             bstate.pop("auth_error", None)
 
-    async def run(self, sample):
+    async def run(self, sample, automatic=False):
         try:
             files = await file_worker(inventory, self.settings, self.recordings, self.notes, dict(self.state["options"]))
             if sample:
@@ -837,51 +886,70 @@ class DriveBackup:
                 files = (chosen + [x for x in candidates if x not in chosen])[:3]
             self.job.update(total=len(files), total_bytes=sum(x["size"] for x in files))
             if self.active_backend != "google_drive":
-                await self._run_target_backup(self.active_backend, files, sample)
+                await self._run_target_backup(self.active_backend, files, sample, automatic=automatic)
                 return
             account = self.state["accounts"][self.state["account_id"]]
             self.checked_folders = set()
-            async with self.http() as client:
-                for item in files:
-                    self.check_stop()
-                    self.job.update(status="uploading", current=item["relative"], file_bytes=0, file_size=item["size"])
-                    try:
-                        entry = account["files"].get(item["key"])
-                        # Stat cache avoids re-reading unchanged large PDFs. Verify the cloud copy as well.
-                        if entry and entry.get("stamp") == item["stamp"] and entry.get("md5"):
-                            remote = await self.metadata(client, entry["id"])
-                            if remote and not remote.get("trashed") and remote.get("md5Checksum") == entry["md5"] and int(remote.get("size", -1)) == item["size"]:
-                                self.job["skipped"] += 1
-                                self.job["completed"] += 1
-                                continue
-                        with tempfile.TemporaryDirectory(prefix="drive-file-", dir=self.directory) as tmp:
-                            snapshot_path = Path(tmp) / "document"
-                            hashes = await file_worker(snapshot, item, snapshot_path)
-                            if not entry:
-                                entry = account["files"][item["key"]] = {"id": await self.new_id(client)}
-                                self.save()
-                            parent = await self.folder(client, account, str(PurePosixPath(item["relative"]).parent))
-                            uploaded = await self.upload(client, item, entry, parent, snapshot_path, hashes)
-                            self.job["status"] = "verifying"
-                            remote = await self.metadata(client, entry["id"])
-                            if (not remote or remote.get("trashed") or remote.get("md5Checksum") != hashes["md5"]
-                                    or int(remote.get("size", -1)) != item["size"]):
+            now = time.time()
+            pending = []
+            for item in files:
+                entry = account["files"].get(item["key"])
+                # Automatic runs trust recently-verified stat stamps to avoid
+                # hundreds of redundant Drive API calls when nothing changed.
+                if (
+                    automatic
+                    and entry
+                    and entry.get("stamp") == item["stamp"]
+                    and entry.get("md5")
+                    and _verified_recently(entry, now)
+                ):
+                    self.job["skipped"] += 1
+                    self.job["completed"] += 1
+                    continue
+                pending.append(item)
+            if pending:
+                async with self.http() as client:
+                    for item in pending:
+                        self.check_stop()
+                        self.job.update(status="uploading", current=item["relative"], file_bytes=0, file_size=item["size"])
+                        try:
+                            entry = account["files"].get(item["key"])
+                            # Stat cache avoids re-reading unchanged large PDFs. Verify the cloud copy as well.
+                            if entry and entry.get("stamp") == item["stamp"] and entry.get("md5"):
+                                remote = await self.metadata(client, entry["id"])
+                                if remote and not remote.get("trashed") and remote.get("md5Checksum") == entry["md5"] and int(remote.get("size", -1)) == item["size"]:
+                                    entry["verified_at"] = local_now()
+                                    self.job["skipped"] += 1
+                                    self.job["completed"] += 1
+                                    continue
+                            with tempfile.TemporaryDirectory(prefix="drive-file-", dir=self.directory) as tmp:
+                                snapshot_path = Path(tmp) / "document"
+                                hashes = await file_worker(snapshot, item, snapshot_path)
+                                if not entry:
+                                    entry = account["files"][item["key"]] = {"id": await self.new_id(client)}
+                                    self.save()
+                                parent = await self.folder(client, account, str(PurePosixPath(item["relative"]).parent))
+                                uploaded = await self.upload(client, item, entry, parent, snapshot_path, hashes)
+                                self.job["status"] = "verifying"
+                                remote = await self.metadata(client, entry["id"])
+                                if (not remote or remote.get("trashed") or remote.get("md5Checksum") != hashes["md5"]
+                                        or int(remote.get("size", -1)) != item["size"]):
+                                    entry.pop("session", None)
+                                    entry.pop("pending_sha", None)
+                                    raise DriveError("云端大小或校验值不一致，未标记成功，请重试")
+                                entry.update(**hashes, stamp=item["stamp"], relative=item["relative"], verified_at=local_now())
                                 entry.pop("session", None)
                                 entry.pop("pending_sha", None)
-                                raise DriveError("云端大小或校验值不一致，未标记成功，请重试")
-                            entry.update(**hashes, stamp=item["stamp"], relative=item["relative"], verified_at=local_now())
-                            entry.pop("session", None)
-                            entry.pop("pending_sha", None)
-                            self.job["uploaded" if uploaded else "skipped"] += 1
-                            self.job["completed"] += 1
+                                self.job["uploaded" if uploaded else "skipped"] += 1
+                                self.job["completed"] += 1
+                                self.save()
+                        except (DriveError, OSError) as exc:
+                            self.job["failed"] += 1
+                            if len(self.job["errors"]) < 30:
+                                self.job["errors"].append({"file": item["relative"], "message": str(exc) if isinstance(exc, DriveError) else "本地文件无法读取或临时空间不足"})
                             self.save()
-                    except (DriveError, OSError) as exc:
-                        self.job["failed"] += 1
-                        if len(self.job["errors"]) < 30:
-                            self.job["errors"].append({"file": item["relative"], "message": str(exc) if isinstance(exc, DriveError) else "本地文件无法读取或临时空间不足"})
-                        self.save()
-                        if self.state.get("auth_error"):
-                            break
+                            if self.state.get("auth_error"):
+                                break
             self.job.update(status="partial" if self.job["failed"] else "completed", finished_at=local_now(), current="")
             if not self.job["failed"] and not sample:
                 account["last_success"] = self.job["finished_at"]
@@ -932,7 +1000,11 @@ class DriveBackup:
                      300 if self.state["options"]["automatic"] else None)
             if delay == 0:
                 try:
-                    self.start()
+                    self._automatic_trigger = True
+                    try:
+                        self.start()
+                    finally:
+                        self._automatic_trigger = False
                 except DriveError:
                     self.next_run = time.monotonic() + 60
                 continue

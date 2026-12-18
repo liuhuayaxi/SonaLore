@@ -690,7 +690,7 @@ async def _build_text_note_summary(
     sync = record.metadata.get("ideashell_sync")
     if isinstance(sync, dict) and sync.get("note_id"):
         sync["status"] = "local_changes"
-    record.save_all()
+    record.save_note()
     try:
         item["abstract"] = await summarize_note_abstract(rolling_summary, config)
         item.pop("abstract_error", None)
@@ -704,7 +704,7 @@ async def _build_text_note_summary(
     item["updated_at"] = local_now()
     record.metadata.pop("ai_note_summary_draft", None)
     record.metadata["ai_note_summary"] = item
-    record.save_all()
+    record.save_note()
     return item
 
 
@@ -725,9 +725,9 @@ async def regenerate_note_abstract(
         logger.error("AI note abstract retry failed recording=%s: %s", record.id, exc)
         item["updated_at"] = local_now()
         record.metadata["ai_note_summary"] = item
-        record.save_all()
+        record.save_note()
         raise RuntimeError(f"录音库短摘要生成失败：{exc}") from exc
     item["updated_at"] = local_now()
     record.metadata["ai_note_summary"] = item
-    record.save_all()
+    record.save_note()
     return item
