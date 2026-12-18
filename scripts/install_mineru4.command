@@ -6,7 +6,7 @@ set -euo pipefail
 UV="${SONALORE_UV:-$(command -v uv || true)}"
 if [ -z "$UV" ] && [ -x "$HOME/.local/bin/uv" ]; then UV="$HOME/.local/bin/uv"; fi
 if [ -z "$UV" ]; then echo '请先安装 uv：https://docs.astral.sh/uv/'; exit 1; fi
-"$UV" tool install --force --python 3.12 'mineru==4.0.10'
+"$UV" tool install --force --python 3.14 'mineru==4.0.10'
 # `mineru` front-end that starts the local server on demand and stops it after idle.
 BIN_DIR="$("$UV" tool dir --bin)"
 TOOL_DIR="$("$UV" tool dir)"

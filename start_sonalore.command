@@ -44,7 +44,7 @@ if [ ! -x "$PYTHON" ] || ! "$PYTHON" "$SCRIPT_DIR/scripts/check_environment.py" 
     exit 1
   fi
   if [ ! -x "$PYTHON" ]; then
-    "$UV" venv --python 3.12 .venv
+    "$UV" venv --python 3.14 .venv
   fi
   REQUIREMENTS="$("$PYTHON" -m sonalore_app.model_setup requirements)"
   "$UV" pip install --python "$PYTHON" -r "$REQUIREMENTS"
