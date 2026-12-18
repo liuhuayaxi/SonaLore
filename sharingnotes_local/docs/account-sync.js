@@ -216,7 +216,7 @@ export function createAccountSync({
     const account = user.id,
       batch = pending().slice(0, 50);
     if (!batch.length) {
-      if (state !== "已同步") {
+      if (state !== "已同步" && state !== "未保存") {
         state = "已同步";
         emit();
       }
@@ -251,6 +251,7 @@ export function createAccountSync({
         if (!response.ok) throw Error("sync");
         const data = await response.json();
         if (user?.id !== account || data.userId !== account) return;
+        const rejected = (data.results || []).some((result) => result.status === "rejected");
         for (const result of data.results || [])
           storage.removeItem(prefix() + "pending." + result.id);
         accept(data);
@@ -285,7 +286,7 @@ export function createAccountSync({
           }
           storage.setItem(prefix() + "pending." + m.id, JSON.stringify(m));
         }
-        state = pending().length ? "待同步" : "已同步";
+        state = rejected ? "未保存" : pending().length ? "待同步" : "已同步";
         emit();
       } catch {
         state = "重试";

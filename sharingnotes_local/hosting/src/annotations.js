@@ -111,7 +111,7 @@ export class AnnotationService {
     for (const row of rows) {
       const anchor = await this.open(`annotation:${row.id}:anchor`, row.anchor_ciphertext);
       let next = anchor, state = row.anchor_state, candidates;
-      if (row.note_version !== model.version || state === "anchored") {
+      if (row.note_version !== model.version || state === "anchored" || state === "orphaned") {
         const result = resolveAnchor(anchor, model);
         if (result.state === "anchored") { next = { ...result.anchor, noteId }; state = "anchored"; }
         else { state = "orphaned"; candidates = result.candidates; }
