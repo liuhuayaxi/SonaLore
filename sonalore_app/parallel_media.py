@@ -190,7 +190,12 @@ def parallel_media(url, stop, headers: dict[str, str] | None = None):
             if value is not None:
                 req_headers[str(key)] = str(value)
     req_headers["Accept-Encoding"] = "identity"
+    verify: object = True
+    if "smartclass.cn" in url_str:
+        from .providers.njupt_smartclass.provider import smartclass_ssl_context
+        verify = smartclass_ssl_context()
     with httpx.Client(timeout=httpx.Timeout(20, connect=15), trust_env=False,
+                      verify=verify,
                       headers=req_headers,
                       limits=httpx.Limits(max_connections=DOWNLOAD_WORKERS + 1)) as client:
         with client.stream("GET", url_str, headers={"Range": f"bytes=0-{PROBE_BYTES - 1}"}) as response:

@@ -318,6 +318,7 @@ class KnowledgeStore:
                     conn.execute('UPDATE chunks SET is_active=0 WHERE source_id=?', (row['source_id'],))
                     conn.execute('DELETE FROM chunks_fts WHERE chunk_id IN (SELECT chunk_id FROM chunks WHERE source_id=?)', (row['source_id'],))
             conn.execute('UPDATE knowledge_jobs SET category=? WHERE category=?', (target, category))
+            conn.execute('DELETE FROM knowledge_meta WHERE key=?', (f'coordinator_stamp:{category}',))
             yield
             # File freshness signatures include the absolute path. Rebase
             # only proofs that were current before the move and whose bytes'
@@ -338,6 +339,29 @@ class KnowledgeStore:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM courses WHERE category = ?", (category,)).fetchone()
             return dict(row) if row else None
+
+    def get_coordinator_stamp(self, category: str) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT value FROM knowledge_meta WHERE key = ?",
+                (f"coordinator_stamp:{category}",),
+            ).fetchone()
+            return row["value"] if row else None
+
+    def set_coordinator_stamp(self, category: str, stamp: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO knowledge_meta (key, value) VALUES (?, ?)",
+                (f"coordinator_stamp:{category}", stamp),
+            )
+
+    def has_pending_index_work(self, category: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM sources WHERE category = ? AND (status = 'stale' OR (status = 'active' AND needs_vectors = 1)) LIMIT 1",
+                (category,),
+            ).fetchone()
+            return row is not None
 
     def get_course_by_id(self, course_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:

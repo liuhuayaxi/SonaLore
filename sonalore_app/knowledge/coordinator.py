@@ -11,6 +11,26 @@ from pathlib import Path
 from ..background_wakeup import library_changes
 
 
+def compute_course_fingerprint(settings, category):
+    folder=Path(settings.storage_root)/category
+    digest=hashlib.sha256(str(folder.resolve()).encode())
+    profile=(getattr(settings,'category_profiles',{}) or {}).get(category,{})
+    digest.update(json.dumps(profile.get('terminology') or [],ensure_ascii=False).encode())
+    for root,dirs,files in os.walk(folder,followlinks=False):
+        dirs[:]=sorted(d for d in dirs if not d.startswith('.') and not (Path(root)/d).is_symlink())
+        for name in sorted(files):
+            p=Path(root)/name
+            if name.startswith('.') or name.endswith(('.tmp','.part','.aac','.wav','.flac','.mp3','.m4a','.pcm')) or p.is_symlink():
+                continue
+            try:
+                stat=p.stat()
+                digest.update(str(p.relative_to(folder)).encode())
+                digest.update(f'{stat.st_mtime_ns}:{stat.st_size}'.encode())
+            except FileNotFoundError:
+                pass
+    return digest.hexdigest()
+
+
 class KnowledgeCoordinator:
     def __init__(self, service, interval=20, reconcile_interval=300):
         self.service=service
@@ -40,23 +60,7 @@ class KnowledgeCoordinator:
                 self.dirty.add(parts[0])
 
     def fingerprint(self, category):
-        folder=Path(self.service.settings.storage_root)/category
-        digest=hashlib.sha256(str(folder.resolve()).encode())
-        profile=(getattr(self.service.settings,'category_profiles',{}) or {}).get(category,{})
-        digest.update(json.dumps(profile.get('terminology') or [],ensure_ascii=False).encode())
-        for root,dirs,files in os.walk(folder,followlinks=False):
-            dirs[:]=sorted(d for d in dirs if not d.startswith('.') and not (Path(root)/d).is_symlink())
-            for name in sorted(files):
-                p=Path(root)/name
-                if name.startswith('.') or name.endswith(('.tmp','.part','.aac','.wav','.flac','.mp3','.m4a','.pcm')) or p.is_symlink():
-                    continue
-                try:
-                    stat=p.stat()
-                    digest.update(str(p.relative_to(folder)).encode())
-                    digest.update(f'{stat.st_mtime_ns}:{stat.st_size}'.encode())
-                except FileNotFoundError:
-                    pass
-        return digest.hexdigest()
+        return compute_course_fingerprint(self.service.settings, category)
 
     async def start(self):
         if self.task and not self.task.done():
@@ -84,10 +88,17 @@ class KnowledgeCoordinator:
                     finally:
                         self.checking=False
                     previous=self.stamps.get(category)
+                    if previous is None:
+                        getter=getattr(self.service.store,'get_coordinator_stamp',None)
+                        if callable(getter):
+                            previous=getter(category)
                     self.stamps[category]=stamp
-                    # First boot only touches courses which already requested an index.
+                    # First boot only touches courses which already requested an index,
+                    # and skips them when the persisted fingerprint matches with no pending work.
                     indexed=bool(self.service.store.get_course(category))
-                    changed=(previous is not None and previous!=stamp) or (previous is None and indexed)
+                    pending_fn=getattr(self.service.store,'has_pending_index_work',None)
+                    has_pending=bool(pending_fn(category)) if (indexed and callable(pending_fn)) else False
+                    changed=(previous is not None and previous!=stamp) or (previous is None and indexed) or has_pending
                     if changed:
                         self.pending[category]=stamp
                     if category in self.pending:
