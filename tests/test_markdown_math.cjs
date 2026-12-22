@@ -35,6 +35,22 @@ test('valid inline and display LaTeX keep rendering', () => {
   }
 });
 
+test('a matrix operator on its own line cannot turn prior prose into a Setext heading', () => {
+  for (const [open, op, close] of [['$$', '=', '$$'], ['\\[', '-', '\\]']]) {
+    const text = `介电张量的分量形式为\n${open}\n\\begin{bmatrix}D_x\\\\D_y\\end{bmatrix}\n${op}\nE\n${close}\n` +
+      '这是正文 $x$。[课堂](#source-1)\n\n### 折射率椭球\n\n$$\nx^2+y^2=1\n$$\n';
+    const tokens = marked.lexer(text);
+    assert.equal(tokens.map(t => t.raw).join(''), text);
+    assert.deepEqual(tokens.filter(t => t.type === 'heading').map(t => t.text), ['折射率椭球']);
+    assert.equal(tokens.filter(t => t.type === 'blockMath').length, 2);
+    const html = context.renderMarkdown(text);
+    assert.doesNotMatch(html, /katex-error|\$\$/);
+    assert.match(html, /href="#source-1"/);
+    assert.match(html, /<h3>折射率椭球<\/h3>/);
+  }
+  assert.match(context.renderMarkdown('正常标题\n===\n\n副标题\n---'), /<h1>正常标题<\/h1>\s*<h2>副标题<\/h2>/);
+});
+
 test('real code and fenced formula examples stay code', () => {
   for (const text of ['`git status`', '`max_tokens`', '```text\n**V = (2πa / λ) × NA**\n```']) {
     assert.match(context.renderMarkdown(text), /<code/);
