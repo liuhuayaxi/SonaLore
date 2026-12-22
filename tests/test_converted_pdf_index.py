@@ -135,6 +135,24 @@ class ConvertedPDFIndexTests(unittest.TestCase):
         self.assertEqual(model.count - before, 1)
         self.assertEqual(self.k.store.get_source('cf_unchanged_pdf')['active_revision'], revision)
 
+    def test_unrelated_update_neither_parses_nor_hashes_verified_materials(self):
+        self.add('one', '# 一\n\n第一份资料。')
+        self.k.sync_course('数学')
+        with (patch.object(self.k.ingestor, '_check_embedded_mineru', side_effect=AssertionError('parsed again')),
+              patch('sonalore_app.knowledge.ingest.hashlib.file_digest', side_effect=AssertionError('hashed again'))):
+            self.assertEqual(self.k.sync_course('数学')['sources_updated'], 0)
+        self.assertTrue(self.k.search('数学', '第一份资料'))
+
+    def test_missing_vector_model_does_not_rebuild_unchanged_sources(self):
+        self.model.config = {}
+        self.add('one', '# 一\n\n第一份资料。')
+        with patch('sonalore_app.knowledge.settings.prepared', return_value=False):
+            self.assertEqual(self.k.sync_course('数学')['sources_updated'], 1)
+            self.assertEqual(self.k.sync_course('数学')['sources_updated'], 0)
+        with patch('sonalore_app.knowledge.settings.prepared', return_value=True):
+            self.assertEqual(self.k.sync_course('数学')['sources_updated'], 1)
+        self.assertFalse(self.k.store.get_source('cf_one_pdf')['needs_vectors'])
+
     def test_legacy_index_is_excluded_without_deleting_original_or_history(self):
         path = self.add('old', '原件不再独立参加索引。', converted=False)
         self.k.store.commit_source_revision(
