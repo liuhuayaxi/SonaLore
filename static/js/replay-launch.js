@@ -3,13 +3,48 @@ const channels = ['sonalore-userscript-v1', 'qwenasr-userscript-v1'];
 const query = new URLSearchParams(location.search);
 let channel = null;
 let target = null, bridgeReady = false, running = false, finished = false;
+let watchdog, slowNotice;
 const timeText = seconds => {
   const total = Math.floor(Number(seconds) || 0);
   return `${String(Math.floor(total / 3600)).padStart(2,'0')}:${String(Math.floor(total / 60) % 60).padStart(2,'0')}:${String(total % 60).padStart(2,'0')}`;
 };
 function status(text, state = '') {
   $('launchStatus').textContent = text; $('launchStatus').dataset.state = state;
-  if (state === 'error') $('replayNotice').hidden = false;
+  if (state === 'error') {
+    clearTimeout(slowNotice);
+    $('launchHeading').textContent = '回放暂时未能打开';
+    $('replayNotice').hidden = false;
+  }
+}
+function showProgressLater() {
+  clearTimeout(slowNotice);
+  slowNotice = setTimeout(() => {
+    if (finished) return;
+    $('launchHeading').textContent = '正在打开学校回放';
+    $('replayNotice').hidden = false;
+  }, 2000);
+}
+function openLessonStart() {
+  // Only a start-of-lesson link can be fulfilled without the seek bridge.
+  if (target?.seconds !== 0 || target.kind === 'portal') return false;
+  const url = new URL(target.url);
+  const id = url.searchParams.get('NewID'), segment = url.searchParams.get('SegementID');
+  if (url.origin !== 'https://njupt.smartclass.cn' || url.username || url.password
+      || url.pathname !== '/PlayPages/Video.aspx' || !/^[a-f0-9]{32}$/i.test(id || '')
+      || !/^[1-9][0-9]*$/.test(segment || '') || (query.has('video') && id !== query.get('video'))) return false;
+  finished = true;
+  location.replace(`${url.origin}${url.pathname}?NewID=${id}&SegementID=${segment}`);
+  return true;
+}
+function watchNavigation(resuming) {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => {
+    if (!running || finished) return;
+    running = false;
+    if (!resuming && openLessonStart()) return;
+    status('未收到学校页面的跳转响应，请重新检查并跳转。', 'error');
+    $('retryReplay').hidden = false;
+  }, resuming ? 95000 : 5000);
 }
 function launch() {
   if (!target || !bridgeReady || running || finished) return;
@@ -18,26 +53,30 @@ function launch() {
   $('bridgeInstall').hidden = true;
   $('retryReplay').hidden = true;
   status('正在检查浏览器中的南邮 Smart Class 登录…');
+  showProgressLater();
+  watchNavigation(false);
   window.postMessage({channel, type:'open', target, sameTab:true}, location.origin);
 }
 window.addEventListener('message', event => {
-  if (event.source !== window || event.origin !== location.origin || !channels.includes(event.data?.channel)) return;
+  if (finished || event.source !== window || event.origin !== location.origin || !channels.includes(event.data?.channel)) return;
   const message = event.data;
   if (channel && message.channel !== channel) return;
   if (message.type === 'ready') {
     // A legacy userscript would open a second tab and leave this one behind.
-    if (!message.sameTab) {
-      status('请将油猴跳转脚本更新到 1.3.0，更新后即可直接打开回放。', 'error');
-      $('bridgeInstall').hidden = false;
-      return;
-    }
+    if (!message.sameTab || bridgeReady) return;
     channel = message.channel;
     bridgeReady = true;
-    if (message.resuming) running = true;
+    if (message.resuming) {
+      running = true;
+      status('正在登录南邮 Smart Class…');
+      showProgressLater();
+      watchNavigation(true);
+    }
     else launch();
   }
   if (message.type === 'progress' && running) status(message.text);
   if (message.type === 'result' && running) {
+    clearTimeout(watchdog);
     running = false;
     if (message.ok) {
       finished = true;
@@ -64,6 +103,17 @@ async function initialize() {
   $('loginReplay').href = `/course/?returnTo=${encodeURIComponent(location.href)}`;
   if (video) { $('replayBack').href = '/course/'; $('replayBack').textContent = '‹ 返回课程回放'; }
   try {
+    // A returning tab already has its target. Avoid queuing another school
+    // lookup on the same platform lock needed by browser-login.
+    if (!bridgeReady) {
+      for (const supported of channels) window.postMessage({channel:supported, type:'probe'}, location.origin);
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
+    if (running || finished) return;
+    $('retryReplay').hidden = true;
+    $('replayNotice').hidden = true;
+    status('正在读取对应回放…');
+    showProgressLater();
     if (portal) {
       const url = new URL(portal);
       if (url.origin !== 'https://njupt.smartclass.cn' || url.username || url.password
@@ -79,8 +129,9 @@ async function initialize() {
     } else {
       const path = video ? `/course/api/replay-video-target?video=${encodeURIComponent(video)}`
         : `/api/recordings/${encodeURIComponent(recording)}/replay-target?seconds=${seconds}`;
-      const response = await fetch(path, {cache:'no-store'});
+      const response = await fetch(path, {cache:'no-store', signal:AbortSignal.timeout(45000)});
       const data = await response.json();
+      if (running || finished) return;
       if (!response.ok) { $('loginReplay').hidden = response.status !== 401; $('retryReplay').hidden = false; }
       if (!response.ok) throw new Error(data.detail || '没有找到对应回放');
       target = data;
@@ -94,11 +145,15 @@ async function initialize() {
       for (const supported of channels) window.postMessage({channel:supported, type:'probe'}, location.origin);
       await new Promise(resolve => setTimeout(resolve, 300));
     }
-    if (!bridgeReady) {
+    if (!bridgeReady && !openLessonStart()) {
       status('请安装或更新油猴跳转脚本，完成后刷新本页即可直接打开回放。', 'error');
       $('bridgeInstall').hidden = false;
     }
-  } catch (error) { $('retryReplay').hidden = false; status(error.message, 'error'); }
+  } catch (error) {
+    if (running || finished) return;
+    $('retryReplay').hidden = false;
+    status(error.name === 'TimeoutError' ? '读取学校回放超时，请重试。' : error.message, 'error');
+  }
 }
 initialize();
 
