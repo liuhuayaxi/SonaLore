@@ -7,16 +7,18 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpx
 
-from sonalore_app import fast_note, note_prompts
+from sonalore_app import drive_backup, fast_note, note_prompts
 from sonalore_app.drive_backup import DriveBackup, IDLE_BACKUP_WAKE_SECONDS
 from sonalore_app.paths import _rewrite_paths
 from sonalore_app.service_control import LOG_LIMIT
+from sonalore_app.standby_state import restore_deadlines
 from sonalore_app.storage import RecordingRecord
 from tests.test_drive_backup import FakeDrive
 
@@ -127,6 +129,53 @@ class IdlePowerDriveBackupTests(unittest.IsolatedAsyncioTestCase):
             manager.start(automatic=False)
             await manager.task
             self.assertTrue(any(method == 'GET' and '/files/' in path for method, path in fake.requests))
+
+
+    async def _backed_up_manager(self, root):
+        library = root / 'library'
+        library.mkdir()
+        (library / '讲义.pdf').write_bytes(b'%PDF-1.4 demo')
+        manager = DriveBackup(SimpleNamespace(storage_root=library), SimpleNamespace(list_records=lambda: []),
+                              SimpleNamespace(notes=lambda: []), directory=root / 'private',
+                              transport=httpx.MockTransport(FakeDrive()))
+        self.addAsyncCleanup(manager.close)
+        manager.state.update(
+            client={'client_id': 'test.apps.googleusercontent.com', 'client_secret': 'secret'},
+            tokens={'access_token': 'acc', 'refresh_token': 'ref', 'expires_at': time.time() + 3600},
+            account_id='account1', accounts={'account1': {'files': {}, 'folders': {}}})
+        manager.state['options']['automatic'] = True
+        manager.start(automatic=True)
+        await manager.task
+        return manager
+
+    async def test_repeated_standby_never_postpones_backup_again(self):
+        with tempfile.TemporaryDirectory() as raw:
+            manager = await self._backed_up_manager(Path(raw))
+            finished = datetime.fromisoformat(manager.job['finished_at']).timestamp()
+            first = manager.standby_wake_at()
+            self.assertAlmostEqual(first, finished + IDLE_BACKUP_WAKE_SECONDS, delta=2)
+            # The restored service keeps the ten minute schedule, not the sleep floor.
+            self.assertLess(manager.standby_due_at(), time.time() + 601)
+            # Three hours later another standby entry still wakes at the same moment.
+            with patch.object(drive_backup, 'time', SimpleNamespace(
+                    time=lambda: time.time() + 3 * 3600, monotonic=lambda: time.monotonic() + 3 * 3600)):
+                self.assertAlmostEqual(manager.standby_wake_at(), first, delta=2)
+
+    async def test_changed_documents_keep_the_configured_interval(self):
+        with tempfile.TemporaryDirectory() as raw:
+            manager = await self._backed_up_manager(Path(raw))
+            manager.mark_changed(['/library/课程/session.json'])
+            self.assertGreater(manager.standby_wake_at(), time.time() + 3600)
+            manager.mark_changed(['/library/课程/新讲义.pdf'])
+            self.assertLess(manager.standby_wake_at(), time.time() + 601)
+            manager.start(automatic=True)
+            await manager.task
+            self.assertGreater(manager.standby_wake_at(), time.time() + 3600)
+            # A file edit that ended standby arrives through the wake metadata.
+            with patch.dict(os.environ, {'SONALORE_WAKE_DEADLINES': json.dumps(
+                    {'drive': time.time() + 300, 'drive_changed': True})}):
+                restore_deadlines(manager)
+            self.assertLess(manager.standby_wake_at(), time.time() + 301)
 
 
 class LogAndPathsTests(unittest.TestCase):

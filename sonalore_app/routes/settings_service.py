@@ -141,9 +141,9 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
                 pass
         deadlines = {}
         drive = host.drive_backup_manager
-        drive_wake = drive.standby_wake_at()
-        if drive_wake is not None:
-            deadlines['drive'] = drive_wake
+        drive_due = drive.standby_due_at()
+        if drive_due is not None:
+            deadlines['drive'] = drive_due
         for item in host.ideashell_auto_push.items:
             if item['status'] in {'waiting_retry', 'queued'} and item.get('next_attempt'):
                 deadlines['push:' + item['id']] = item['next_attempt']
@@ -161,11 +161,15 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
                 job = row.get('job') or {}
                 if not row.get('locked') and row.get('status') == 'failed' and job.get('retryable') and job.get('next_retry_at'):
                     deadlines['note-retry:' + str(row.get('id', ''))] = float(job['next_retry_at'])
+        # A restored service resumes the real backup schedule, while standby itself
+        # may sleep past it when nothing changed since the last clean backup.
+        wakes = {**deadlines, 'drive': drive.standby_wake_at()} if drive_due is not None else deadlines
         return {
             'watch_dirs': [str(path) for path in watch if _raw_is_dir(path)],
             'knowledge_stamps': dict(host.knowledge_coordinator.stamps),
-            'wake_at': min(deadlines.values(), default=None),
+            'wake_at': min(wakes.values(), default=None),
             'deadlines': deadlines,
+            'drive_changed': drive.changed,
         }
 
     def restore_standby_context(metadata):

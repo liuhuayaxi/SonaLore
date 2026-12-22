@@ -62,7 +62,7 @@ def mode(path, value):
     temporary.replace(path)
 
 
-def wake(listener, state, accepted=None, streams=(), idle=()):
+def wake(listener, state, accepted=None, streams=(), idle=(), changed=False):
     descriptor = listener.fileno()
     os.set_inheritable(descriptor, True)
     environment = dict(os.environ)
@@ -70,7 +70,8 @@ def wake(listener, state, accepted=None, streams=(), idle=()):
     environment['SONALORE_PRIOR_CACHE']=str(state)
     environment['SONALORE_LISTEN_FD'] = str(descriptor)
     metadata=json.loads(state.read_text())
-    environment['SONALORE_WAKE_DEADLINES']=json.dumps(metadata.get('deadlines',{}))
+    environment['SONALORE_WAKE_DEADLINES']=json.dumps({**metadata.get('deadlines',{}),
+        'drive_changed':bool(changed or metadata.get('drive_changed'))})
     environment['SONALORE_EVENT_FDS'] = ','.join(str(s.fileno()) for s in streams)
     for stream in streams:
         os.set_inheritable(stream.fileno(), True)
@@ -171,7 +172,7 @@ def run(args):
             changed = True
     mode(state.parent/'mode.json','standby')
     if changed:
-        wake(listener,state,streams=events.values(),idle=clients.values())
+        wake(listener,state,streams=events.values(),idle=clients.values(),changed=True)
     last_heartbeat = time.monotonic()
     try:
         while not stopped:
@@ -186,7 +187,7 @@ def run(args):
             except InterruptedError:
                 continue
             if any(event.filter == select.KQ_FILTER_VNODE for event in notices):
-                wake(listener,state,streams=events.values(),idle=clients.values())
+                wake(listener,state,streams=events.values(),idle=clients.values(),changed=True)
             for event in notices:
                 descriptor = event.ident
                 if descriptor == listener.fileno():
