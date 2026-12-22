@@ -103,6 +103,13 @@ def _rotate_copytruncate(path: Path, backups: int, target_fds: tuple[int, ...] =
         if not truncated:
             with path.open('r+b') as handle:
                 handle.truncate(0)
+        # A handle inherited on Windows has no append flag. Without a rewind the
+        # next write lands at the old offset and fills the gap with NUL bytes.
+        for fd in target_fds:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+            except OSError:
+                continue
         return True
     except OSError:
         try:
@@ -231,7 +238,7 @@ class TimestampedStream:
     """Prefix each new line with a timestamp; everything else passes through."""
     def __init__(self, stream, on_write=None):
         self._stream, self._at_start = stream, True
-        self._on_write = on_write
+        self._on_write, self._unreported = on_write, 0
 
     def write(self, text):
         if not text:
@@ -244,9 +251,13 @@ class TimestampedStream:
             self._at_start = part.endswith('\n')
         rendered = ''.join(out)
         self._stream.write(rendered)
-        if self._on_write is not None:
+        self._unreported += len(rendered)
+        # print() writes the text and its newline separately; rotating between
+        # them would start the new log with a stray unstamped line.
+        if self._on_write is not None and self._at_start:
+            count, self._unreported = self._unreported, 0
             try:
-                self._on_write(len(rendered))
+                self._on_write(count)
             except Exception:
                 pass
         return len(text)
