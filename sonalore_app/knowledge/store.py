@@ -355,14 +355,6 @@ class KnowledgeStore:
                 (f"coordinator_stamp:{category}", stamp),
             )
 
-    def has_pending_index_work(self, category: str) -> bool:
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM sources WHERE category = ? AND (status = 'stale' OR (status = 'active' AND needs_vectors = 1)) LIMIT 1",
-                (category,),
-            ).fetchone()
-            return row is not None
-
     def get_course_by_id(self, course_id: str) -> dict[str, Any] | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM courses WHERE course_id = ?", (course_id,)).fetchone()

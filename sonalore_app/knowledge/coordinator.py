@@ -9,11 +9,37 @@ import time
 from pathlib import Path
 
 from ..background_wakeup import library_changes
+from ..library_layout import INDEX, metadata_path
+from .chunking import CHUNKER_VERSION, PARSER_VERSION
+
+
+def index_environment():
+    """What besides course content decides an index: code versions and the local vector model."""
+    from .settings import embedding_contract, knowledge_settings, prepared
+    try:
+        cfg=knowledge_settings.read()
+        model=[embedding_contract(cfg),prepared(cfg)]
+    except (OSError,ValueError):
+        model=None
+    return json.dumps([PARSER_VERSION,CHUNKER_VERSION,model],sort_keys=True)
+
+
+def completed_conversions(folder):
+    """Shared libraries keep conversion results in a hidden index, saved after the PDF itself."""
+    try:
+        items=json.loads((metadata_path(folder,INDEX)/'index.json').read_text(encoding='utf-8'))
+        return sorted([str(ident),str(item['conversion'].get('output_sha256') or '')] for ident,item in items.items()
+                      if (item.get('conversion') or {}).get('status')=='completed')
+    except (OSError,ValueError,AttributeError,TypeError):
+        return []
 
 
 def compute_course_fingerprint(settings, category):
+    """Everything an index depends on. An unchanged value means there is nothing to index."""
     folder=Path(settings.storage_root)/category
     digest=hashlib.sha256(str(folder.resolve()).encode())
+    digest.update(index_environment().encode())
+    digest.update(json.dumps(completed_conversions(folder)).encode())
     profile=(getattr(settings,'category_profiles',{}) or {}).get(category,{})
     digest.update(json.dumps(profile.get('terminology') or [],ensure_ascii=False).encode())
     for root,dirs,files in os.walk(folder,followlinks=False):
@@ -93,12 +119,11 @@ class KnowledgeCoordinator:
                         if callable(getter):
                             previous=getter(category)
                     self.stamps[category]=stamp
-                    # First boot only touches courses which already requested an index,
-                    # and skips them when the persisted fingerprint matches with no pending work.
+                    # First boot only touches courses which already requested an index, and
+                    # skips them when the last completed run saw the same fingerprint. Sources
+                    # that failed or lack vectors then would only fail the same way again.
                     indexed=bool(self.service.store.get_course(category))
-                    pending_fn=getattr(self.service.store,'has_pending_index_work',None)
-                    has_pending=bool(pending_fn(category)) if (indexed and callable(pending_fn)) else False
-                    changed=(previous is not None and previous!=stamp) or (previous is None and indexed) or has_pending
+                    changed=(previous is not None and previous!=stamp) or (previous is None and indexed)
                     if changed:
                         self.pending[category]=stamp
                     if category in self.pending:

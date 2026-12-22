@@ -1,6 +1,7 @@
 from tests import isolation  # noqa: F401
 
 import asyncio
+import json
 import signal
 import tempfile
 import time
@@ -175,6 +176,54 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
                 service.schedule.assert_called_once_with('A')
             finally:
                 await restarted.close()
+
+    async def test_unindexable_sources_never_reindex_an_unchanged_course(self):
+        from sonalore_app.knowledge import coordinator as module
+        from sonalore_app.knowledge.store import KnowledgeStore
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / 'A').mkdir()
+            store = KnowledgeStore(root / '.knowledge.db')
+            store.upsert_course('c_a', 'A', str(root / 'A'))
+            store.record_source_failure('s', 'c_a', 'A', '扫描件', '课件', None, '未提取到可用文本')
+            service = SimpleNamespace(settings=SimpleNamespace(storage_root=root, categories=['A']),
+                                      store=store, schedule=Mock())
+            store.set_coordinator_stamp('A', module.compute_course_fingerprint(service.settings, 'A'))
+
+            async def launch(stamps=()):
+                running = KnowledgeCoordinator(service, interval=.01, reconcile_interval=.02)
+                running.stamps.update(stamps)
+                await running.start()
+                try:
+                    await asyncio.sleep(.1)
+                finally:
+                    await running.close()
+                return running.stamps
+
+            stamps = await launch()  # cold start with repeated reconciles
+            await launch(stamps)     # standby wake
+            service.schedule.assert_not_called()
+            # Preparing the vector model or upgrading the parser is a real reason to index.
+            with patch.object(module, 'index_environment', return_value='new model'):
+                await launch()
+            service.schedule.assert_called_once_with('A')
+
+    async def test_fingerprint_sees_a_conversion_saved_after_its_pdf(self):
+        from sonalore_app.knowledge.coordinator import compute_course_fingerprint
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            index = root / 'A' / '.sonalore-files' / 'index.json'
+            index.parent.mkdir(parents=True)
+            settings = SimpleNamespace(storage_root=root, categories=['A'])
+
+            def stamp(status, progress):
+                index.write_text(json.dumps({'x': {'conversion': {
+                    'status': status, 'progress': progress, 'output_sha256': 'abc'}}}))
+                return compute_course_fingerprint(settings, 'A')
+
+            running = stamp('running', 10)
+            self.assertEqual(running, stamp('running', 90))
+            self.assertNotEqual(running, stamp('completed', 100))
 
     async def test_empty_backlog_sleeps_until_change_without_periodic_gc(self):
         store = SimpleNamespace(remote_backlog_ids=Mock(return_value=[]))

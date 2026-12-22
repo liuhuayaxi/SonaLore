@@ -242,22 +242,27 @@ class CourseIngestor:
                 if not original_path.is_file() or not pdf_path.is_file():
                     waiting("原件或转换后 PDF 不存在，等待恢复")
                     continue
-                # Shared-folder results can be identified by their embedded conversion output.
-                mineru_text = self._check_embedded_mineru(pdf_path)
-                if not str(conversion.get("engine") or "").lower().startswith("mineru") and not mineru_text:
-                    waiting("已有 PDF 未确认来自 MinerU，请完成 MinerU 转换后再索引")
-                    continue
                 parent_stat = compute_file_stat_hash(original_path)[2]
                 converted_stat = compute_file_stat_hash(pdf_path)[2]
                 previous = self.store.get_source(source_id)
                 old_lineage = json.loads(previous.get("lineage") or "{}") if previous else {}
+                # Both files are the ones already verified and indexed: neither parse the
+                # PDF nor hash the original again just because something else changed.
+                verified = bool(previous and previous.get("status") == "active" and converted_stat and parent_stat
+                                and previous.get("stat_hash") == converted_stat
+                                and old_lineage.get("parent_stat_hash") == parent_stat)
+                # Shared-folder results can be identified by their embedded conversion output.
+                mineru_text = None if verified else self._check_embedded_mineru(pdf_path)
+                if not verified and not str(conversion.get("engine") or "").lower().startswith("mineru") and not mineru_text:
+                    waiting("已有 PDF 未确认来自 MinerU，请完成 MinerU 转换后再索引")
+                    continue
                 if (previous and old_lineage.get("parent_stat_hash")
                         and old_lineage["parent_stat_hash"] != parent_stat
                         and previous.get("stat_hash") == converted_stat):
                     self.store.mark_source_stale_and_hide_chunks(source_id, "原件已更新，转换文件尚未更新")
                     continue
                 expected = conversion.get("source_sha256")
-                if expected:
+                if expected and not verified:
                     with original_path.open("rb") as stream:
                         actual = hashlib.file_digest(stream, "sha256").hexdigest()
                     if expected != actual:
@@ -272,7 +277,8 @@ class CourseIngestor:
                     "lineage": {"asset_id": asset_id, "parent_source_id": f"cf_{asset_id}_orig",
                                 "parent_file_path": str(original_path.resolve()), "parent_stat_hash": parent_stat,
                                 "parser": "MinerU converted PDF", "index_policy": "converted-pdf-only-v1"},
-                    "loader": lambda p=pdf_path, md=mineru_text: self._load_converted_pdf_content(p, md),
+                    "loader": lambda p=pdf_path, md=mineru_text, known=verified: self._load_converted_pdf_content(
+                        p, self._check_embedded_mineru(p) if known else md),
                 })
             except (OSError, ValueError, KeyError) as exc:
                 waiting(f"转换后 PDF 暂不可用：{exc}")
@@ -434,7 +440,7 @@ class CourseIngestor:
             if stat_hash and existing.get("stat_hash") == stat_hash:
                 needs_vecs = existing.get("needs_vectors", 0)
                 # If needs vectors and we can embed, proceed to embed!
-                if not needs_vecs or embedder is None or '超过模型输入预算' in str(existing.get('error') or ''):
+                if not needs_vecs or not self._can_embed(embedder) or '超过模型输入预算' in str(existing.get('error') or ''):
                     # Check revision's contract
                     with self.store._connect() as conn:
                         rev_row = conn.execute(
@@ -512,15 +518,7 @@ class CourseIngestor:
         # Determine if embedder is prepared/usable
         vectors: list[list[float]] | None = None
         vector_warning = None
-        can_embed = False
-        if embedder and hasattr(embedder, "encode_documents") and texts_to_embed:
-            if hasattr(embedder, "config"):
-                from .settings import prepared
-                can_embed = bool(getattr(embedder, 'remote', False)) or prepared(embedder.config)
-            else:
-                can_embed = True
-
-        if can_embed:
+        if texts_to_embed and self._can_embed(embedder):
             batch_size = 16
             if hasattr(embedder, "config") and isinstance(embedder.config, dict):
                 batch_size = max(1, embedder.config.get("batch_size", 16))
@@ -612,6 +610,15 @@ class CourseIngestor:
         )
 
         return True, len(chunks_data)
+
+    @staticmethod
+    def _can_embed(embedder) -> bool:
+        if not embedder or not hasattr(embedder, "encode_documents"):
+            return False
+        if not hasattr(embedder, "config"):
+            return True
+        from .settings import prepared
+        return bool(getattr(embedder, 'remote', False)) or prepared(embedder.config)
 
     def _check_embedded_mineru(self, pdf_path: Path) -> str | None:
         """Extract mineru-transcript.md embedded file from PDF if present."""
