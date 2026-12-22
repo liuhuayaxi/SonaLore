@@ -109,15 +109,20 @@ class KnowledgeService:
         progress_cb: Callable[[str, float], None] | None = None,
     ) -> dict[str, Any]:
         """Blocking incremental indexing of all files and recordings for category."""
+        from .coordinator import compute_course_fingerprint
         cid = self.course_id(category)
+        stamp = compute_course_fingerprint(self.settings, category)
         embedder = self._get_embedder()
-        return self.ingestor.ingest_course(
+        stats = self.ingestor.ingest_course(
             category=category,
             course_id=cid,
             embedder=embedder,
             stop=stop,
             progress_cb=progress_cb,
         )
+        if not (stop and stop()):
+            self.store.set_coordinator_stamp(category, stamp)
+        return stats
 
     def search(
         self,

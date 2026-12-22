@@ -11,12 +11,15 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import ssl
 import sys
 import threading
 import time
+from functools import lru_cache
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urljoin, urlsplit, urlunsplit
 
+import certifi
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 import httpx
@@ -44,6 +47,17 @@ CHECK_KEY = "1629428467008"
 # Public transport cipher shipped by SmartClass's hber.js; not an account secret.
 SMARTCLASS_KEY = b"80bdbdbaf7494add99198960d715d41b"
 SMARTCLASS_IV = b"bdbaf7494add9919"
+_INTERMEDIATE_CERTS_DIR = Path(__file__).with_name("certs")
+
+
+@lru_cache(maxsize=1)
+def smartclass_ssl_context() -> ssl.SSLContext:
+    """Standard certifi verification plus bundled public intermediate CAs omitted by VOD nodes."""
+    ctx = ssl.create_default_context(cafile=certifi.where())
+    if _INTERMEDIATE_CERTS_DIR.is_dir():
+        for pem_file in sorted(_INTERMEDIATE_CERTS_DIR.glob("*.pem")):
+            ctx.load_verify_locations(cafile=str(pem_file))
+    return ctx
 
 
 def _runtime_mod():
@@ -601,6 +615,8 @@ class SmartClassClient:
                     timeout=30,
                     follow_redirects=False,
                     headers={"Referer": PORTAL + "/"},
+                    trust_env=False,
+                    verify=smartclass_ssl_context(),
                 )
                 if response.status_code != 200:
                     raise SmartClassError("无法读取回放索引，请刷新登录状态后重试")

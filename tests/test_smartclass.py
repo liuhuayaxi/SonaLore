@@ -107,6 +107,9 @@ class ProtocolTests(unittest.TestCase):
             self.assertEqual([s['segment_id'] for s in sources], ['1', '2'])
             self.assertEqual(sources[0]['url'], 'https://njuptvod7.smartclass.cn/1/VGA.mp4')
             self.assertFalse(get.call_args.kwargs['follow_redirects'])
+            self.assertFalse(get.call_args.kwargs['trust_env'])
+            import ssl
+            self.assertIsInstance(get.call_args.kwargs['verify'], ssl.SSLContext)
             response.text = json.dumps({'Video1': {'Src': 'Video1.mp4', 'Width': 1920}})
             self.assertEqual(client.vga_sources(group), [])
             self.assertEqual(len(client.audio_sources(group)), 2)

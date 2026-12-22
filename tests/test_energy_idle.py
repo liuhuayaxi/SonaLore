@@ -150,6 +150,32 @@ class EnergyIdleTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await coordinator.close()
 
+    async def test_cold_restart_skips_unchanged_courses_with_persisted_stamp(self):
+        from sonalore_app.knowledge.store import KnowledgeStore
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            (root / 'A').mkdir()
+            source = root / 'A' / 'notes.md'
+            source.write_text('unchanged')
+            store = KnowledgeStore(root / '.knowledge.db')
+            store.upsert_course('c_a', 'A', str(root / 'A'))
+            settings = SimpleNamespace(storage_root=root, categories=['A'])
+            service = SimpleNamespace(settings=settings, store=store, schedule=Mock())
+            first = KnowledgeCoordinator(service, interval=.01, reconcile_interval=60)
+            store.set_coordinator_stamp('A', first.fingerprint('A'))
+            # Brand-new coordinator instance simulates a full process restart.
+            restarted = KnowledgeCoordinator(service, interval=.01, reconcile_interval=60)
+            await restarted.start()
+            try:
+                await asyncio.sleep(.04)
+                service.schedule.assert_not_called()
+                source.write_text('edited while running')
+                library_changes.notify([str(source)])
+                await asyncio.sleep(.05)
+                service.schedule.assert_called_once_with('A')
+            finally:
+                await restarted.close()
+
     async def test_empty_backlog_sleeps_until_change_without_periodic_gc(self):
         store = SimpleNamespace(remote_backlog_ids=Mock(return_value=[]))
         cleanup = Mock()
