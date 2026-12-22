@@ -9,6 +9,7 @@ import tempfile
 import threading
 from collections import deque
 from contextlib import contextmanager
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -191,7 +192,8 @@ def parallel_media(url, stop, headers: dict[str, str] | None = None):
                 req_headers[str(key)] = str(value)
     req_headers["Accept-Encoding"] = "identity"
     verify: object = True
-    if "smartclass.cn" in url_str:
+    host = (urlsplit(url_str).hostname or "").lower()
+    if host == "smartclass.cn" or host.endswith(".smartclass.cn"):
         from .providers.njupt_smartclass.provider import smartclass_ssl_context
         verify = smartclass_ssl_context()
     with httpx.Client(timeout=httpx.Timeout(20, connect=15), trust_env=False,
