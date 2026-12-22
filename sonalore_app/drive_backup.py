@@ -40,6 +40,7 @@ from .backup_targets import (
     validate_s3_config,
     validate_webdav_config,
 )
+from .background_wakeup import library_changes
 from .request_security import service_header
 from .durable import atomic_json
 from .media_retention import file_worker
@@ -269,6 +270,8 @@ class DriveBackup:
         self.stop_requested = False
         self.closing = False
         self.next_run = time.monotonic() + 60
+        # Files may have changed while the service was down.
+        self.changed = True
         self.preview_result = None
         self.operation_lock = asyncio.Lock()
         self.schedule_changed = asyncio.Event()
@@ -388,6 +391,7 @@ class DriveBackup:
         self.state["backend"] = new_backend
         self.state["options"] = updated
         self.preview_result = None
+        self.changed = True  # The new selection or target may cover files not backed up yet.
         self.save()
         self.next_run = time.monotonic() + updated["interval_minutes"] * 60
 
@@ -626,17 +630,32 @@ class DriveBackup:
                                "files": [x["relative"] for x in files[:40]], "at": local_now()}
         return self.public()
 
-    def standby_wake_at(self) -> float | None:
+    def mark_changed(self, paths=None):
+        """Remember that a document this backup covers changed since the last scan."""
+        if any(selected(Path(path), self.state["options"]) for path in paths or ()):
+            self.changed = True
+
+    def standby_due_at(self) -> float | None:
+        """When the next automatic run is due; a restored service resumes this schedule."""
         if not (self.state["options"]["automatic"] and self.public()["connected"]):
             return None
-        due = time.time() + max(0.0, self.next_run - time.monotonic())
-        # When the last backup succeeded cleanly with zero failures, avoid waking
-        # the full server from standby every 10 minutes just to re-scan unchanged
-        # files. Library directory kqueue watches already wake on local edits.
-        if self.job and self.job.get("status") == "completed" and not self.job.get("failed"):
-            floor = time.time() + max(self.state["options"]["interval_minutes"] * 60, IDLE_BACKUP_WAKE_SECONDS)
-            return max(due, floor)
-        return due
+        return time.time() + max(0.0, self.next_run - time.monotonic())
+
+    def standby_wake_at(self) -> float | None:
+        """When standby must wake the server for a backup, which can be later than the due time."""
+        due = self.standby_due_at()
+        job = self.job or {}
+        if (due is None or self.changed or job.get("status") != "completed"
+                or job.get("failed") or job.get("sample")):
+            return due
+        # Nothing changed since a clean backup: do not wake every 10 minutes to
+        # re-scan. Count from that backup, not from now, or each standby entry
+        # would postpone the next run again.
+        try:
+            finished = min(time.time(), datetime.fromisoformat(job["finished_at"]).timestamp())
+        except (KeyError, TypeError, ValueError):
+            return due
+        return max(due, finished + max(self.state["options"]["interval_minutes"] * 60, IDLE_BACKUP_WAKE_SECONDS))
 
     def start(self, *, sample=False, automatic=False):
         automatic = automatic or bool(getattr(self, "_automatic_trigger", False))
@@ -648,6 +667,8 @@ class DriveBackup:
         if not self.public()["connected"]:
             raise DriveError("请先连接 Google Drive")
         self.stop_requested = False
+        if not sample:
+            self.changed = False
         self.job = {"status": "scanning", "started_at": local_now(), "sample": sample,
                     "automatic": automatic,
                     "total": 0, "completed": 0, "uploaded": 0, "skipped": 0,
@@ -989,6 +1010,7 @@ class DriveBackup:
 
     async def start_loop(self):
         if self.loop_task is None:
+            library_changes.callbacks.add(self.mark_changed)
             self.loop_task = asyncio.create_task(self.automatic_loop())
 
     async def automatic_loop(self):
@@ -1018,6 +1040,7 @@ class DriveBackup:
 
     async def close(self):
         self.closing = True
+        library_changes.callbacks.discard(self.mark_changed)
         if self.loop_task:
             self.loop_task.cancel()
             await asyncio.gather(self.loop_task, return_exceptions=True)

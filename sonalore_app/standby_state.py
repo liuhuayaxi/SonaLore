@@ -130,6 +130,8 @@ class Activity:
 def restore_deadlines(drive):
     import json
     saved=json.loads(os.environ.pop('SONALORE_WAKE_DEADLINES','{}'))
+    if 'drive_changed' in saved:
+        drive.changed=saved['drive_changed']
     if saved.get('drive') is not None:
         drive.next_run=time.monotonic()+max(0,saved['drive']-time.time())
 
