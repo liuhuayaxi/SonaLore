@@ -1,12 +1,16 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
 
 import httpx
 from fastapi import FastAPI
 
-from sonalore_app.local_reader import local_reader_router
+from sonalore_app.local_reader import LocalLibrary, local_reader_router
+from sonalore_app.section_pages import headings
+from sonalore_app.sharingnotes_export import export_note
 
 
 class LocalReaderTests(IsolatedAsyncioTestCase):
@@ -64,6 +68,23 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         self.assertIn('cipher', note['sources'][0])
         self.assertNotIn('never-return-this', response.text)
 
+    async def test_chapters_and_version_match_the_publisher_for_legacy_metadata(self):
+        record = self.store.find('saved-note')
+        for labels, separator, expected in [
+            (['第6章', '第7章'], ' · ', ['第6章', '第7章']),
+            ([f'第{i}章' for i in range(1, 10)], '；', []),
+        ]:
+            with self.subTest(labels=labels):
+                raw = separator.join(labels)
+                record.metadata.update(chapter=raw, chapters=labels)
+                self.metadata_file.write_text(raw)
+                entry = (await self.client.get('/sharingnotes/data/catalog.json')).json()['notes'][0]
+                published = export_note({**record.metadata, 'segments': record.segments,
+                                         'chapter': '；'.join(expected), 'chapters': expected})
+                self.assertEqual(entry, published['catalogEntry'])
+                self.assertEqual(record.metadata['chapter'], raw)
+                self.assertEqual(record.metadata['chapters'], labels)
+
     async def test_same_second_edit_updates_catalog_version(self):
         path = '/sharingnotes/data/catalog.json'
         first = (await self.client.get(path)).json()['notes'][0]
@@ -78,6 +99,39 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         response = await self.client.get('/sharingnotes/data/page-links.json')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'enabled': True, 'notes': {}})
+
+    def test_unchanged_sections_and_cached_pages_match_publisher_after_edits(self):
+        root = self.metadata_file.parent
+        old = '# 笔记\n\n## 第一节\n保留\n\n## 第二节\n修订前'
+        self.note['summary'] = old.replace('修订前', '修订后')
+        digest = 'b' * 64
+        material = {'id': 'deck', 'sha256': digest, 'title': '课件'}
+        library = LocalLibrary(self.store, None, SimpleNamespace(categories=['激光原理']), root)
+        library.courseware.links_dir = root
+        library.courseware.local_pages = root / 'pages'
+        library.courseware.enabled = lambda: True
+        library.courseware._materials = lambda course: ({'one': (material, root / 'deck.pdf')}, {})
+        (root / 'saved-note.json').write_text(json.dumps({
+            'note_body_sha': 'old', 'mapping_version': 'v1',
+            'sections': [{'index': h['index'], 'heading': h['text'], 'content_sha': h['content_sha'],
+                          'status': 'verified', 'targets': [{'viewer_sha256': digest, 'page_start': 1,
+                                                            'page_end': 1, 'viewer_page_start': 1}]}
+                         for h in headings(old)[1:]],
+        }))
+        folder = root / 'courseware' / 'pages' / digest
+        folder.mkdir(parents=True)
+        (folder / 'manifest.json').write_text(json.dumps({'version': 2, 'pdf_sha256': digest, 'pages': 1}))
+        (folder / '1.webp').touch()
+        with patch('sonalore_app.local_reader.PUBLISH_STATE', root):
+            self.assertFalse(library.resources()[0]['pdfs'][0]['pageImages'])
+            (folder / 't1.webp').touch()
+            resources, links = library.resources()
+        self.assertTrue(resources['pdfs'][0]['pageImages'])
+        self.assertEqual(library.pages[digest], folder)
+        entry = library.catalog['notes'][0]
+        sections = links['notes'][entry['id']]['sections']
+        self.assertEqual([section['heading'] for section in sections], ['第一节'])
+        self.assertEqual(resources['noteMaterials'][entry['id']], ['deck'])
 
     async def test_shell_only_serves_local_reader_assets(self):
         response = await self.client.get('/sharingnotes/')

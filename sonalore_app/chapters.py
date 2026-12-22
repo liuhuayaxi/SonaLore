@@ -61,6 +61,12 @@ def labels_from_metadata(metadata) -> list[str]:
     return []
 
 
+def public_chapters(metadata) -> dict:
+    """Both chapter fields contribute to the published note version."""
+    labels = labels_from_metadata(metadata)
+    return {'chapter': '；'.join(labels), 'chapters': labels}
+
+
 def _source_name(value) -> str:
     # Evidence is display data: never include an absolute local path.
     return str(value or '').replace('\\', '/').rsplit('/', 1)[-1][:240]
