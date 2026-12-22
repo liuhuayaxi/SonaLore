@@ -77,8 +77,33 @@ class ServiceHygieneTests(unittest.TestCase):
             for candidate in (log, Path(str(log) + '.1'), Path(str(log) + '.2')):
                 self.assertLess(candidate.stat().st_size, 1200)
                 lines = candidate.read_text(encoding='utf-8').splitlines()
-                self.assertTrue(lines)
+                # The active log is empty when the very last line triggered a rotation.
+                if candidate != log:
+                    self.assertTrue(lines)
+                self.assertNotIn(b'\0', candidate.read_bytes())
                 self.assertTrue(all(re.match(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ', line) for line in lines))
+
+    def test_copytruncate_rewinds_handles_without_append_mode(self):
+        # Windows children inherit the log handle without O_APPEND.
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / 'server.log'
+            fd = os.open(log, os.O_WRONLY | os.O_CREAT | getattr(os, 'O_BINARY', 0))
+            try:
+                os.write(fd, b'old\n' * 100)
+                self.assertTrue(log_setup._rotate_copytruncate(log, 2, (fd,)))
+                os.write(fd, b'new\n')
+            finally:
+                os.close(fd)
+            self.assertEqual(log.read_bytes(), b'new\n')
+            self.assertEqual(Path(str(log) + '.1').read_bytes(), b'old\n' * 100)
+
+    def test_rotation_is_reported_only_after_a_complete_line(self):
+        sizes = []
+        stream = log_setup.TimestampedStream(io.StringIO(), on_write=sizes.append)
+        stream.write('hello')
+        self.assertEqual(sizes, [])
+        stream.write('\n')
+        self.assertEqual(sizes, [len(stream.getvalue())])
 
     def test_copytruncate_fallback_preserves_generations(self):
         with tempfile.TemporaryDirectory() as tmp:
