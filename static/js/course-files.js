@@ -59,6 +59,12 @@ async function api(path, body) {
   if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `操作未完成（${response.status}）`);
   return data;
 }
+let arrivedCategory = null;
+function announceFiles() {
+  if (arrivedCategory === state.category) return;
+  arrivedCategory = state.category;
+  globalThis.sonaMotion?.enter($('files'));
+}
 async function busy(button, action) {
   button.disabled = true;
   try { await action(); } catch (error) { toast(error.message); }
@@ -165,7 +171,7 @@ async function load() {
       $('courseMeta').textContent = state.sharedFolder ? '与本机课程文件夹实时同步，原件在外层，AI 友好型文件单独保存。' : '原件与 PDF 成对保存，和课堂笔记建立关联。';
       $('directory').textContent = `保存位置：${data.directory}`;
       $('capabilities').textContent = `Word / PPT / Excel 转 PDF：${data.capabilities.office ? '已具备转换工具' : '需安装 LibreOffice'} · MinerU 识别：${data.capabilities.mineru ? '可用' : '需配置 MinerU'}`;
-      notice('loadError', ''); renderCourses(); renderFiles(); suggestions.update();
+      notice('loadError', ''); renderCourses(); renderFiles(); announceFiles(); suggestions.update();
       await review.load(state.category);
       if (epoch !== state.epoch) return;
       const asset = new URLSearchParams(location.search).get('asset');

@@ -270,7 +270,8 @@ export function createDriveBackup(request = fetch) {
     if (!previewPanel.open) byId('driveBackupPreviewSummary').textContent = '查看备份清单';
   });
   const polling = createVisiblePoll({run: () => run('refresh'),
-    enabled: () => Boolean(root.getClientRects().length),
+    // A closing dialog is still painted while it fades; it is no longer in use.
+    enabled: () => Boolean(root.getClientRects().length) && root.closest?.('dialog')?.open !== false,
     delay: () => current?.busy || current?.authorizing ? 1500 : refreshFailed ? 5000 : 60000,
     events: ['sonalore:viewchange']});
   polling.wake();

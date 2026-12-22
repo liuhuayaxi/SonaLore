@@ -23,7 +23,7 @@ import { createClassroomChat } from "./js/classroom-chat.js?v=20261201-cpa";
 import { createSettingsNavigation } from "./js/settings-navigation.js?v=sonalore-rename-1";
 import { createLibraryBackup } from "./js/library-backup.js?v=sonalore-rename-1";
 import { notifier, bindNotificationToggle } from "./js/notifications.js?v=sonalore-rename-1";
-import { createDriveBackup } from "./js/drive-backup.js?v=sonalore-rename-1";
+import { createDriveBackup } from "./js/drive-backup.js?v=20261222-motion";
 
 import { createContinuation, recognitionText } from "./js/workbench/continuation.js?v=sonalore-rename-1";
 
@@ -1450,7 +1450,13 @@ async function loadLibrary() {
     }
     renderCategoryOptions();
     if (!state.activeSession) applyCategoryProfile(selectedRecordCategory() || "未分类");
-    if (state.activeView === "library") renderLibrary();
+    if (state.activeView === "library") {
+      const shown = [state.libraryPage, state.selectedLibraryDate, els.libraryCategory.value, $('#libraryChapter').value].join('|');
+      const changed = shown !== loadLibrary.shown;
+      loadLibrary.shown = shown;
+      renderLibrary();
+      if (changed) globalThis.sonaMotion?.enter(els.libraryList, {limit: 5});
+    }
   } catch (error) {
     toast(error.message, 5000);
   }
@@ -1467,10 +1473,15 @@ function openNoteReaderSurface() {
   document.documentElement.classList.add('note-reader-open');
   if (els.toast.parentElement !== els.noteDialog) els.noteDialog.append(els.toast);
 }
+// The page beneath leaves layout only after the reader has covered it.
+function settleNoteReaderSurface() {
+  const settle = () => document.documentElement.classList.toggle('note-reader-settled', els.noteDialog.open);
+  if (globalThis.sonaMotion) globalThis.sonaMotion.afterMotion(els.noteDialog, settle); else settle();
+}
 function closeNoteReaderSurface() {
   const previous = noteReaderSurface;
   noteReaderSurface = null;
-  document.documentElement.classList.remove('note-reader-open');
+  document.documentElement.classList.remove('note-reader-open', 'note-reader-settled');
   if (!previous) return;
   if (previous.toastParent?.isConnected) previous.toastParent.insertBefore(els.toast,
     previous.toastNext?.parentNode === previous.toastParent ? previous.toastNext : null);
@@ -1480,16 +1491,49 @@ function closeNoteReaderSurface() {
   });
 }
 
+// Answer the click with the reader itself: title first, text when it arrives.
+function openNotePlaceholder(sessionId) {
+  if (els.noteDialog.open || state.noteSession) return false;
+  const record = state.library.find((item) => item.id === sessionId);
+  els.noteDialogTitle.textContent = record?.title || "正在打开笔记…";
+  els.noteDialogMeta.textContent = record ? `${record.category || "未分类"} · ${formatDuration(record.duration)}` : "";
+  els.noteDialog.dataset.loading = sessionId;
+  openNoteReaderSurface();
+  els.noteDialog.showModal();
+  settleNoteReaderSurface();
+  return true;
+}
+// A page opened for one note asks for it before the dozen workbench requests
+// that would otherwise fill the browser's connection limit ahead of it.
+let warmRecording = null;
+const fetchRecording = (id) => fetch(`/api/recordings/${encodeURIComponent(id)}`, { cache: "no-store" });
+function warmNote(id) {
+  const response = fetchRecording(id);
+  response.catch(() => {});
+  warmRecording = {id, response};
+}
+const nextPaint = () => new Promise((resolve) => {
+  if (document.hidden) resolve(); else requestAnimationFrame(() => setTimeout(resolve));
+});
+
 async function openLibraryRecord(sessionId, focus = null) {
   if (state.noteSession && state.noteSession.id !== sessionId && !await saveNoteSummary({quiet: true})) return;
+  const early = openNotePlaceholder(sessionId);
+  // Closed, or another note chosen, while this one was still on its way.
+  const abandoned = () => early && (!els.noteDialog.open || els.noteDialog.dataset.loading !== sessionId);
   try {
-    const response = await fetch(`/api/recordings/${encodeURIComponent(sessionId)}`, { cache: "no-store" });
+    const warm = warmRecording?.id === sessionId ? warmRecording.response : null;
+    warmRecording = null;
+    if (early) await nextPaint();
+    const response = await (warm || fetchRecording(sessionId));
     const payload = await response.json();
+    if (abandoned()) return;
     if (!response.ok) throw new Error(payload.detail || "无法读取录音笔记");
     state.noteSession = payload.session;
     renderNoteDialog(payload.session);
+    delete els.noteDialog.dataset.loading;
     openNoteReaderSurface();
-    if (!els.noteDialog.open) els.noteDialog.showModal();
+    if (!els.noteDialog.open) { els.noteDialog.showModal(); settleNoteReaderSurface(); }
     document.dispatchEvent(new Event('sonalore:viewchange'));
     if (focus) requestAnimationFrame(() => libraryTools.focusSearch(focus));
     else {
@@ -1502,8 +1546,13 @@ async function openLibraryRecord(sessionId, focus = null) {
       });
     }
     return payload.session;
-  } catch (error) { toast(error.message, 5000); }
+  } catch (error) {
+    if (abandoned()) return;
+    if (early && els.noteDialog.dataset.loading) els.noteDialog.close();
+    toast(error.message, 5000);
+  }
 }
+els.noteDialog.addEventListener("close", () => { delete els.noteDialog.dataset.loading; });
 
 function renderNoteDialog(session) {
   const linkedRegion = Object.entries(IDEASHELL_SERVERS)
@@ -1661,7 +1710,9 @@ function createNoteToolsDialog(title, kind) {
   const footer = document.createElement('footer');
   footer.className = 'note-tools-footer';
   dialog.append(header, body, footer);
-  dialog.addEventListener('close', () => dialog.remove());
+  dialog.addEventListener('close', () => {
+    if (globalThis.sonaMotion) globalThis.sonaMotion.afterMotion(dialog, () => dialog.remove()); else dialog.remove();
+  });
   return { dialog, body, footer };
 }
 
@@ -2561,9 +2612,15 @@ function stopIdleMeter() {
 
 function startIdleMeter() {
   stopIdleMeter();
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  let drawn = 0;
   const frame = (now) => {
     state.idleAnimation = requestAnimationFrame(frame);
-    if (document.hidden || state.capturing) return;
+    if (document.hidden || state.capturing || calm.matches || now - drawn < 40) return;
+    // A repaint behind an open dialog or another view costs a full frame and
+    // is never seen.
+    if (state.activeView === "library" || document.querySelector("dialog[open]")) return;
+    drawn = now;
     drawIdleMeter(now);
   };
   state.idleAnimation = requestAnimationFrame(frame);
@@ -2944,6 +3001,7 @@ window.addEventListener("beforeunload", () => { if (apiSettingsDirty) saveApiSet
 
 async function init() {
   const query = new URLSearchParams(location.search);
+  if (query.get("recording")) warmNote(query.get("recording"));
   // The settings bridge embeds this page only to reuse the existing settings
   // implementation. Open the dialog before waiting for the workbench data so
   // the recording screen never flashes between the click and the settings.

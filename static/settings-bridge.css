@@ -17,7 +17,6 @@
 
 .settings-bridge-dialog::backdrop {
   background: var(--backdrop, rgba(19, 28, 24, .42));
-  backdrop-filter: blur(3px);
 }
 
 .settings-bridge-dialog iframe {

@@ -213,7 +213,7 @@ input::placeholder, textarea::placeholder { color: var(--placeholder); }
   background: var(--card); color: var(--ink); box-shadow: var(--shadow);
 }
 .ui-dialog::backdrop, .settings-dialog::backdrop, .batch-dialog::backdrop,
-.pdf-ai-dialog::backdrop, .push-dialog::backdrop { background: var(--backdrop); backdrop-filter: blur(3px); }
+.pdf-ai-dialog::backdrop, .push-dialog::backdrop { background: var(--backdrop); }
 .settings-dialog-header, .batch-header { padding: 18px 20px; }
 .settings-dialog-header > div, .batch-header > div { min-width: 0; }
 .settings-dialog-header > button, .batch-header > button { flex-shrink: 0; }

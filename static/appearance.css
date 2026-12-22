@@ -1,10 +1,5 @@
-/* SharingNotes-inspired glass chrome, paper surfaces and interaction timing. */
+/* SharingNotes-inspired glass chrome and paper surfaces. Timing lives in motion.css. */
 :root {
-  --ease-out: cubic-bezier(.22, 1, .36, 1);
-  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
-  --motion-fast: .14s;
-  --motion-normal: .24s;
-  --motion-enter: .42s;
   --elevation-1: 0 1px 2px rgb(25 45 73 / .06), 0 5px 16px -10px rgb(25 45 73 / .14);
   --elevation-2: 0 2px 6px rgb(25 45 73 / .06), 0 18px 40px -18px rgb(25 45 73 / .26);
   --elevation-3: 0 6px 18px rgb(25 45 73 / .09), 0 36px 84px -22px rgb(25 45 73 / .36);
@@ -46,30 +41,36 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 ::selection { background: color-mix(in srgb, var(--green) 20%, var(--card)); }
 
 @media screen {
+  /* background-attachment: fixed repaints the whole viewport on every scrolled
+     frame. One fixed layer looks the same and is only composited. */
   html {
     --page-light:
       linear-gradient(var(--paper), transparent 72px),
       radial-gradient(52vw 46vh at 12% -6%, var(--ambient-sky), transparent 74%),
       radial-gradient(44vw 40vh at 97% 3%, var(--ambient-blue), transparent 73%),
       radial-gradient(58vw 52vh at 78% 108%, var(--ambient-indigo), transparent 75%);
-    background-image: var(--page-light);
-    background-attachment: fixed;
+  }
+  html::before {
+    content: "";
+    position: fixed;
+    z-index: -1;
+    inset: 0;
+    background: var(--page-light);
+    pointer-events: none;
   }
   body { min-height: 100dvh; background-color: transparent; }
-  html:is(.settings-embedded, .note-reader-mode, .note-reader-open, :has(body.workspace-embedded)) {
+  html:is(.settings-embedded, .note-reader-mode, :has(body.workspace-embedded)) {
     --page-light: none;
   }
   /* Continue the page canvas across the fixed gap as content scrolls behind it. */
-  html:not(.settings-embedded, .note-reader-mode, .note-reader-open)
-    body:has(> .app-header):not(.workspace-embedded, .workspace-note-open)::before {
+  html:not(.settings-embedded, .note-reader-mode)
+    body:has(> .app-header):not(.workspace-embedded)::before {
     content: "";
     position: fixed;
     z-index: 19;
     inset: 0 0 auto;
     height: calc(var(--bar-gap) + 24px);
-    background-color: var(--paper);
-    background-image: var(--page-light);
-    background-attachment: fixed;
+    background: var(--page-light) 0 0 / 100vw 100vh no-repeat, var(--paper);
     -webkit-mask-image: linear-gradient(#000 var(--bar-gap), transparent);
     mask-image: linear-gradient(#000 var(--bar-gap), transparent);
     pointer-events: none;
@@ -147,6 +148,8 @@ html { -webkit-text-size-adjust: 100%; scroll-padding-top: calc(var(--bar-height
 .note-dialog .note-dialog-columns { height: auto; min-height: 0; }
 .note-dialog-columns > section { overflow: hidden; }
 .note-transcript { background: color-mix(in srgb, var(--paper) 76%, var(--card)); }
+/* A full lesson has hundreds of segments; lay out only those near the viewport. */
+@media screen { .note-transcript-segment:nth-child(n + 13) { content-visibility: auto; contain-intrinsic-block-size: auto 112px; } }
 .note-summary-reader { background: var(--card); }
 .note-summary-reader > :not(.markdown-block-input) { max-width: 880px; margin-inline: auto; }
 .note-summary-reader .markdown-body { line-height: 1.85; }
@@ -320,17 +323,12 @@ input[type="search"], #librarySearch { border-radius: 999px; }
   background: var(--card);
   box-shadow: var(--glass-shadow), var(--elevation-3);
 }
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :is(.ui-dialog, .settings-dialog.settings, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer) {
-    background: var(--glass-sheet);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    backdrop-filter: blur(24px) saturate(1.4);
-  }
-}
+/* A blurred backdrop is recomputed for the full window on every frame while any
+   dialog is open, which made typing and closing lag. Dim it instead. */
 :is(.ui-dialog, .settings-dialog, .settings-bridge-dialog, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer)::backdrop {
   background: var(--backdrop);
-  -webkit-backdrop-filter: blur(5px);
-  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 .ui-dialog.note-tools-dialog { width: min(600px, calc(100% - 28px)); max-height: calc(100dvh - 28px); overflow: hidden; }
 .ui-dialog.note-proposal-dialog { width: min(840px, calc(100% - 28px)); }
@@ -349,8 +347,6 @@ input[type="search"], #librarySearch { border-radius: 999px; }
 }
 html.settings-embedded #settingsDialog.settings-dialog {
   background: var(--card);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 :is(.settings-bridge-loading:not([hidden]), #taskList[aria-busy="true"] > .task-empty, .pv-status[data-loading])::before {
   content: "";
@@ -366,76 +362,16 @@ html.settings-embedded #settingsDialog.settings-dialog {
 }
 
 @keyframes idle-spinner { to { rotate: 1turn; } }
-@keyframes surface-rise { from { opacity: 0; translate: 0 8px; } }
-@keyframes surface-fade { from { opacity: 0; } }
-@keyframes sheet-pop { from { opacity: 0; translate: 0 10px; scale: .975; } }
-@keyframes drawer-slide { from { opacity: 0; translate: 24px 0; } }
-@keyframes toc-slide { from { opacity: 0; translate: -8px 0; } }
-@keyframes toast-pop { from { opacity: 0; translate: 0 10px; scale: .97; } }
-
-@media (prefers-reduced-motion: no-preference) {
-  :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .record-button,
-    .main-settings-button, .app-nav a, .theme-toggle, .header-settings, .view-tab, .side-rail-tab,
-    .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button, .task-tabs button, .course-nav button,
-    .workspace-record, .pv-controls button, .pv-system) {
-    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
-      border-color var(--motion-fast) ease, box-shadow var(--motion-normal) var(--ease-out);
-  }
-  :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .record-button,
-    .main-settings-button, .app-nav a, .theme-toggle, .header-settings, .view-tab, .side-rail-tab,
-    .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button, .task-tabs button, .course-nav button,
-    .pv-controls button, .pv-system):active:not(:disabled, [aria-disabled="true"]) {
-    translate: 0 1px;
-    transition-duration: .08s;
-  }
-  :is(.workspace-heading, .page-heading, .control-heading) {
-    animation: surface-rise var(--motion-enter) var(--ease-out);
-  }
-  :is(#workspaceOverview, #workspaceReview, #workspaceFrame):not([hidden]),
-  :is(#transcriptView, #libraryView, #summaryView, .side-rail-panel,
-    [data-settings-page], [data-ai-section]):not(.hidden) {
-    animation: surface-fade var(--motion-normal) ease;
-  }
-  #workspaceOverview:not([hidden]) .workspace-side > .workspace-section {
-    animation: surface-rise var(--motion-enter) var(--ease-out) .05s backwards;
-  }
-  #workspaceOverview:not([hidden]) .workspace-side > .workspace-section + .workspace-section {
-    animation-delay: .09s;
-  }
-  :is(.ui-dialog, .settings-dialog, .settings-bridge-dialog, .push-dialog, .batch-dialog, .pdf-ai-dialog)[open] {
-    animation: sheet-pop var(--motion-enter) var(--ease-out);
-  }
-  dialog[open]::backdrop { animation: surface-fade var(--motion-normal) ease; }
-  .timeline-drawer[open] { animation: drawer-slide var(--motion-enter) var(--ease-out); }
-  :is(.workspace-note-dialog, .note-dialog)[open], html.settings-embedded #settingsDialog[open] {
-    animation: surface-fade var(--motion-normal) var(--ease-out);
-  }
-  .note-toc:not(.hidden) { animation: toc-slide var(--motion-normal) var(--ease-out); }
-  .task-toast:not([hidden]) { animation: toast-pop var(--motion-enter) var(--ease-spring); }
-  .toast { transition: opacity var(--motion-fast) ease, transform .32s var(--ease-spring); }
-  .toggle::after { transition: transform var(--motion-normal) var(--ease-spring); }
-  .workspace-record-arrow { transition: translate var(--motion-normal) var(--ease-out), color var(--motion-fast) ease; }
-  .workspace-record:is(:hover, :focus-visible) .workspace-record-arrow { translate: 3px 0; color: var(--green); }
-  .theme-toggle [data-theme-icon] { transition: rotate .32s var(--ease-spring); }
-  .theme-toggle[data-theme="sepia"] [data-theme-icon] { rotate: -35deg; }
-  .theme-toggle[data-theme="dark"] [data-theme-icon] { rotate: 12deg; }
-}
-@media (prefers-reduced-motion: no-preference) and (hover: hover) {
-  :is(.file-card, .library-card) {
-    transition: translate var(--motion-normal) var(--ease-out), box-shadow var(--motion-normal) var(--ease-out),
-      border-color var(--motion-fast) ease;
-  }
-  :is(.file-card, .library-card):hover {
-    translate: 0 -2px;
-    border-color: var(--green-line);
-    box-shadow: var(--elevation-2);
-  }
-}
 
 @media (min-width: 901px) {
   .app-nav { order: 0; width: auto; flex-basis: auto; }
 }
 
+/* Tools stay on the brand's row instead of wrapping onto an empty one. */
+@media (min-width: 1191px) and (max-width: 1400px) {
+  .header-search { flex-basis: 190px; }
+  .header-search span { overflow: hidden; text-overflow: ellipsis; }
+}
 @media (max-width: 1190px) {
   .header-search { flex: none; width: 36px; justify-content: center; padding: 6px; }
   .header-search span { display: none; }

@@ -256,7 +256,7 @@ if (asrPanel) {
   const controller = createAsrSettings(asrPanel);
   let visible = false;
   function onViewChange() {
-    const shown = asrPanel.getClientRects().length > 0;
+    const shown = asrPanel.getClientRects().length > 0 && asrPanel.closest?.('dialog')?.open !== false;
     if (shown && !visible) controller.load();
     visible = shown;
   }

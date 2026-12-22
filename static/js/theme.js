@@ -90,7 +90,8 @@
     applyTheme(readTheme() || systemTheme(), false);
     document.querySelectorAll("[data-theme-toggle]").forEach((button) => {
       button.addEventListener("click", () => {
-        applyTheme(themes[root.dataset.theme].next);
+        const change = () => applyTheme(themes[root.dataset.theme].next);
+        if (globalThis.sonaMotion) globalThis.sonaMotion.spread(button, change); else change();
       });
     });
     media?.addEventListener?.("change", () => {

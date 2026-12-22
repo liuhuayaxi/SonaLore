@@ -61,8 +61,6 @@
   .workspace-course-sidebar { display: none; }
   .course-workspace { padding-inline: 0; }
 }
-.workspace-note-open .workspace-course-sidebar { display: none; }
-.workspace-note-open .course-layout { display: block; width: 100%; margin: 0; }
 .workspace-heading { display: flex; justify-content: space-between; align-items: center; gap: 24px; }
 .workspace-heading-title { min-width: 0; }
 .workspace-heading-title .eyebrow { margin: 0 0 10px; color: var(--muted); letter-spacing: .04em; }
@@ -121,16 +119,22 @@
 .timeline-drawer[open] { display: flex; flex-direction: column; }
 .timeline-drawer .dialog-header { flex-shrink: 0; }
 .timeline-drawer::backdrop { background: var(--backdrop); }
+.timeline-shell { display: flex; flex: 1; min-height: 0; }
 #timelineFrame { width: 100%; min-height: 0; flex: 1; border: 0; background: var(--paper); }
 
 /* Recent lessons reuse the library reader in a viewport-sized surface. */
-html.workspace-note-open, body.workspace-note-open { height: 100%; min-height: 0; overflow: hidden; }
-body.workspace-note-open > .app-header, .workspace-note-open .course-workspace > :not(#workspaceNoteDialog) { display: none !important; }
-.workspace-note-open .course-workspace { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+html.workspace-note-open { overflow: hidden; }
+/* Once the reader covers the window the page beneath is taken out of layout.
+   Until then, and again while closing, it stays painted for the fade. */
+html.workspace-note-settled, .workspace-note-settled body { height: 100%; min-height: 0; overflow: hidden; }
+.workspace-note-settled body > .app-header, .workspace-note-settled .workspace-course-sidebar,
+.workspace-note-settled .course-workspace > :not(#workspaceNoteDialog) { display: none !important; }
+.workspace-note-settled .course-layout { display: block; width: 100%; margin: 0; }
+.workspace-note-settled .course-workspace { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 .workspace-note-dialog { position: fixed; inset: 0; width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 0; background: var(--paper); color: var(--ink); overflow: hidden; }
 .workspace-note-dialog[open] { display: block; }
 .workspace-note-dialog::backdrop { background: var(--paper); }
-.workspace-note-return { position: absolute; top: 14px; right: 16px; z-index: 1; }
+.workspace-note-return { position: absolute; top: 14px; right: 16px; z-index: 2; }
 #workspaceNoteFrame { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--paper); }
 
 /* Embedded views inherit the course shell instead of nesting another page shell. */
@@ -177,8 +181,9 @@ html.settings-embedded #settingsDialog.settings-dialog {
 /* Full-window note reader, persistent in the course iframe and temporary when
    opened from the library/workbench. Closing restores the underlying page. */
 .note-mobile-pane-switch { display: none; }
-html:is(.note-reader-mode, .note-reader-open), html:is(.note-reader-mode, .note-reader-open) body { width: 100%; height: 100%; min-height: 0; margin: 0; overflow: hidden; }
-html:is(.note-reader-mode, .note-reader-open) body > :not(dialog):not(#toast) { display: none !important; }
+html:is(.note-reader-mode, .note-reader-settled), html:is(.note-reader-mode, .note-reader-settled) body { width: 100%; height: 100%; min-height: 0; margin: 0; overflow: hidden; }
+html:is(.note-reader-mode, .note-reader-settled) body > :not(dialog):not(#toast) { display: none !important; }
+html.note-reader-open { overflow: hidden; }
 :is(.note-reader-mode, .note-reader-open) .note-dialog { position: fixed; inset: 0; width: 100%; min-width: 0; height: 100%; max-height: 100%; overflow: hidden; }
 :is(.note-reader-mode, .note-reader-open) .note-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
 :is(.note-reader-mode, .note-reader-open) .note-dialog-header { height: auto; min-height: 0; padding: 12px 18px; align-items: flex-start; }

@@ -6,37 +6,40 @@
     <meta name="theme-color" content="#f3f6fb" />
     <title>SonaLore · AI 知识工作台</title>
     <link rel="icon" href="/static/favicon.svg?v=sonalore-1" type="image/svg+xml" />
-    <script src="/static/js/theme.js?v=20261202-studio"></script>
-    <link rel="modulepreload" href="/static/app.js?v=20261212-library" />
+    <style>@view-transition { navigation: auto; }</style><script src="/static/js/theme.js?v=20261222-motion"></script><script src="/static/js/motion.js?v=20261222-motion"></script>
+    <link rel="modulepreload" href="/static/app.js?v=20261222-motion" />
     <link rel="modulepreload" href="/static/js/markdown-reader.js?v=20261119-paper" />
     <link rel="stylesheet" href="/static/styles.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/ppt-jump.css?v=2" />
-    <link rel="stylesheet" href="/static/ui.css?v=20261207-acceptance4" />
+    <link rel="stylesheet" href="/static/ui.css?v=20261222-motion" />
     <link rel="stylesheet" href="/static/classroom-chat.css?v=20261011-ui-final" />
     <link rel="stylesheet" href="/static/classroom-intelligence.css?v=20261202-notebook" />
     <link rel="stylesheet" href="/static/settings-layout.css?v=20261207-acceptance" />
     <link rel="stylesheet" href="/static/custom-controls.css?v=20261202-studio" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
   <script src="/static/vendor/katex/katex.min.js" defer></script>
-<link rel="stylesheet" href="/static/workspace.css?v=20261202-studio" />
+<link rel="stylesheet" href="/static/workspace.css?v=20261222-motion" />
 <script>
   const readerParams = new URLSearchParams(location.search);
   const fullNoteReader = location.pathname === '/library' && readerParams.get('note_reader') === '1';
   if (fullNoteReader) document.documentElement.classList.add('note-reader-mode');
   if (readerParams.get('embedded') === '1' && readerParams.get('settings') === 'ai') document.documentElement.classList.add('settings-embedded');
-  document.addEventListener('DOMContentLoaded', () => {
-    if (readerParams.get('embedded') === '1') document.body.classList.add('workspace-embedded');
-    if (fullNoteReader) document.body.classList.add('note-reader-mode');
-  });
 </script>
-<link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance5">
+<link rel="stylesheet" href="/static/appearance.css?v=20261222-motion">
 <link rel="stylesheet" href="/static/note-versions.css?v=5">
     <link rel="stylesheet" href="/static/recovery.css?v=1" />
-    <script type="module" src="/static/js/recovery.js?v=1"></script>
-    <script type="module" src="/static/js/asr-settings.js?v=1"></script>
-    <script type="module" src="/static/js/provider-plugins.js?v=1"></script>
+<link rel="stylesheet" href="/static/motion.css?v=20261222-motion">
+    <script type="module" src="/static/js/recovery.js?v=20261222-motion"></script>
+    <script type="module" src="/static/js/asr-settings.js?v=20261222-motion"></script>
+    <script type="module" src="/static/js/provider-plugins.js?v=20261222-motion"></script>
 </head>
   <body class="workbench-page">
+    <script>
+      // Before the first paint: /library and embedded frames must not flash the recorder.
+      if (readerParams.get('embedded') === '1') document.body.classList.add('workspace-embedded');
+      if (fullNoteReader) document.body.classList.add('note-reader-mode');
+      if (location.pathname === '/library') document.body.classList.add('library-page');
+    </script>
     <header class="app-header">
       <div class="app-header-inner">
         <a class="app-brand" href="/" aria-label="SonaLore 本地学习工作台">
@@ -230,6 +233,13 @@
             <div id="libraryPagination"><button id="libraryPrevious" class="ui-button">上一页</button><span id="libraryPageStatus"></span><button id="libraryNext" class="ui-button">下一页</button></div>
           </div>
 
+          <script>
+            if (location.pathname === '/library') {
+              document.getElementById('transcriptView').classList.add('hidden');
+              document.getElementById('libraryView').classList.remove('hidden');
+              document.getElementById('workbenchNav').removeAttribute('aria-current');
+            }
+          </script>
           <div id="summaryView" class="summary-view hidden">
             <div id="summaryEmpty" class="empty-state summary-empty">
               <p>尚未生成课堂实时提纲</p>
@@ -1182,6 +1192,6 @@
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>
-    <script src="/static/app.js?v=20261212-library" type="module"></script>
+    <script src="/static/app.js?v=20261222-motion" type="module"></script>
   </body>
 </html>

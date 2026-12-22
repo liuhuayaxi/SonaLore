@@ -70,6 +70,8 @@ async function fixtures(route) {
  const origin=`http://127.0.0.1:${server.address().port}`;
  const browser=await chromium.launch({...(process.env.SONALORE_BROWSER_EXECUTABLE ? {executablePath:process.env.SONALORE_BROWSER_EXECUTABLE} : process.env.SONALORE_BROWSER_CHANNEL === 'chromium' ? {} : {channel:process.env.SONALORE_BROWSER_CHANNEL || 'chrome'}),headless:true,args:['--use-fake-device-for-media-stream','--use-fake-ui-for-media-stream']});
  const results=[];
+ // The reader and dialogs open over a short transition; geometry is final after it.
+ const atRest=locator=>locator.evaluate(node=>Promise.allSettled(node.getAnimations().map(animation=>animation.finished)));
  async function scenario(name,run) {
   if(process.env.SONALORE_SMOKE_FILTER && !name.includes(process.env.SONALORE_SMOKE_FILTER))return;
   tasks=[{...baseTask},{...baseTask,id:'refinement:smoke-class',type:'refinement',label:'转写校对',status:'running',stage:'正在校对',actions:['pause']},{...baseTask,id:'summary:old',recording_id:'old',title:'已完成合成课堂',status:'completed',actions:[]}];
@@ -235,7 +237,7 @@ async function fixtures(route) {
     assert.equal(await translation.locator('script,[onerror],a[href^="javascript:"]').count(),0);assert.equal(await page.evaluate(()=>window.__transcriptXss),undefined);
     assert.match(await card.locator('.segment-meta').innerText(),/00:00:32–00:01:17/);
     assert.equal(await page.locator('.periodic-review .translation-text .katex').count(),4);
-    await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]').waitFor();
+    await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     assert.equal(await page.locator('#noteTranscript .translation-text .katex').count(),4);
     await page.locator('#noteTranscriptMode').selectOption('raw');assert.equal(await page.locator('#noteTranscript .katex').count(),0);assert.match(await page.locator('#noteTranscript').innerText(),/\$literal\$/);
   });
@@ -304,18 +306,18 @@ async function fixtures(route) {
     assert.ok((await page.locator('body').innerText()).includes(record.title));
     assert.equal(posts,0);
   });
-  await scenario('课堂记录直接打开笔记',async(page,context,origin)=>{await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]').waitFor();assert.match(await page.locator('#noteSummaryReader').innerText(),/菲涅耳公式/);});
+  await scenario('课堂记录直接打开笔记',async(page,context,origin)=>{await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]:not([data-loading])').waitFor();assert.match(await page.locator('#noteSummaryReader').innerText(),/菲涅耳公式/);});
   await scenario('实测回归：活动录音恢复不抢占课堂记录与嵌入笔记入口',async(page,context,origin)=>{
     activeSession={...record,id:'active-other',title:'另一条未结束录音',category:'第二课程',status:'active',kind:'microphone'};
     const query='?category='+encodeURIComponent(record.category)+'&embedded=1&recording='+record.id;
     await page.goto(origin+'/library'+query);
-    await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     assert.equal(new URL(page.url()).pathname,'/library');
     assert.equal(new URL(page.url()).searchParams.get('embedded'),'1');
     assert.equal(await page.locator('#libraryCategory').inputValue(),record.category);
     assert.equal(await page.locator('#recordCategory').inputValue(),'第二课程');
     assert.match(await page.locator('#noteSummaryReader').innerText(),/菲涅耳公式/);
-    await page.reload();await page.locator('#noteDialog[open]').waitFor();
+    await page.reload();await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('recording'),record.id);
     await page.goto(origin+'/library?category='+encodeURIComponent(record.category)+'&embedded=1');
     await page.locator('.library-card').first().waitFor();
@@ -330,7 +332,7 @@ async function fixtures(route) {
     await context.route('**/api/recordings/smoke-class/download/ai-summary',route=>++downloads===1
       ? route.fulfill({status:409,contentType:'application/json',body:JSON.stringify({detail:'这条录音正在处理，请完成后再操作'})})
       : route.fulfill({status:200,contentType:'text/markdown; charset=utf-8',headers:{'Content-Disposition':"attachment; filename*=UTF-8''%E8%AF%BE%E5%A0%82%E7%AC%94%E8%AE%B0.md"},body:'# 课堂笔记\n'}));
-    await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]').waitFor();
+    await page.goto(origin+'/library?recording='+record.id);await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     assert.equal(await page.locator('#downloadNoteSummary').innerText(),'下载 Markdown');
     const before=page.url();await page.locator('#downloadNoteSummary').click();
     await page.locator('#toast').filter({hasText:'请稍后重试下载'}).waitFor();
@@ -400,7 +402,7 @@ async function fixtures(route) {
   });
   await scenario('课程资料上传',async(page,context,origin)=>{await page.goto(origin+'/course-files');await page.locator('#filesInput').setInputFiles({name:'合成讲义.txt',mimeType:'text/plain',buffer:Buffer.from('合成课程资料')});await page.locator('#files [data-id="synthetic-file"]').waitFor();assert.ok(requests.some(request=>request.path==='/api/course-files/upload'));});
   await scenario('刷新恢复课程与未结束会话',async(page,context,origin)=>{activeSession={...record,status:'active',kind:'live'};await page.goto(origin);await page.waitForFunction(()=>document.getElementById('recordName').value==='合成课堂第 3 讲');await page.reload();await page.waitForFunction(()=>document.getElementById('recordCategory').value==='合成课程');assert.match(await page.locator('#sessionState').innerText(),/会话进行中/);});
-  await scenario('上传完成直接打开笔记',async(page,context,origin)=>{await page.goto(origin);await page.locator('#uploadButton:not([disabled])').waitFor();await page.locator('#fileInput').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:Buffer.from('synthetic only')});await page.locator('#openCompletedNote:not(.hidden)').waitFor();await page.locator('#closeBatchDialog').click();await page.locator('#openCompletedNote').click();await page.locator('#noteDialog[open]').waitFor();});
+  await scenario('上传完成直接打开笔记',async(page,context,origin)=>{await page.goto(origin);await page.locator('#uploadButton:not([disabled])').waitFor();await page.locator('#fileInput').setInputFiles({name:'synthetic.wav',mimeType:'audio/wav',buffer:Buffer.from('synthetic only')});await page.locator('#openCompletedNote:not(.hidden)').waitFor();await page.locator('#closeBatchDialog').click();await page.locator('#openCompletedNote').click();await page.locator('#noteDialog[open]:not([data-loading])').waitFor();});
   await scenario('麦克风开始结束与打开笔记',async(page,context,origin)=>{
     await context.addInitScript(session => {
       window.__socketEvents=[];class SyntheticSocket {
@@ -419,13 +421,13 @@ async function fixtures(route) {
     await page.locator('#endButton').click();
     await page.locator('#openCompletedNote:not(.hidden)').waitFor();
     await page.locator('#openCompletedNote').click();
-    await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
   });
   await scenario('课程回放入库链接打开同一课堂笔记',async(page,context,origin)=>{
     await page.goto(origin+'/course/');
     await page.locator('#result a').waitFor();
     assert.equal(await page.locator('#result a').getAttribute('href'),'/library?recording=smoke-class');
-    await page.locator('#result a').click();await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#result a').click();await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
   });
   await scenario('课程内问答选择与笔记快捷入口',async(page,context,origin)=>{
     await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));
@@ -434,8 +436,8 @@ async function fixtures(route) {
     await page.frameLocator('#workspaceFrame').locator('#chatQuestion:not([disabled])').waitFor();
     assert.ok(requests.some(request=>request.path==='/api/recordings/smoke-class/chat'));
     await page.goto(origin+'/library?recording='+record.id);
-    await page.locator('#noteDialog[open]').waitFor();await page.locator('#askNoteClass').click();
-    await page.locator('#chatQuestion:not([disabled])').waitFor();assert.equal(await page.locator('#noteDialog[open]').count(),0);
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();await page.locator('#askNoteClass').click();
+    await page.locator('#chatQuestion:not([disabled])').waitFor();assert.equal(await page.locator('#noteDialog[open]:not([data-loading])').count(),0);
   });
   await scenario('旧复习生成工具已移除，资料上传统一使用课程入口',async(page,context,origin)=>{
     await page.goto(origin+'/notes');
@@ -498,7 +500,7 @@ async function fixtures(route) {
         await route.fulfill({contentType:'application/json',body:JSON.stringify({mode:'summary',content:'# 合成课件笔记\n\nFM 与频分复用。\n\n![课件原图](assets/'+asset+')',note_count:1,characters:30,digest:'material-only',audio_parts:[],audio_error:'本次按课件整理，录音附件已略过'})});
       });
       await page.goto(origin+'/library?recording='+record.id);
-      await page.locator('#noteDialog[open]').waitFor();
+      await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
       await page.locator('#pushNoteSummary').click();
       await page.waitForFunction(()=>document.getElementById('pushPreviewStatus').textContent.includes('1 篇笔记'));
       assert.equal(await page.locator('#pushContentMode').inputValue(),'summary');
@@ -525,7 +527,7 @@ async function fixtures(route) {
       await route.fulfill({contentType:'application/json',body:JSON.stringify({session:record,images_attached:1,documents_attached:0})});
     });
     await page.goto(origin+'/library?recording='+record.id);
-    await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     await page.locator('#pushNoteSummary').click();
     await page.waitForFunction(()=>document.getElementById('pushPreviewStatus').textContent.includes('图片附件'));
     assert.match(await page.locator('#pushPreviewStatus').innerText(),/1 张图片附件。/);
@@ -541,7 +543,7 @@ async function fixtures(route) {
     try {
       record.note_pdfs=[{id:'a'.repeat(32),title:'图文复习笔记',filename:'note.pdf',download_url:'/api/recordings/smoke-class/note-pdfs/'+'a'.repeat(32)}];
       await page.goto(origin+'/library?recording='+record.id);
-      await page.locator('#noteDialog[open]').waitFor();
+      await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
       const link=page.locator('#noteSavedPdfs a');
       assert.match(await link.innerText(),/图文复习笔记/);
       assert.equal(await link.getAttribute('href'),record.note_pdfs[0].download_url);
@@ -550,7 +552,7 @@ async function fixtures(route) {
   });
   await scenario('录音拆为两个附件并推送同一篇笔记',async(page,context,origin)=>{
     await page.goto(origin+'/library?recording='+record.id);
-    await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     await page.locator('#pushNoteSummary').click();
     await page.locator('#pushDialog[open]').waitFor();
     await page.waitForFunction(()=>document.getElementById('pushPreviewStatus').textContent.includes('1 篇笔记'));
@@ -593,7 +595,7 @@ async function fixtures(route) {
   await scenario('未知同步结果默认核对，普通重试不会选择新建',async(page,context,origin)=>{
     unknownSync=true;
     await page.goto(origin+'/library?recording='+record.id);
-    await page.locator('#noteDialog[open]').waitFor();await page.locator('#pushNoteSummary').click();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();await page.locator('#pushNoteSummary').click();
     await page.locator('#pushReconcile:not([hidden])').waitFor();
     assert.equal(await page.locator('#pushDestination').inputValue(),'update');
     await page.locator('#confirmPush').click();
@@ -605,7 +607,7 @@ async function fixtures(route) {
   await scenario('服务端已确认关联时预览默认更新已有笔记',async(page,context,origin)=>{
     linkedSync=true;
     await page.goto(origin+'/library?recording='+record.id);
-    await page.locator('#noteDialog[open]').waitFor();await page.locator('#pushNoteSummary').click();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();await page.locator('#pushNoteSummary').click();
     await page.waitForFunction(()=>document.getElementById('pushPreviewStatus').textContent.includes('1 篇笔记'));
     assert.equal(await page.locator('#pushDestination').inputValue(),'update');
     await page.locator('#confirmPush').click();
@@ -613,7 +615,7 @@ async function fixtures(route) {
     const push=requests.filter(request=>request.path.endsWith('/ideashell/push')).at(-1);
     assert.equal(JSON.parse(push.body).create_new,false);
   });
-  await scenario('课程内笔记与任务抽屉',async(page,context,origin)=>{await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));await page.locator('[data-recording="smoke-class"]').waitFor();await page.screenshot({path:path.join(output,'workspace.png'),fullPage:true});await page.locator('[data-recording="smoke-class"]').click();await page.frameLocator('#workspaceNoteFrame').locator('#noteDialog[open]').waitFor();await page.frameLocator('#workspaceNoteFrame').locator('#closeNoteDialog').click();await page.locator('#workspaceNoteDialog').waitFor({state:'hidden'});await page.locator('#workspaceTasks').click();await page.locator('#timelineDialog[open]').waitFor();const timeline=page.frameLocator('#timelineFrame');await timeline.locator('.task-group').first().waitFor();await timeline.locator('.group-details > summary').first().click();await timeline.locator('.task-card').first().waitFor();});
+  await scenario('课程内笔记与任务抽屉',async(page,context,origin)=>{await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));await page.locator('[data-recording="smoke-class"]').waitFor();await page.screenshot({path:path.join(output,'workspace.png'),fullPage:true});await page.locator('[data-recording="smoke-class"]').click();await page.frameLocator('#workspaceNoteFrame').locator('#noteDialog[open]:not([data-loading])').waitFor();await page.frameLocator('#workspaceNoteFrame').locator('#closeNoteDialog').click();await page.locator('#workspaceNoteDialog').waitFor({state:'hidden'});await page.locator('#workspaceTasks').click();await page.locator('#timelineDialog[open]').waitFor();const timeline=page.frameLocator('#timelineFrame');await timeline.locator('.task-group').first().waitFor();await timeline.locator('.group-details > summary').first().click();await timeline.locator('.task-card').first().waitFor();});
   await scenario('最近课堂全屏笔记保存后关闭，恢复课程和滚动位置',async(page,context,origin)=>{
     let releaseSave,markStarted;
     const saveReady=new Promise(resolve=>releaseSave=resolve),saveStarted=new Promise(resolve=>markStarted=resolve);
@@ -632,7 +634,7 @@ async function fixtures(route) {
     const scroll=await page.evaluate(()=>({x:scrollX,y:scrollY}));
     await row.click();
     const outer=page.locator('#workspaceNoteDialog[open]'),reader=page.frameLocator('#workspaceNoteFrame');
-    await reader.locator('#noteDialog[open]').waitFor();
+    await reader.locator('#noteDialog[open]:not([data-loading])').waitFor();await atRest(outer);
     const box=await outer.boundingBox();assert.equal(box.x,0);assert.equal(box.y,0);assert.equal(box.width,1440);assert.equal(box.height,620);
     assert.match(await reader.locator('#noteSummaryReader').innerText(),/菲涅耳公式/);
     assert.equal(page.url(),workspaceUrl);assert.equal(await page.locator('#workspaceFrame').isVisible(),false);
@@ -645,9 +647,9 @@ async function fixtures(route) {
     assert.deepEqual(await page.evaluate(()=>({x:scrollX,y:scrollY})),scroll);
     assert.equal(await row.evaluate(button=>document.activeElement===button),true);
     assert.equal(await page.locator('#workspaceTabs [aria-current="page"]').getAttribute('data-tab'),'overview');
-    await row.click();await reader.locator('#noteDialog[open]').waitFor();
+    await row.click();await reader.locator('#noteDialog[open]:not([data-loading])').waitFor();
     await outer.evaluate(dialog=>{dialog.setAttribute('tabindex','-1');dialog.focus();});await page.keyboard.press('Escape');await outer.waitFor({state:'hidden'});
-    await page.setViewportSize({width:390,height:844});await row.click();await reader.locator('#noteDialog[open]').waitFor();
+    await page.setViewportSize({width:390,height:844});await row.click();await reader.locator('#noteDialog[open]:not([data-loading])').waitFor();await atRest(outer);
     const mobile=await outer.boundingBox();assert.equal(mobile.width,390);assert.equal(mobile.height,844);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await reader.locator('#closeNoteDialog').click();await outer.waitFor({state:'hidden'});
@@ -662,7 +664,7 @@ async function fixtures(route) {
     await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));
     await page.locator('#workspaceRecent [data-recording="smoke-class"]').click();
     const reader=page.frameLocator('#workspaceNoteFrame'),outer=page.locator('#workspaceNoteDialog[open]');
-    await reader.locator('#noteDialog[open]').waitFor();
+    await reader.locator('#noteDialog[open]:not([data-loading])').waitFor();
     await page.evaluate(()=>window.postMessage({type:'sonalore:open-classroom-chat',recording:'smoke-class'},location.origin));
     assert.equal(await outer.isVisible(),true,'parent window cannot impersonate the reader');
     const frame=await (await page.locator('#workspaceNoteFrame').elementHandle()).contentFrame();
@@ -680,6 +682,37 @@ async function fixtures(route) {
     assert.equal(url.searchParams.get('chat'),'smoke-class');
     await page.frameLocator('#workspaceFrame').locator('#classroomChat').waitFor();
   });
+  await scenario('点击立即有反馈：骨架先到、弹窗双向过渡、嵌入页不闪录音台',async(page,context,origin)=>{
+    const releases=[];
+    await context.route('**/api/recordings/smoke-class',async route=>{await new Promise(done=>releases.push(done));await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({session:record})});});
+    await page.goto(origin+'/library');await page.locator('.library-open').first().click();
+    // The reader answers before its recording has been read.
+    const reader=page.locator('#noteDialog');await page.locator('#noteDialog[open][data-loading]').waitFor();
+    assert.equal(await page.locator('#noteDialogTitle').innerText(),record.title);
+    // Closing during the read must not let the late response reopen it.
+    await atRest(reader);await page.locator('#closeNoteDialog').click();await page.waitForFunction(()=>!document.getElementById('noteDialog').open);
+    await page.waitForTimeout(50);releases.splice(0).forEach(done=>done());await page.waitForTimeout(250);
+    assert.equal(await reader.evaluate(node=>node.open),false);
+    await page.locator('.library-open').first().click();
+    while(!releases.length)await page.waitForTimeout(10);
+    releases.splice(0).forEach(done=>done());
+    await page.waitForFunction(()=>{const node=document.getElementById('noteDialog');return node.open && !node.dataset.loading;});
+    assert.match(await page.locator('#noteSummaryReader').innerText(),/菲涅耳公式/);
+
+    await page.goto(origin+'/workspace');await page.locator('#workspaceRecent [data-recording]').first().waitFor();
+    const dialog=page.locator('#newClassDialog');await page.locator('#newClass').click();await atRest(dialog);
+    assert.deepEqual(await dialog.evaluate(node=>{node.querySelector('.dialog-close').click();return {open:node.open,leaving:node.getAnimations().length>0,visible:getComputedStyle(node).display!=='none'};}),{open:false,leaving:true,visible:true});
+    await dialog.waitFor({state:'hidden'});
+
+    await page.locator('#workspaceTabs [data-tab="records"]').click();
+    assert.equal(await page.locator('.workspace-frame-shell').getAttribute('data-frame-loading'),'');
+    const frame=page.frameLocator('#workspaceFrame');await frame.locator('#libraryView').waitFor();
+    assert.deepEqual(await frame.locator('body').evaluate(body=>[...body.classList].filter(name=>/embedded|library-page/.test(name)).sort()),['library-page','workspace-embedded']);
+    await page.waitForFunction(()=>!document.querySelector('.workspace-frame-shell').hasAttribute('data-frame-loading'));
+    // Reduced motion keeps every action and removes the movement.
+    await page.emulateMedia({reducedMotion:'reduce'});await page.locator('#workspaceTabs [data-tab="overview"]').click();await page.locator('#newClass').click();
+    assert.equal(await dialog.evaluate(node=>getComputedStyle(node).opacity),'1');await page.locator('#newClassDialog .dialog-close').click();await dialog.waitFor({state:'hidden'});
+  });
   await scenario('普通课堂记录全屏笔记只保留内容滚动',async(page,context,origin)=>{
     const long={...record,title:'完整课堂笔记与较长标题，用于验证全屏阅读的滚动边界',
       segments:Array.from({length:90},(_,i)=>({id:i+1,start:i*60,end:(i+1)*60,raw:'合成课堂原文。'.repeat(35),corrected:'合成课堂精修原文。'.repeat(35)})),
@@ -691,7 +724,7 @@ async function fixtures(route) {
     await page.setViewportSize({width:1440,height:650});await page.goto(origin+'/library');
     await page.locator('.library-open').first().waitFor();
     await page.evaluate(()=>scrollTo(0,300));
-    await page.locator('.library-open').first().click();await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('.library-open').first().click();await page.locator('#noteDialog[open]:not([data-loading])').waitFor();await atRest(page.locator('#noteDialog'));
     async function inspect(label){
       const proof=await page.evaluate(()=>{
         const range=el=>el.scrollHeight-el.clientHeight;
@@ -741,7 +774,7 @@ async function fixtures(route) {
     await page.setViewportSize({width:1440,height:900});await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));
     await page.locator('#workspaceRecent [data-recording="smoke-class"]').click();
     const frame=await (await page.locator('#workspaceNoteFrame').elementHandle()).contentFrame();
-    await frame.locator('#noteDialog[open]').waitFor();await page.locator('#workspaceNoteReturn').waitFor({state:'hidden'});
+    await frame.locator('#noteDialog[open]:not([data-loading])').waitFor();await page.locator('#workspaceNoteReturn').waitFor({state:'hidden'});
     async function noOuterScroll() {
       assert.equal(await page.locator('#workspaceNoteDialog h2').count(),0);
       assert.equal(await page.locator('#workspaceNoteReturn').isVisible(),false);
@@ -803,7 +836,7 @@ async function fixtures(route) {
       return route.fulfill({status:failSave?503:200,contentType:'application/json',body:JSON.stringify(failSave?{detail:'synthetic save unavailable'}:{summary:{summary:body.summary},session:{...record,ai_note_summary:{summary:body.summary}}})});
     });
     await page.goto(origin+'/workspace?category='+encodeURIComponent(record.category));await page.locator('#workspaceRecent [data-recording="smoke-class"]').click();
-    const reader=page.frameLocator('#workspaceNoteFrame'),outer=page.locator('#workspaceNoteDialog[open]');await reader.locator('#noteDialog[open]').waitFor();
+    const reader=page.frameLocator('#workspaceNoteFrame'),outer=page.locator('#workspaceNoteDialog[open]');await reader.locator('#noteDialog[open]:not([data-loading])').waitFor();
     await reader.locator('#toggleNoteSource').click();await reader.locator('#noteSummaryEditor').fill('# 未保存保护\n\n尚未成功保存的手动修改。');
     await reader.locator('#closeNoteDialog').click();await reader.locator('#toast').filter({hasText:'保存失败，请保留页面'}).waitFor();
     assert.equal(await outer.isVisible(),true);assert.equal(await reader.locator('#noteDialog').isVisible(),true);assert.match(await reader.locator('#noteSummaryEditor').inputValue(),/未保存保护/);
@@ -822,7 +855,7 @@ async function fixtures(route) {
       await route.fulfill({status:200,contentType:'application/json',body:'{"running":false,"status":"completed"}'});
     });
     await page.goto(origin+'/library?recording=smoke-class');
-    await page.locator('#noteDialog[open]').waitFor();
+    await page.locator('#noteDialog[open]:not([data-loading])').waitFor();
     finish();
     await page.locator('#toast').filter({hasText:'课后复习笔记已保存'}).waitFor();
     await page.waitForTimeout(350);

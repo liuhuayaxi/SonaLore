@@ -49,8 +49,30 @@ function recordRow(record, chat = false) {
     </span><span class="workspace-record-arrow" aria-hidden="true">${chat ? '提问 →' : '↗'}</span></span>
   </button>`;
 }
+// Most switches finish within a few frames. The previous course stays visible
+// but dimmed and inert until then; only a slow read shows the loading text.
+let switching = null;
+const switchedPanels = ['workspaceMeta', 'workspaceRecent', 'workspaceTimeline', 'workspaceQuestions'];
+function endSwitch() {
+  if (!switching) return;
+  clearTimeout(switching);
+  switching = null;
+  for (const id of switchedPanels) $(id).classList.remove('is-refreshing');
+}
+function beginSwitch() {
+  endSwitch();
+  switching = setTimeout(() => { endSwitch(); render(); }, 320);
+  for (const id of switchedPanels) $(id).classList.add('is-refreshing');
+}
 function render() {
   $('workspaceTitle').textContent = category || '全部课程';
+  $('microphoneSource').href = '/?' + query({});
+  $('uploadSource').href = '/?' + query({source:'upload'});
+  for (const button of $('workspaceCourseList').children) {
+    if (button.dataset.course === category) button.setAttribute('aria-current', 'true');
+    else button.removeAttribute('aria-current');
+  }
+  if (switching) return;
   const lessons = records.filter(record => !category || record.category === category).sort((a,b) => String(b.recorded_at || b.started_at || '').localeCompare(String(a.recorded_at || a.started_at || '')));
   const ids = new Set(lessons.map(record => record.id));
   const related = tasks.filter(task => !category || task.category === category || ids.has(recordingId(task)));
@@ -59,10 +81,6 @@ function render() {
   if (tasksLoaded) metrics.push([pending.length, '项待处理']);
   if (recordsLoaded) {
     replace('workspaceMeta', metrics.map(([count, label]) => `<span><strong>${esc(String(count))}</strong> ${label}</span>`).join(' '));
-  }
-  for (const button of $('workspaceCourseList').children) {
-    if (button.dataset.course === category) button.setAttribute('aria-current', 'true');
-    else button.removeAttribute('aria-current');
   }
   replace('workspaceRecent', lessons.slice(0,5).map(record => recordRow(record)).join('') || '<p class="workspace-empty">暂无课堂记录</p>');
   const shown = (pending.length ? pending : related.filter(task => task.status === 'completed')).slice(0, pending.length ? 4 : 3);
@@ -77,8 +95,6 @@ function render() {
     replace('workspaceRecent', '<p class="workspace-empty">正在读取…</p>');
     replace('workspaceQuestions', '<p class="workspace-empty">正在读取…</p>');
   }
-  $('microphoneSource').href = '/?' + query({});
-  $('uploadSource').href = '/?' + query({source:'upload'});
 }
 function tab(name, recording, {preserveFrame = false, view = 'files'} = {}) {
   if (name === 'notes') name = 'records'; // Keep bookmarked classroom notes in the combined library.
@@ -109,7 +125,9 @@ function tab(name, recording, {preserveFrame = false, view = 'files'} = {}) {
 function setFrameSource(frame, source) {
   if (frame.dataset.requestedSource === source) return;
   frame.dataset.requestedSource = source;
-  frame.src = source;
+  if (!globalThis.sonaMotion) { frame.src = source; return; }
+  sonaMotion.frameLoading(frame);
+  sonaMotion.afterPaint(() => { if (frame.dataset.requestedSource === source) frame.src = source; });
 }
 let noteReturn = null;
 let noteReaderObserver = null;
@@ -125,10 +143,17 @@ function openClassroomNote(recording, opener) {
   const title = records.find(record => record.id === recording)?.title || '课堂笔记';
   frame.title = title;
   $('workspaceNoteReturn').hidden = false;
-  frame.src = '/library?' + query({embedded:'1', note_reader:'1', recording});
+  const source = '/library?' + query({embedded:'1', note_reader:'1', recording});
+  const start = () => { if (dialog.open && noteReturn?.recording === recording) frame.src = source; };
+  globalThis.sonaMotion?.frameLoading(frame, {reader: title, until: page => {
+    const reader = page.getElementById('noteDialog');
+    return reader?.open && !reader.dataset.loading;
+  }});
   document.body.classList.add('workspace-note-open');
   document.documentElement.classList.add('workspace-note-open');
   dialog.showModal();
+  const settle = () => document.documentElement.classList.toggle('workspace-note-settled', dialog.open);
+  if (globalThis.sonaMotion) { sonaMotion.afterPaint(start); sonaMotion.afterMotion(dialog, settle); } else { start(); settle(); }
 }
 function requestNoteClose() {
   const frame = $('workspaceNoteFrame');
@@ -167,8 +192,9 @@ $('workspaceNoteDialog').addEventListener('close', () => {
   noteReaderObserver?.disconnect();
   noteReaderObserver = null;
   document.body.classList.remove('workspace-note-open');
-  document.documentElement.classList.remove('workspace-note-open');
-  $('workspaceNoteFrame').src = 'about:blank';
+  document.documentElement.classList.remove('workspace-note-open', 'workspace-note-settled');
+  const blank = () => { if (!$('workspaceNoteDialog').open) $('workspaceNoteFrame').src = 'about:blank'; };
+  if (globalThis.sonaMotion) globalThis.sonaMotion.afterMotion($('workspaceNoteDialog'), blank); else blank();
   const back = noteReturn;
   const chat = noteChatTarget;
   noteReturn = null;
@@ -176,8 +202,8 @@ $('workspaceNoteDialog').addEventListener('close', () => {
   if (!back) return;
   // The workspace remains mounted; a poll may have replaced the original row.
   const opener = back.opener?.isConnected ? back.opener : [...document.querySelectorAll('#workspaceRecent [data-recording]')].find(button => button.dataset.recording === back.recording);
-  opener?.focus({preventScroll:true});
   window.scrollTo(back.x, back.y);
+  opener?.focus({preventScroll:true});
   // Removing the fullscreen document lock and the native dialog's focus
   // restoration settle during layout; restore again after that layout.
   if (!chat) requestAnimationFrame(() => {
@@ -208,10 +234,7 @@ function timeline() {
   // Keep the task center mounted while the drawer is closed so filters,
   // search text, and the user's scroll position survive a reopen. A changed
   // course is a new context and may intentionally reload the frame.
-  if (frame.dataset.requestedSource !== source) {
-    frame.dataset.requestedSource = source;
-    frame.src = source;
-  }
+  setFrameSource(frame, source);
   $('timelineDialog').showModal();
 }
 function beginRequest() {
@@ -265,6 +288,9 @@ async function load() {
       cachedJson('/api/tasks?' + new URLSearchParams({category:request.category}), {signal:request.controller.signal}),
     ]);
     if (activeRequest !== request) return;
+    // Only a first read or a course switch animates; polling stays still.
+    const arriving = switching || !recordsLoaded;
+    endSwitch();
     if (result[0].status === 'fulfilled') {
       const data = result[0].value;
       records = data.records;
@@ -279,6 +305,7 @@ async function load() {
     }
     if (result[1].status === 'fulfilled') { tasks = result[1].value.tasks || []; tasksLoaded = true; }
     render();
+    if (arriving) for (const id of ['workspaceRecent', 'workspaceTimeline', 'workspaceQuestions']) globalThis.sonaMotion?.enter($(id));
     const failures = result.map((value, index) => value.status === 'rejected' ? (index ? '任务' : '课堂记录') : '').filter(Boolean);
     $('workspaceError').hidden = !failures.length;
     $('workspaceError').textContent = failures.length ? `${failures.join('、')}读取失败，正在重试。` : '';
@@ -339,7 +366,7 @@ function changeCourse(nextCategory, {preserveFrame = false} = {}) {
   recordTotal = noteTotal = 0; nextOffset = null;
   $('workspaceError').hidden = true;
   try { localStorage.setItem('sonalore-last-course-v1',category); } catch { /* optional preference */ }
-  render(); tab(currentTab, undefined, {preserveFrame, view:materialView}); void load();
+  beginSwitch(); render(); tab(currentTab, undefined, {preserveFrame, view:materialView}); void load();
 }
 $('workspaceCourse').addEventListener('change', () => changeCourse($('workspaceCourse').value));
 $('workspaceFrame').addEventListener('load', () => {

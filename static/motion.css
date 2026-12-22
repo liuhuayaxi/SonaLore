@@ -1,0 +1,272 @@
+/* One place for timing, transitions and entrances. Loaded last on every page.
+   Rules here only touch transform, scale, translate, opacity and colors (plus
+   the height of an opening disclosure), so they stay on the compositor. */
+:root {
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-spring: cubic-bezier(.34, 1.36, .64, 1);
+  --motion-press: .05s;
+  --motion-fast: .14s;
+  --motion-normal: .24s;
+  --motion-enter: .36s;
+  --motion-exit: .18s;
+  --skeleton: color-mix(in srgb, var(--ink) 10%, transparent);
+  interpolate-size: allow-keywords;
+}
+
+@keyframes surface-rise { from { opacity: 0; translate: 0 10px; } }
+@keyframes surface-fade { from { opacity: 0; } }
+@keyframes toc-slide { from { opacity: 0; translate: -10px 0; } }
+@keyframes toast-pop { from { opacity: 0; translate: 0 14px; scale: .96; } }
+@keyframes skeleton-in { from { opacity: 0; } }
+@keyframes skeleton-breathe { 50% { opacity: .45; } }
+@keyframes page-leave { to { opacity: 0; } }
+@keyframes page-arrive { from { opacity: 0; transform: translateY(12px); } }
+
+/* A closing dialog no longer matches :modal; keep its box where it was. */
+:where(dialog) { position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); }
+
+/* Layout written for [open] must also hold while the dialog fades out. */
+:is(.ui-dialog, .settings-dialog, .pdf-ai-dialog, .push-dialog, .timeline-drawer) { flex-direction: column; }
+.note-dialog { grid-template-rows: auto minmax(0, 1fr); }
+.note-versions-dialog { grid-template-rows: auto minmax(0, 1fr) auto; }
+
+/* ---- Selected state: a pill that can travel between tabs (see motion.js) ---- */
+/* The group is the stacking context, not the tab: a pill in flight has to pass
+   under its neighbours' labels. Tabs therefore never scale when pressed. */
+.app-nav, .workspace-tabs, .task-tabs, .view-tabs, .material-views, .ai-settings-tabs, .provider-switcher,
+.course-nav, .settings-navigation { isolation: isolate; }
+.app-nav a, .workspace-tabs button, .task-tabs button, .view-tab, .material-views button,
+.ai-settings-tabs button, .provider-tab, .course-nav button { position: relative; }
+.app-nav:not(:has([data-nav-pending])) a[aria-current="page"], .app-nav a[data-nav-pending],
+.workspace-tabs button[aria-current="page"], .task-tabs button[aria-current="page"], .view-tab.active,
+.material-views button[aria-current], #settingsDialog .ai-settings-tabs button.active,
+.course-nav button:is(.selected, [aria-current="true"]), .provider-tab.active,
+.settings-navigation button[aria-current] {
+  --pill: var(--brand-soft);
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+.task-tabs button[aria-current="page"], .files-layout .course-nav button.selected { --pill: var(--card); --pill-elevation: var(--pill-shadow); }
+.workspace-course-sidebar button:is([aria-current]) { background: transparent; }
+.app-nav:has([data-nav-pending]) a[aria-current="page"]:not([data-nav-pending]) { background: transparent; color: var(--muted); }
+.app-nav a[data-nav-pending] { color: var(--brand-strong); }
+.app-nav:not(:has([data-nav-pending])) a[aria-current="page"]::before, .app-nav a[data-nav-pending]::before,
+.workspace-tabs button[aria-current="page"]::before, .task-tabs button[aria-current="page"]::before, .view-tab.active::before,
+.material-views button[aria-current]::before, #settingsDialog .ai-settings-tabs button.active::before,
+.course-nav button:is(.selected, [aria-current="true"])::before, .provider-tab.active::before,
+.settings-navigation button[aria-current]::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--pill);
+  box-shadow: var(--pill-elevation, none);
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.settings-navigation button[aria-current]::before, .side-rail-tab.active::after { transform-origin: 0 0; }
+/* Translucent, because the pill is drawn above the header while pages change. */
+.app-nav:not(:has([data-nav-pending])) a[aria-current="page"]::before, .app-nav a[data-nav-pending]::before {
+  background: color-mix(in srgb, var(--brand) 13%, transparent);
+}
+
+/* ---- Frames and readers show their shape before their content ---- */
+.frame-shell { position: relative; }
+.frame-shell:has(> iframe[hidden]) { display: none; }
+.workspace-frame-shell { border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); overflow: hidden; }
+#workspaceFrame { border: 0; border-radius: 0; }
+.frame-skeleton { position: absolute; inset: 0; z-index: 1; display: grid; align-content: start; gap: 16px; padding: 28px; background: var(--card); overflow: hidden; pointer-events: none; opacity: 0; visibility: hidden; }
+.frame-skeleton i { display: block; height: 92px; border-radius: 13px; background: var(--skeleton); }
+.frame-skeleton i:nth-child(1) { width: 32%; height: 30px; }
+.frame-skeleton i:nth-child(2) { height: 40px; border-radius: 999px; }
+[data-frame-loading] > .frame-skeleton { opacity: 1; visibility: visible; }
+/* Same geometry as the reader inside, so its text lands on these lines. */
+.reader-skeleton { grid-template: auto minmax(0, 1fr) / minmax(260px, .72fr) minmax(0, 1.28fr); align-content: stretch; gap: 0 1px; padding: 0; background: var(--card); }
+.reader-skeleton b { grid-column: 1 / -1; display: grid; align-content: start; height: 74px; margin: 8px 8px 0; padding: 10px 16px; border: 1px solid var(--line); border-radius: var(--bar-radius); background: var(--glass-tint); font-size: 16px; line-height: 1.4; }
+.reader-skeleton i, .reader-skeleton i:nth-child(n) { width: auto; height: auto; margin: 28px 32px; border-radius: 6px; background: repeating-linear-gradient(var(--skeleton) 0 14px, transparent 14px 40px); -webkit-mask: linear-gradient(#000, transparent 85%); mask: linear-gradient(#000, transparent 85%); }
+.note-dialog[data-loading] .note-dialog-columns > section { position: relative; }
+.note-dialog[data-loading] .note-dialog-columns > section > * { visibility: hidden; }
+.note-dialog[data-loading] .note-dialog-columns > section::after {
+  content: "";
+  position: absolute;
+  inset: 28px 32px;
+  background: repeating-linear-gradient(var(--skeleton) 0 14px, transparent 14px 40px);
+  -webkit-mask: linear-gradient(#000, transparent 85%);
+  mask: linear-gradient(#000, transparent 85%);
+  border-radius: 6px;
+}
+.is-refreshing { pointer-events: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* ---- Press: answers on the frame the button goes down, springs back ---- */
+  :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .record-button,
+    .main-settings-button, .app-nav a, .theme-toggle, .header-settings, .header-search, .view-tab, .side-rail-tab,
+    .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button, .task-tabs button, .course-nav button,
+    .material-views button, .provider-tab, .pv-controls button, .pv-system, .calendar-day, .workspace-text-action,
+    .library-card-actions button, .library-more > summary, .workspace-source a, .workspace-record-paper) {
+    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease,
+      border-color var(--motion-fast) ease, opacity var(--motion-fast) ease,
+      box-shadow var(--motion-normal) var(--ease-out), translate var(--motion-normal) var(--ease-out),
+      scale .32s var(--ease-spring);
+  }
+  :is(.ui-button, .mini-button, .secondary-button, .end-button, .ghost-button, .main-settings-button,
+    .theme-toggle, .header-settings, .header-search, .pv-controls button, .pv-system, .calendar-day,
+    .library-card-actions button, .library-more > summary):active:not(:disabled, [aria-disabled="true"]) {
+    scale: .955;
+    transition-duration: var(--motion-press);
+  }
+  :is(.app-nav a, .view-tab, .side-rail-tab, .ai-settings-tabs button, .settings-navigation button, .workspace-tabs button,
+    .task-tabs button, .course-nav button, .material-views button, .provider-tab):active:not(:disabled) {
+    background-color: color-mix(in srgb, var(--brand) 16%, transparent);
+    transition-duration: var(--motion-press);
+  }
+  summary { transition: opacity .16s ease; }
+  summary:active { opacity: .55; transition-duration: var(--motion-press); }
+  :is(.record-button, .workspace-source a):active:not(:disabled),
+  .workspace-record:active .workspace-record-paper {
+    scale: .985;
+    transition-duration: var(--motion-press);
+  }
+
+  /* ---- Entrances inside a page ---- */
+  html:not(.page-arriving) :is(.workspace-heading, .page-heading, .control-heading) {
+    animation: surface-rise var(--motion-enter) var(--ease-out);
+  }
+  :is(#workspaceOverview, #workspaceReview):not([hidden]),
+  :is(#transcriptView, #libraryView, #summaryView, .side-rail-panel, [data-settings-page], [data-ai-section]):not(.hidden),
+  [id^="material-"]:not([hidden]) {
+    animation: surface-rise var(--motion-enter) var(--ease-out);
+  }
+  /* The placeholder dissolves over the finished page; there is no empty frame. */
+  .frame-skeleton { transition: opacity .24s ease, visibility .24s; }
+  [data-frame-loading] > .frame-skeleton { transition: none; }
+  [data-frame-loading] > .frame-skeleton i, .note-dialog[data-loading] .note-dialog-columns > section::after { animation: skeleton-breathe 1.4s ease-in-out infinite; }
+  .note-dialog:not([data-loading]) .note-dialog-columns > section > :is(.note-transcript, .reader-layout) { animation: surface-fade .26s ease; }
+  .note-toc:not(.hidden) { animation: toc-slide var(--motion-normal) var(--ease-out); }
+  .task-toast:not([hidden]) { animation: toast-pop var(--motion-enter) var(--ease-spring); }
+  .toast { transition: opacity var(--motion-normal) ease, transform .36s var(--ease-spring); }
+  .toggle::after { transition: transform var(--motion-normal) var(--ease-spring); }
+  .workspace-record-arrow { transition: translate var(--motion-normal) var(--ease-out), color var(--motion-fast) ease; }
+  .workspace-record:is(:hover, :focus-visible) .workspace-record-arrow { translate: 3px 0; color: var(--green); }
+  .theme-toggle [data-theme-icon] { transition: rotate .4s var(--ease-spring); }
+  .theme-toggle[data-theme="sepia"] [data-theme-icon] { rotate: -35deg; }
+  .theme-toggle[data-theme="dark"] [data-theme-icon] { rotate: 12deg; }
+  /* Dim gradually, but hand over to the new rows at once. */
+  .is-refreshing { opacity: .4; transition: opacity .2s ease; }
+  progress::-webkit-progress-value { transition: inline-size .4s var(--ease-out); }
+
+  /* ---- Dialogs and drawers rise in and leave the same way ----
+     Closing stays instant for scripts: the element only lingers visually. */
+  :is(.ui-dialog, .settings-dialog, .settings-bridge-dialog, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer,
+    .note-dialog, .workspace-note-dialog) {
+    --from: 0 16px;
+    opacity: 0;
+    translate: var(--from);
+    scale: .975;
+    transition: opacity var(--motion-exit) ease, translate var(--motion-exit) ease-in, scale var(--motion-exit) ease-in,
+      overlay var(--motion-exit) allow-discrete, display var(--motion-exit) allow-discrete;
+  }
+  :is(.ui-dialog, .settings-dialog, .settings-bridge-dialog, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer,
+    .note-dialog, .workspace-note-dialog)[open] {
+    opacity: 1;
+    translate: none;
+    scale: none;
+    transition-duration: .2s, var(--motion-enter), var(--motion-enter), var(--motion-enter), var(--motion-enter);
+    transition-timing-function: ease-out, var(--ease-out), var(--ease-out), ease, ease;
+  }
+  .timeline-drawer { --from: 40px 0; scale: 1; }
+  :is(.note-dialog, .workspace-note-dialog) { --from: 0 28px; scale: 1; }
+  @starting-style {
+    :is(.ui-dialog, .settings-dialog, .settings-bridge-dialog, .push-dialog, .batch-dialog, .pdf-ai-dialog, .timeline-drawer,
+      .note-dialog, .workspace-note-dialog)[open] { opacity: 0; translate: var(--from); scale: .975; }
+    :is(.timeline-drawer, .note-dialog, .workspace-note-dialog)[open] { scale: 1; }
+  }
+  dialog:not([open]) { pointer-events: none; }
+  dialog::backdrop {
+    opacity: 0;
+    transition: opacity var(--motion-exit) ease, overlay var(--motion-exit) allow-discrete, display var(--motion-exit) allow-discrete;
+  }
+  dialog[open]::backdrop { opacity: 1; transition-duration: var(--motion-normal); }
+  @starting-style { dialog[open]::backdrop { opacity: 0; } }
+
+  /* Inside a host dialog the host moves. The guest stays painted until the host
+     has left, otherwise it would vanish first and leave an empty sheet. */
+  html.settings-embedded #settingsDialog, html.note-reader-mode .note-dialog {
+    opacity: 1;
+    translate: none;
+    scale: none;
+    transition: overlay .3s allow-discrete, display .3s allow-discrete;
+  }
+  html.settings-embedded #settingsDialog::backdrop, html.note-reader-mode .note-dialog::backdrop { opacity: 1; transition: none; }
+
+  /* ---- Disclosures unfold instead of jumping ---- */
+  details:not(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)::details-content {
+    height: 0;
+    opacity: 0;
+    overflow: clip;
+    overflow-clip-margin: 6px;
+    transition: height var(--motion-normal) var(--ease-out), opacity .16s ease,
+      content-visibility var(--motion-normal) allow-discrete;
+  }
+  details:not(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)[open]::details-content {
+    height: auto;
+    opacity: 1;
+    /* Content is real from the first frame; only leaving is held back. */
+    transition-duration: .32s, .26s, 0s;
+  }
+  .provider-settings > summary::before, .settings-advanced > summary::before { transition: transform var(--motion-normal) var(--ease-out); }
+
+  /* ---- Small menus grow from their button ---- */
+  :is(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)::details-content {
+    transition: content-visibility .14s allow-discrete;
+  }
+  :is(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)[open]::details-content { transition-duration: 0s; }
+  :is(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more) > :not(summary) {
+    transform-origin: 100% 0;
+    opacity: 0;
+    scale: .94;
+    translate: 0 -6px;
+    transition: opacity .14s ease, scale .14s ease, translate .14s ease;
+  }
+  .library-more.opens-up > :not(summary) { transform-origin: 100% 100%; translate: 0 6px; }
+  :is(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)[open] > :not(summary) {
+    opacity: 1;
+    scale: none;
+    translate: none;
+    transition-duration: .16s, .26s, .26s;
+    transition-timing-function: ease-out, var(--ease-spring), var(--ease-out);
+  }
+  @starting-style {
+    :is(.library-more, .compact-actions, .pending-more-menu, .panel-more-actions, .ykt-more)[open] > :not(summary) { opacity: 0; scale: .94; translate: 0 -6px; }
+    .library-more.opens-up[open] > :not(summary) { translate: 0 6px; }
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  :is(.file-card, .library-card) {
+    transition: translate var(--motion-normal) var(--ease-out), box-shadow var(--motion-normal) var(--ease-out),
+      border-color var(--motion-fast) ease;
+  }
+  :is(.file-card, .library-card):hover, .workspace-recent-section .workspace-record:hover .workspace-record-paper {
+    translate: 0 -2px;
+    border-color: var(--green-line);
+    box-shadow: var(--elevation-2);
+  }
+}
+
+/* ---- From page to page: the header stays, the pill slides, content follows ----
+   Pages opt in inline, before their first script: when the rule arrives with a
+   stylesheet, a busy browser can decide first and drop the transition. */
+@media (prefers-reduced-motion: no-preference) {
+  .app-header { view-transition-name: app-header; }
+  .app-nav:not(:has([data-nav-pending])) a[aria-current="page"]::before, .app-nav a[data-nav-pending]::before { view-transition-name: nav-current; }
+  /* Clicks made while the next page fades in belong to that page. */
+  ::view-transition { pointer-events: none; }
+  ::view-transition-old(root) { animation: page-leave .1s ease both; mix-blend-mode: normal; }
+  ::view-transition-new(root) { animation: page-arrive .32s var(--ease-out) .06s both; mix-blend-mode: normal; }
+  ::view-transition-group(app-header), ::view-transition-group(nav-current) { animation-duration: .34s; animation-timing-function: var(--ease-out); }
+  html.theme-spreading .app-header, html.theme-spreading .app-nav a::before { view-transition-name: none !important; }
+  html.theme-spreading::view-transition-old(root), html.theme-spreading::view-transition-new(root) { animation: none; }
+}

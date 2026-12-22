@@ -294,7 +294,7 @@ if (pluginsPanel) {
   const controller = createProviderPlugins(pluginsPanel);
   let visible = false;
   function onViewChange() {
-    const shown = pluginsPanel.getClientRects().length > 0;
+    const shown = pluginsPanel.getClientRects().length > 0 && pluginsPanel.closest?.('dialog')?.open !== false;
     if (shown && !visible) controller.load();
     visible = shown;
   }

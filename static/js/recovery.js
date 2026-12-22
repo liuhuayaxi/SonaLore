@@ -128,7 +128,7 @@ if (panel) {
   const refresh = recoveryPanel(panel);
   let visible = false;
   function onViewChange() {
-    const shown = panel.getClientRects().length > 0;
+    const shown = panel.getClientRects().length > 0 && panel.closest?.('dialog')?.open !== false;
     if (shown && !visible) refresh();
     visible = shown;
   }

@@ -10,7 +10,7 @@ function closeSettingsBridge() {
   const returnTarget = opener;
   opener = null;
   dialog.close();
-  dialog.remove();
+  if (globalThis.sonaMotion) globalThis.sonaMotion.afterMotion(dialog, () => dialog.remove()); else dialog.remove();
   returnTarget?.focus?.({preventScroll: true});
 }
 
@@ -28,11 +28,11 @@ function openSettingsBridge(event) {
   loading.textContent = '正在打开设置…';
   const frame = document.createElement('iframe');
   frame.title = '全部设置';
-  frame.src = SETTINGS_URL;
   frame.style.visibility = 'hidden';
   dialog.append(loading, frame);
   document.body.append(dialog);
   bridgeDialog = dialog;
+  dialog.revealFrame = globalThis.sonaMotion?.frameLoading(frame, {until: () => false});
 
   dialog.addEventListener('cancel', closeSettingsBridge, {once: true});
   dialog.addEventListener('close', () => {
@@ -42,6 +42,8 @@ function openSettingsBridge(event) {
     if (event.target === dialog) closeSettingsBridge();
   });
   dialog.showModal();
+  const start = () => { frame.src = SETTINGS_URL; };
+  if (globalThis.sonaMotion) globalThis.sonaMotion.afterPaint(start); else start();
 }
 
 window.addEventListener('message', event => {
@@ -50,6 +52,7 @@ window.addEventListener('message', event => {
   if (event.source !== frame?.contentWindow) return;
   if (event.data?.type === 'sonalore:settings-ready') {
     frame.style.visibility = 'visible';
+    bridgeDialog.revealFrame?.();
     const loading = bridgeDialog.querySelector('.settings-bridge-loading');
     if (loading) loading.hidden = true;
     return;

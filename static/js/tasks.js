@@ -323,7 +323,11 @@ function render() {
   selectionControls();
 }
 function applyFilters() { state.selected.clear(); render(); }
-function setFilter(filter) { state.filter = filter; applyFilters(); }
+function setFilter(filter) {
+  const changed = state.filter !== filter;
+  state.filter = filter; applyFilters();
+  if (changed) globalThis.sonaMotion?.enter($('taskList').querySelector('.task-list-section') || $('taskList'));
+}
 async function load() {
   if (state.busy) return;
   if (state.loading) { state.reloadRequested = true; return; }
@@ -353,6 +357,7 @@ async function load() {
     if ([...$('categoryFilter').options].some(option => option.value === categoryValue)) $('categoryFilter').value = categoryValue;
     const signature = JSON.stringify(data);
     if (signature !== lastPayload) { render(); lastPayload = signature; }
+    if (!hadReady) globalThis.sonaMotion?.enter($('taskList').querySelector('.task-list-section') || $('taskList'));
     refreshAsrResources();
     notice('loadError', ''); notice('sourceWarning', [...(data.warnings || []), courseWarning].filter(Boolean).join('\n'));
     $('lastUpdated').textContent = `已同步 ${new Date().toLocaleTimeString('zh-CN')} · ${state.counts.active ? '每 3 秒自动更新' : '空闲时每分钟校验，返回页面立即更新'}`;
