@@ -1,2 +1,2 @@
-# Reproducible CPython 3.12 / Apple Silicon runtime.
+# Reproducible CPython 3.14 / Apple Silicon runtime.
 -r requirements.lock

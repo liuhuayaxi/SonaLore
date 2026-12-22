@@ -131,7 +131,7 @@ sonalore start
 
 首次启动完成后，运行 `sonalore prepare` 下载本地转写模型。模型放在数据目录的 `models/` 下。用 `sonalore status` 查看服务状态，更新或卸载前先运行 `sonalore stop`。用 `sonalore data` 查看数据目录。macOS 默认使用 `~/Library/Application Support/SonaLore`，Windows 默认使用 `%LOCALAPPDATA%\SonaLore`。课程文件在其中的 `library/`，配置与数据库在 `private/`。原有源码安装的资料请先导出 ZIP，按[换机与恢复](docs/portable-recovery.md)导入。不要删除原目录。
 
-也可以在检出的 Git 仓库中用 Python 3.12 执行 `python packaging/build.py`，从当前提交生成两平台 ZIP 和 SHA-256 清单，输出到 `output/packages/`。解压到可写位置，安装 uv 和 Node.js 22.13+，用根目录的 **Start SonaLore** 和 **Stop SonaLore** 启停。首次启动完成后双击 **Prepare SonaLore** 下载本地模型。请保留整个解压目录。这些入口与包管理器使用相同的数据目录，支持通过 `SONALORE_DATA_DIR` 指定其他位置。ZIP 不含个人资料、Python 环境或模型。
+也可以在检出的 Git 仓库中用 Python 3.14 执行 `python packaging/build.py`，从当前提交生成两平台 ZIP 和 SHA-256 清单，输出到 `output/packages/`。解压到可写位置，安装 uv 和 Node.js 22.13+，用根目录的 **Start SonaLore** 和 **Stop SonaLore** 启停。首次启动完成后双击 **Prepare SonaLore** 下载本地模型。请保留整个解压目录。这些入口与包管理器使用相同的数据目录，支持通过 `SONALORE_DATA_DIR` 指定其他位置。ZIP 不含个人资料、Python 环境或模型。
 
 ### 直接从源码启动
 
@@ -180,7 +180,7 @@ cd SonaLore
 .\start_sonalore.bat
 ```
 
-也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.12 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat` 或 `powershell -ExecutionPolicy Bypass -File .\stop_sonalore.ps1`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。如果需要将配置、录音和私有状态指向独立目录（如隔离验收或多环境并行），可在启动和停止前设置 `$env:SONALORE_DATA_DIR = "D:\path\to\data"`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
+也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.14 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat` 或 `powershell -ExecutionPolicy Bypass -File .\stop_sonalore.ps1`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。如果需要将配置、录音和私有状态指向独立目录（如隔离验收或多环境并行），可在启动和停止前设置 `$env:SONALORE_DATA_DIR = "D:\path\to\data"`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
 
 Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接口不可用，MinerU 4 文档识别还没有经过验证，也没有 macOS 的待机省电模式。
 
