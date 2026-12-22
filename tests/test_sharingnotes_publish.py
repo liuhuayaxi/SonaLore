@@ -73,6 +73,30 @@ class Harness(unittest.TestCase):
 
 
 class IncrementalPublishTests(Harness):
+    def test_export_isolates_display_math_from_setext_headings_without_editing_source(self):
+        for start, operator, end in [('$$', '=', '$$'), (r'\[', ' - ', r'\]')]:
+            with self.subTest(start=start):
+                formula = f'{start}\nD\n{operator}\nE\n{end}'
+                tail = '正文 $x$。[课堂](#source-1)\n\n### 折射率椭球\n\n$$x^2=1$$'
+                raw = f'分量形式为\n{formula}\n{tail}'
+                value = session()
+                value['ai_note_summary']['summary'] = raw
+                exported = export_note(value)['note']
+                self.assertEqual(exported['markdown'], f'分量形式为\n\n{formula}\n{tail}')
+                self.assertEqual(value['ai_note_summary']['summary'], raw)
+                value['ai_note_summary']['summary'] = exported['markdown']
+                self.assertEqual(export_note(value)['note']['version'], exported['version'])
+
+    def test_export_keeps_code_headings_and_regular_equations_verbatim(self):
+        example = '示例\n$$\na\n=\nb\n$$'
+        for raw in [f'```md\n{example}\n```', f'~~~~\n{example}\n~~~~', f'`{example}`',
+                    '标题\n===\n正文\n$$\na=b\n$$', '开头\n$$\na\n=\nb',
+                    '标题\n---\n\n$$\na\n=\nb\n$$', '正文\n\n' + example[3:]]:
+            with self.subTest(raw=raw):
+                value = session()
+                value['ai_note_summary']['summary'] = raw
+                self.assertEqual(export_note(value)['note']['markdown'], raw)
+
     def test_first_publish_uploads_image_then_switches_the_note(self):
         result = self.publish()
         self.assertEqual(result['status'], 'accepted')

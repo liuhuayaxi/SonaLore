@@ -1,9 +1,9 @@
 """Sharing Notes note export, ported from sharingnotes ``scripts/export_courses.py``.
 
-Ported byte-for-byte (cleaning, transcript cipher, ID/version rules) so a note
-published through the incremental API equals the one the full static export
-writes. Contract: sharingnotes-code ``contract/README.md``. Images are read from
-the recording folder instead of the loopback HTTP API.
+Uses the static export's cleaning, transcript cipher and ID/version rules. We
+also separate ambiguous display math for the reader before computing versions.
+Contract: sharingnotes-code ``contract/README.md``. Images are read from the
+recording folder instead of the loopback HTTP API.
 """
 import base64
 import hashlib
@@ -12,6 +12,8 @@ import re
 import struct
 import zlib
 from pathlib import Path
+
+from .markdown_math import markdown_math_tokens
 
 NOTE_IMAGE = re.compile(r'!\[([^\]]*)\]\(([^\n)]*)\)')
 _PATH_PLACEHOLDER = '〔本机路径未公开〕'
@@ -150,6 +152,35 @@ def unlink_unresolved_citations(markdown, source_ids):
     ids = {str(i) for i in source_ids}
     return SOURCE_LINK.sub(lambda m: m.group(0) if m.group(2) in ids else m.group(1), markdown)
 
+
+_SETEXT_UNDERLINE = re.compile(r'^ {0,3}(?:=+|-+)[ \t]*\r?$', re.M)
+
+
+def _separate_display_math(markdown: str) -> str:
+    """Keep Marked's Setext heading rule from splitting a display formula.
+
+    The shared reader lexes blocks before protecting math. When prose runs
+    straight into a matrix with '=' on a line by itself, the opening $$ is
+    consumed as heading text and every subsequent delimiter can be reversed.
+    """
+    if not _SETEXT_UNDERLINE.search(markdown):
+        return markdown
+    parts, cursor = [], 0
+    for match, _ in markdown_math_tokens(markdown):
+        formula = match.group('math')
+        if not formula or not formula.startswith(('$$', r'\[')) or not _SETEXT_UNDERLINE.search(formula):
+            continue
+        start = markdown.rfind('\n', 0, match.start()) + 1
+        if not start or markdown[start:match.start()].strip():
+            continue
+        previous = markdown[markdown.rfind('\n', 0, start - 1) + 1:start]
+        if previous.strip():
+            parts.extend((markdown[cursor:start], '\r\n' if previous.endswith('\r\n') else '\n'))
+            cursor = start
+    parts.append(markdown[cursor:])
+    return ''.join(parts)
+
+
 def public_note(session, published_images=None, images=None):
     note = session.get('ai_note_summary') or {}
     if session.get('status') != 'completed' or not str(note.get('summary') or '').strip(): return None
@@ -157,6 +188,7 @@ def public_note(session, published_images=None, images=None):
     ident = hashlib.sha256((course + ':' + str(session['id'])).encode()).hexdigest()[:20]
     sources = source_texts(session, note)
     markdown = unlink_unresolved_citations(clean_text(note['summary'], published_images), [s['id'] for s in sources])
+    markdown = _separate_display_math(markdown)
     chapter = clean_text(session.get('chapter')) if isinstance(session.get('chapter'), str) else ''
     declared = session.get('chapters') if isinstance(session.get('chapters'), list) else []
     chapters = list(dict.fromkeys(clean_text(value) for value in declared if isinstance(value, str) and clean_text(value)))

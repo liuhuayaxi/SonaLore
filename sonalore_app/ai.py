@@ -29,6 +29,7 @@ from .context_budget import (
     normalize_context_window,
     truncate_tail_to_tokens,
 )
+from .markdown_math import markdown_math_tokens
 from .settings import (
     AI_SPEECH_CLEANUP_RULES,
     DEFAULT_NOTE_ABSTRACT_PROMPT,
@@ -335,18 +336,6 @@ def parse_json_object(text: str) -> dict[str, Any]:
     return value
 
 
-_MATH_MARKDOWN_TOKEN_RE = re.compile(
-    # Protect code blocks, including common list/blockquote containers.
-    r"(?P<fence>^[ \t>]*(?:(?:[-+*]|\d+[.)])[ \t]+)?(?P<marker>`{3,}|~{3,})[^\n]*(?:\n|$))"
-    r"|(?P<indent>^(?: {0,3}>[ \t]?)*(?: {4,}|\t)[^\n]*(?:\n|$))"
-    r"|(?P<html><!--[\s\S]*?(?:-->|$)|<(?:pre|code|script|style|textarea)\b[^>]*>[\s\S]*?(?:</(?:pre|code|script|style|textarea)\s*>|$)|<[^>\n]+>)"
-    r"|(?P<math>\$\$[\s\S]*?\$\$|\$(?:\\.|[^$\n])+\$|\\\([\s\S]*?\\\)|\\\[[\s\S]*?\\\])"
-    r"|(?P<escape>\\.)|(?P<ticks>`+)"
-    r"|(?P<bold>\*\*(?P<bold_text>[^*\n]+?)\*\*)",
-    re.M | re.I,
-)
-
-
 def _canonical_math_expression(value: str) -> str:
     text = str(value).strip()
     subscripts = str.maketrans("₀₁₂₃₄₅₆₇₈₉", "0123456789")
@@ -394,24 +383,13 @@ def normalize_markdown_math(markdown: str) -> str:
     source = str(markdown or "")
     pieces: list[str] = []
     cursor = 0
-    while match := _MATH_MARKDOWN_TOKEN_RE.search(source, cursor):
+    for match, end in markdown_math_tokens(source):
         pieces.append(source[cursor:match.start()])
-        end = match.end()
         value = ""
-        if marker := match.group("marker"):
-            closing = re.compile(r"^[ \t>]*" + re.escape(marker[0]) + "{" + str(len(marker)) + r",}[ \t]*(?:\n|$)", re.M)
-            closing_match = closing.search(source, end)
-            end = closing_match.end() if closing_match else len(source)
-        elif ticks := match.group("ticks"):
-            # Markdown code spans can contain shorter backtick runs and newlines.
-            closing_match = re.compile(r"(?<!`)" + re.escape(ticks) + r"(?!`)").search(source, end)
-            if closing_match:
-                raw = source[end:closing_match.start()]
-                if len(ticks) == 1 and "\n" not in raw:
-                    value = raw.strip()
-                end = closing_match.end()
-            else:
-                end = len(source)
+        if match.group("ticks") == "`":
+            raw = source[match.end():end - 1]
+            if "\n" not in raw:
+                value = raw.strip()
         elif match.group("bold"):
             value = match.group("bold_text").strip()
         pieces.append(f"${_canonical_math_expression(value)}$" if _is_obvious_math(value) else source[match.start():end])

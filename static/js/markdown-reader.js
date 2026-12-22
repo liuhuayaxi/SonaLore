@@ -59,7 +59,15 @@ function mathHtml(text, displayMode) {
   try { return window.katex.renderToString(math.text, { displayMode, throwOnError: false, trust: false, strict: "ignore", maxExpand: 500 }) + math.citations; }
   catch { return `<code>${escape(math.text)}</code>` + math.citations; }
 }
-marked.use({ gfm: true, breaks: false, extensions: [
+marked.use({ gfm: true, breaks: false, tokenizer: {
+  lheading(src) {
+    // Marked tries Setext headings before checking where a paragraph ends.
+    // An isolated '=' inside a matrix must not consume the opening delimiter.
+    const heading = this.rules.block.lheading.exec(src);
+    if (!heading || /\n {0,3}(?:\$\$|\\\[)/.test(heading[1])) return;
+    return false; // Let Marked handle an ordinary Setext heading.
+  },
+}, extensions: [
   // Render legacy AI formula formatting without changing token.raw. Fenced
   // and indented code never enter these inline renderers.
   { name: "codespan", renderer(token) {
