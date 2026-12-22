@@ -20,7 +20,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from .chapters import labels_from_metadata
+from .chapters import public_chapters
 from .courseware_publish import pages_current
 from .homework import ID as QUESTION_ID, TYPES, directory as homework_dir, read_question
 from .library_query import conditional
@@ -28,6 +28,7 @@ from .recording_catalog import recording_stamp
 from .review_materials import safe_path
 from .sharingnotes_courseware import CoursewareSource
 from .sharingnotes_export import export_note, NOTE_IMAGE
+from .sharingnotes_publish import STATE_DIR as PUBLISH_STATE
 
 logger = logging.getLogger(__name__)
 PREFIX = '/sharingnotes'
@@ -110,7 +111,7 @@ class LocalLibrary:
                 if record is None:
                     continue
                 session = {**record.metadata, 'directory': str(record.directory),
-                           'segments': record.segments, 'chapters': labels_from_metadata(record.metadata)}
+                           'segments': record.segments, **public_chapters(record.metadata)}
                 asset_paths = {}
                 def read_asset(name):
                     note = session.get('ai_note_summary') or {}
@@ -131,8 +132,11 @@ class LocalLibrary:
                 if exported:
                     exported.pop('images')
                     exported.pop('body')
-                    current[ident] = (key, exported, asset_paths, session.get('category') or '',
-                                      (session.get('ai_note_summary') or {}).get('material_version') or {})
+                    # After an edit, the publisher checks unchanged sections against
+                    # the source Markdown, before image URLs are rewritten for export.
+                    summary = session.get('ai_note_summary') or {}
+                    source = {name: summary.get(name) for name in ('summary', 'material_version')}
+                    current[ident] = (key, exported, asset_paths, session.get('category') or '', source)
             self.notes = current
             self.files = {item['catalogEntry']['file']: item['note'] for _, item, _, _, _ in current.values()}
             self.images = {digest: path for _, _, assets, _, _ in current.values() for digest, path in assets.items()}
@@ -171,16 +175,19 @@ class LocalLibrary:
                     digest = material['sha256']
                     folder = self.courseware.local_pages / digest
                     existing_pages = pages_current(folder, digest)
+                    if not existing_pages:
+                        folder = PUBLISH_STATE / 'courseware' / 'pages' / digest
+                        existing_pages = pages_current(folder, digest)
                     pdfs[material['id']] = {**material, 'pageImages': existing_pages}
                     paths[digest] = path
                     if existing_pages:
                         pages[digest] = folder
-            for ident, (_, item, _, course, versions) in self.notes.items():
+            for ident, (_, item, _, course, source) in self.notes.items():
                 note = item['note']
                 available = library.get(course, {})
                 by_sha = {material['sha256']: material for material, _ in available.values()}
-                sections, mapping_version = self.courseware._links({'id': ident}, note, by_sha)
-                used = versions.get('course_files') or {}
+                sections, mapping_version = self.courseware._links({'id': ident, 'ai_note_summary': source}, note, by_sha)
+                used = (source.get('material_version') or {}).get('course_files') or {}
                 materials = {available[asset][0]['id'] for asset in used if asset in available}
                 materials.update(target['pdf'] for section in sections for target in section['targets'])
                 related[note['id']] = sorted(materials)

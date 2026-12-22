@@ -1121,7 +1121,7 @@ class RecordingRecord:
         return result
 
     def public(self, include_segments: bool = True) -> dict[str, Any]:
-        from .chapters import labels_from_metadata
+        from .chapters import public_chapters
         note_pdfs = []
         if (self.directory / '.note-pdfs').is_dir():
             from .lesson_pdfs import lesson_pdfs
@@ -1129,8 +1129,7 @@ class RecordingRecord:
         library_summary, summary_source = self.library_summary()
         payload = {
             **self.metadata,
-            "chapter": '；'.join(labels_from_metadata(self.metadata)),
-            "chapters": labels_from_metadata(self.metadata),
+            **public_chapters(self.metadata),
             "duration": round(self.duration, 1),
             "directory": str(self.directory),
             "note_pdfs": note_pdfs,
