@@ -160,12 +160,24 @@ def owned_process(saved, snapshot):
         (module, 'app:app', '--host', '127.0.0.1', '--port', str(PORT))
         for module in ('uvicorn', 'sonalore_app.server', 'qwen_asr_app.server')
     }
-    executable_matches = False
-    if tuple(arguments[:6]) in expected_tails:
+    def matches(executable, arguments):
+        if tuple(arguments[:6]) not in expected_tails:
+            return False
         try:
-            executable_matches = _same_python_runtime(executable)
+            return _same_python_runtime(executable)
         except (OSError, TypeError):
-            executable_matches = executable == sys.executable
+            return executable == sys.executable
+
+    executable_matches = matches(executable, arguments)
+    if not executable_matches and not WINDOWS:
+        # In the C locale ps replaces Chinese folder names, so ask for the exact arguments.
+        import psutil
+        try:
+            argv = psutil.Process(pid).cmdline()
+        except (psutil.Error, OSError):
+            argv = []
+        if '-m' in argv:
+            executable_matches = matches(argv[0], argv[argv.index('-m') + 1:])
     if not executable_matches:
         raise RuntimeError('服务进程路径不匹配，已拒绝停止其他程序')
     # Check the launch token without printing environment variables or secrets.

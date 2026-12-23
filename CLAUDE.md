@@ -5,6 +5,8 @@
 ## 开发流程（重要）
 - **线上服务从安装时所在的主工作树由 launchd 运行**，代码在待机唤醒/重启时重载。**不要直接改正在运行的主工作树**；用 git worktree 开发，测试通过后再合并。
 - 测试（在 worktree 根目录）：`.venv/bin/python -m unittest discover -s tests`（约 90 秒，`tests/isolation.py` 隔离数据并禁网）与 `node --test tests/*.cjs`。不要跑 `tests/browser`。
+- CI 只在 Linux 上跑，不要再加 macOS / Windows 机器。macOS 待机逻辑用 `.venv/bin/python tests/standby_acceptance.py` 验收（Linux 上自动使用 `tests/linux_kqueue` 模拟）。
+- 发布：写 `docs/releases/<版本>.md` 并合并到 main，再运行 `Release` 工作流（版本形如 `2026.12.23`）。三个平台的包由 `packaging/build.py` 生成、`tests/package_smoke.py` 检查。
 - 不要对运行中的服务发 POST/PUT/PATCH/DELETE 做试验（会真实推送/发布）；只读 GET 可以。
 - 绝不打印密钥、令牌、Cookie。
 

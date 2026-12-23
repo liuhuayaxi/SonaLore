@@ -20,7 +20,7 @@ class DistributionTests(unittest.TestCase):
             output = Path(tmp)
             subprocess.run([sys.executable, str(ROOT / "packaging/build.py"), tmp], cwd=ROOT, check=True)
             hashes = (output / "SHA256SUMS.txt").read_text().splitlines()
-            self.assertEqual(len(hashes), 2)
+            self.assertEqual(len(hashes), 3)
             for line in hashes:
                 expected, filename = line.split()
                 self.assertEqual(hashlib.sha256((output / filename).read_bytes()).hexdigest(), expected)
@@ -33,22 +33,37 @@ class DistributionTests(unittest.TestCase):
                     self.assertFalse(any(set(Path(name).parts) & {
                         "local-data", "restores", "library", "models", ".venv", "node_modules", ".env", ".git"
                     } for name in names))
-                    if "macos" in filename:
-                        for action in ("Start", "Stop", "Prepare"):
-                            self.assertTrue(archive.getinfo(f"SonaLore/{action} SonaLore.command").external_attr >> 16 & 0o111)
+                    if "windows" not in filename:
+                        suffix, actions = ((".command", ("Start", "Stop", "Prepare")) if "macos" in filename
+                                           else (".sh", ("Start", "Stop")))
+                        for action in actions:
+                            self.assertTrue(archive.getinfo(f"SonaLore/{action} SonaLore{suffix}").external_attr >> 16 & 0o111)
+                        self.assertFalse([name for name in names if name.endswith((".ps1", ".bat", ".cmd"))])
                     else:
                         for action in ("Start", "Stop", "Prepare"):
                             self.assertIn(b"\r\n", archive.read(f"SonaLore/{action} SonaLore.cmd"))
 
+    @unittest.skipUnless((ROOT / ".git").exists(), "requires Git tracked source files")
+    def test_release_names_carry_the_version_and_reject_anything_else(self):
+        script = str(ROOT / "packaging/build.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run([sys.executable, script, tmp, "--version", "2026.12.23"], cwd=ROOT, check=True)
+            self.assertEqual(sorted(path.name for path in Path(tmp).glob("*.zip")), [
+                f"SonaLore-{platform}-2026.12.23.zip" for platform in ("linux-x64", "macos-arm64", "windows-x64")])
+            result = subprocess.run([sys.executable, script, tmp, "--version", "../escape"], cwd=ROOT, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+
     def test_platform_launcher_uses_per_user_data_and_honors_overrides(self):
         env = dict(os.environ)
         env.pop("SONALORE_DATA_DIR", None)
+        env.pop("XDG_DATA_HOME", None)
         if os.name == "nt":
             command = ["cmd.exe", "/d", "/c", "packaging\\sonalore.cmd", "data"]
             expected = Path(os.environ["LOCALAPPDATA"]) / "SonaLore"
         else:
             command = ["bash", "packaging/sonalore", "data"]
-            expected = Path.home() / "Library/Application Support/SonaLore"
+            expected = Path.home() / ("Library/Application Support/SonaLore" if sys.platform == "darwin"
+                                      else ".local/share/SonaLore")
         for path in (expected, ROOT / "test data"):
             value = subprocess.check_output(command, cwd=ROOT, env=env, text=True).strip().strip('"')
             self.assertEqual(Path(value), path)
@@ -103,7 +118,7 @@ class DistributionTests(unittest.TestCase):
                 model = "Qwen3-ASR-1.7B"
             else:
                 command = ["bash", "packaging/sonalore", "prepare"]
-                model = "Qwen3-ASR-1.7B-MLX-bf16"
+                model = "Qwen3-ASR-1.7B-MLX-bf16" if sys.platform == "darwin" else "Qwen3-ASR-1.7B"
             for path in (data / "models" / model, data / "custom model"):
                 result = subprocess.check_output(command, cwd=app, env=env, text=True, encoding="utf-8")
                 self.assertEqual(Path(result.strip()), path)

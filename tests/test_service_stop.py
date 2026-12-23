@@ -66,6 +66,28 @@ time.sleep(60)
                 process.wait(timeout=2)
                 process.stdout.close()
 
+    @unittest.skipUnless(os.name == 'posix', 'ps is used on macOS and Linux only')
+    def test_service_in_a_chinese_folder_is_recognised_as_our_own(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw) / '智能课堂 资料'
+            folder.mkdir()
+            python = folder / 'python'
+            python.symlink_to(sys.executable)
+            (folder / 'uvicorn.py').write_text('import time; print("ready", flush=True); time.sleep(60)')
+            process = subprocess.Popen([str(python), '-m', 'uvicorn', 'app:app', '--host', '127.0.0.1',
+                '--port', str(control.PORT)], cwd=folder, env={**os.environ, 'SONALORE_INSTANCE': 'synthetic-token'},
+                stdout=subprocess.PIPE, text=True, start_new_session=True)
+            try:
+                self.assertEqual(process.stdout.readline().strip(), 'ready')
+                snapshot = control.process_snapshot()
+                self.assertTrue(control.owned_process({'pid': process.pid, 'token': 'synthetic-token'}, snapshot))
+                with self.assertRaisesRegex(RuntimeError, '启动标识不匹配'):
+                    control.owned_process({'pid': process.pid, 'token': 'other'}, snapshot)
+            finally:
+                process.kill()
+                process.wait(timeout=2)
+                process.stdout.close()
+
     def test_stale_pid_or_wrong_token_is_never_signalled(self):
         pid = os.getpid()
         snapshot = control.process_snapshot()

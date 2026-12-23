@@ -3,6 +3,12 @@ name: Source packages
 on:
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Release version for the file names
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -10,7 +16,7 @@ permissions:
 jobs:
   packages:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,8 +25,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.14'
-      - run: python packaging/build.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install uv==0.13.13
+      - run: python packaging/build.py --version "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
       - run: cd output/packages && sha256sum --check SHA256SUMS.txt
+      # Installs and runs the Linux package; checks what the others contain and depend on.
+      - run: python tests/package_smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: SonaLore-source-packages
