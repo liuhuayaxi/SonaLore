@@ -14,6 +14,13 @@ const KEYS={note:s=>blobKey('note',s),image:s=>blobKey('image',s),page:s=>blobKe
 
 export const fromD1=env=>env.NOTES_SOURCE==='d1';
 
+/**
+ * How long a browser keeps what never changes under its address: a note's file
+ * is named after its version, a figure after its hash, and the scripts and styles
+ * are numbered by their content. A change brings a new address, so within these
+ * two weeks nothing has to be asked for again.
+ */
+export const KEPT='private, max-age=1209600, immutable';
 const headers=(type,etag,extra={})=>new Headers({'Content-Type':type,'Cache-Control':'private, max-age=0, must-revalidate','X-Content-Type-Options':'nosniff',...(etag?{ETag:etag}:{}),...extra});
 const notFound=()=>new Response('Not found',{status:404,headers:headers('text/plain; charset=utf-8')});
 function conditional(request,etag,type,extra){
@@ -173,7 +180,7 @@ export async function serveData(request,env,path,located){
  const file=await(located??locate(env,path));
  if(!file)return notFound();
  const {kind,sha,source}=file,type=kind==='image'?'image/png':kind==='page'?'image/webp':JSON_TYPE;
- return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source});
+ return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source,...(kind==='image'?{'Cache-Control':KEPT}:{})});
 }
 
 /** Fetch a published data file by site path ("/data/..."), from whichever backend is active. */
