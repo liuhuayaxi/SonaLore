@@ -3,9 +3,10 @@
 The same PID, listening socket and instance token survive the transition.
 Cached reads and static assets do not load FastAPI, inference or PDF modules.
 """
+from contextlib import suppress
+import errno
 import hashlib
 import json
-from contextlib import suppress
 import os
 import select
 import signal
@@ -58,9 +59,11 @@ def cached_response(cache, url):
 
 
 def mode(path, value):
-    temporary = path.with_suffix('.tmp')
-    temporary.write_text(json.dumps({'mode':value, 'pid':os.getpid(), 'at':time.time()}))
-    temporary.replace(path)
+    # Diagnostics for the publisher and scripts. A full disk must not stop the service.
+    with suppress(OSError):
+        temporary = path.with_suffix('.tmp')
+        temporary.write_text(json.dumps({'mode':value, 'pid':os.getpid(), 'at':time.time()}))
+        temporary.replace(path)
 
 
 def inherited_connections(*variables):
@@ -96,16 +99,85 @@ def register_client(queue, connections, connection):
     connections[descriptor] = connection
 
 
-def wake(listener, state, accepted=None, streams=(), idle=(), changed=False):
+class RestoreRuntime(Exception):
+    """Only the full service can continue; nothing was consumed from the socket."""
+
+
+def accept_clients(listener):
+    """Yield waiting connections. One that is already gone must not stop the service."""
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except BlockingIOError:
+            return
+        except ConnectionAbortedError:
+            continue
+        except OSError as error:
+            if error.errno == errno.EMFILE:
+                # The full service holds no watch descriptors, so it can accept this one.
+                raise RestoreRuntime from error
+            time.sleep(.1)  # The backlog keeps the connection for the next round.
+            return
+        try:
+            connection.setblocking(False)
+        except OSError:
+            connection.close()
+            continue
+        yield connection
+
+
+def raise_descriptor_limit(needed):
+    """Watching a large library needs one descriptor per file; launchd starts with 256."""
+    import resource  # POSIX only; the idle host never runs on Windows.
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    # macOS refuses values above kern.maxfilesperproc even when hard is unlimited.
+    for limit in (needed, min(needed, 10240)):
+        if hard != resource.RLIM_INFINITY:
+            limit = min(limit, hard)
+        if soft == resource.RLIM_INFINITY or limit <= soft:
+            break
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (limit, hard))
+            break
+        except (OSError, ValueError):
+            continue
+    return resource.getrlimit(resource.RLIMIT_NOFILE)[0]
+
+
+def watch_files(queue, watch, limit):
+    """Watch saved paths. Return their descriptors and whether any changed meanwhile."""
+    watched, changed = [], False
+    for path, stamp in watch:
+        if limit >= 0 and len(watched) >= limit - 128:
+            break  # keep descriptors for clients; folders are listed first
+        try:
+            descriptor = os.open(path, getattr(os, 'O_EVTONLY', os.O_RDONLY))
+        except (FileNotFoundError, NotADirectoryError):
+            changed = True
+            continue
+        except OSError:
+            # Not readable is not a change: waking for it would repeat forever.
+            continue
+        watched.append(descriptor)
+        try:
+            stat = os.fstat(descriptor)
+            changed |= [stat.st_ino, stat.st_mtime_ns] != stamp
+            queue.control([select.kevent(descriptor, filter=select.KQ_FILTER_VNODE, flags=select.KQ_EV_ADD|select.KQ_EV_CLEAR,
+                fflags=select.KQ_NOTE_WRITE|select.KQ_NOTE_RENAME|select.KQ_NOTE_DELETE)], 0, 0)
+        except OSError:
+            continue
+    return watched, changed
+
+
+def wake(listener, state, metadata, accepted=None, streams=(), idle=(), changed=False):
     descriptor = listener.fileno()
     os.set_inheritable(descriptor, True)
     environment = dict(os.environ)
     environment.pop('SONALORE_STANDBY_STATE', None)
     environment['SONALORE_PRIOR_CACHE']=str(state)
     environment['SONALORE_LISTEN_FD'] = str(descriptor)
-    metadata=json.loads(state.read_text())
     environment['SONALORE_WAKE_DEADLINES']=json.dumps({**metadata.get('deadlines',{}),
-        'drive_changed':bool(changed or metadata.get('drive_changed'))})
+        'drive_changed':bool(changed or metadata.get('drive_changed')), 'library_changed':bool(changed)})
     environment['SONALORE_EVENT_FDS'] = ','.join(str(s.fileno()) for s in streams)
     for stream in streams:
         os.set_inheritable(stream.fileno(), True)
@@ -161,7 +233,6 @@ def health_body(path):
 
 
 def run(args):
-    import resource  # POSIX only; the idle host never runs on Windows.
     state = Path(os.environ['SONALORE_STANDBY_STATE'])
     metadata = json.loads(state.read_text())
     root = Path(metadata['root'])
@@ -170,7 +241,7 @@ def run(args):
     listener.setblocking(False)
     os.set_inheritable(listener.fileno(), False)
     queue = select.kqueue()
-    clients, events, watched = {}, {}, []
+    clients, events = {}, {}
     stopped = False
     def stop(*_):
         nonlocal stopped
@@ -184,31 +255,17 @@ def run(args):
     # Existing chunked SSE connections retain their TCP and HTTP state.
     for stream in inherited_connections('SONALORE_EVENT_FDS'):
         register_client(queue, events, stream)
-    changed = False
-    soft,hard=resource.getrlimit(resource.RLIMIT_NOFILE)
-    needed=len(metadata.get('watch',[]))+256
-    if soft<needed:
-        limit=needed if hard==resource.RLIM_INFINITY else min(needed,hard)
-        resource.setrlimit(resource.RLIMIT_NOFILE,(limit,hard))
-    for path,stamp in metadata.get('watch',[]):
-        try:
-            descriptor = os.open(path,getattr(os,'O_EVTONLY',os.O_RDONLY))
-            stat = os.fstat(descriptor)
-            changed |= [stat.st_ino,stat.st_mtime_ns] != stamp
-            watched.append(descriptor)
-            queue.control([select.kevent(descriptor,filter=select.KQ_FILTER_VNODE,flags=select.KQ_EV_ADD|select.KQ_EV_CLEAR,
-                fflags=select.KQ_NOTE_WRITE|select.KQ_NOTE_RENAME|select.KQ_NOTE_DELETE)],0,0)
-        except OSError:
-            changed = True
+    watch = metadata.get('watch', [])
+    watched, changed = watch_files(queue, watch, raise_descriptor_limit(len(watch)+256))
     mode(state.parent/'mode.json','standby')
     if changed:
-        wake(listener,state,streams=events.values(),idle=clients.values(),changed=True)
+        wake(listener,state,metadata,streams=events.values(),idle=clients.values(),changed=True)
     last_heartbeat = time.monotonic()
     try:
         while not stopped:
             deadline=metadata.get('wake_at')
             if deadline is not None and time.time()>=deadline:
-                wake(listener,state,streams=events.values(),idle=clients.values())
+                wake(listener,state,metadata,streams=events.values(),idle=clients.values())
             timeout=max(.1,15-(time.monotonic()-last_heartbeat)) if events else None
             if deadline is not None:
                 timeout=min(timeout,max(.1,deadline-time.time())) if timeout is not None else max(.1,deadline-time.time())
@@ -217,19 +274,15 @@ def run(args):
             except InterruptedError:
                 continue
             if any(event.filter == select.KQ_FILTER_VNODE for event in notices):
-                wake(listener,state,streams=events.values(),idle=clients.values(),changed=True)
+                wake(listener,state,metadata,streams=events.values(),idle=clients.values(),changed=True)
             for event in notices:
                 descriptor = event.ident
                 if descriptor == listener.fileno():
-                    while True:
-                        try:connection,_ = listener.accept()
-                        except BlockingIOError:break
-                        try:
-                            connection.setblocking(False)
-                        except OSError:
-                            connection.close()
-                            continue
-                        register_client(queue, clients, connection)
+                    try:
+                        for connection in accept_clients(listener):
+                            register_client(queue, clients, connection)
+                    except RestoreRuntime:
+                        wake(listener,state,metadata,streams=events.values(),idle=clients.values())
                     continue
                 if descriptor in events:
                     stream = events[descriptor]
@@ -245,8 +298,7 @@ def run(args):
                     except BlockingIOError:
                         continue
                     if not raw:raise OSError('closed')
-                    if b'\r\n\r\n' not in raw:
-                        wake(listener,state,accepted=connection,streams=events.values(),idle=clients.values())
+                    if b'\r\n\r\n' not in raw:raise RestoreRuntime
                     first,*lines = raw.split(b'\r\n\r\n',1)[0].decode('latin-1').split('\r\n')
                     method,url,_ = first.split(' ',2)
                     headers = {k.lower():v.strip() for line in lines if ':' in line for k,v in [line.split(':',1)]}
@@ -300,9 +352,15 @@ def run(args):
                     else:
                         # No bytes were consumed: HTTP bodies and WebSocket
                         # handshakes continue in the fully restored ASGI host.
-                        wake(listener,state,accepted=connection,streams=events.values(),idle=clients.values())
+                        raise RestoreRuntime
+                except RestoreRuntime:
+                    # Not inside the try block: a failed exec must reach the log.
+                    wake(listener,state,metadata,accepted=connection,streams=events.values(),idle=clients.values())
                 except (OSError,ValueError,KeyError):
                     pass
+                except Exception as error:
+                    # One malformed request or cache entry must not end the only service process.
+                    print(f'待机服务未能处理一次请求：{type(error).__name__}: {error}', file=sys.stderr, flush=True)
                 clients.pop(descriptor,None)
                 connection.close()
             if events and time.monotonic()-last_heartbeat>=15:

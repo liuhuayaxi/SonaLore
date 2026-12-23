@@ -245,6 +245,8 @@ class NoteLibrary:
 
     def _archive_lesson_pdfs(self):
         """Retain single-lesson exports beside their source and retire catalog copies."""
+        if not self.state.get('notes'):
+            return  # runs on every launch and wake; do not decode the whole library for nothing
         from .lesson_pdfs import archive_lesson_pdf, lesson_pdf_path
         records = {str(record.id): record for record in self.recordings.list_records()}
         moved = []
