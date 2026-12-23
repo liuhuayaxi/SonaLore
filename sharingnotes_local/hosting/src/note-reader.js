@@ -4,7 +4,8 @@ import {noteBlocks} from '../../docs/note-anchors.js';
 import {fold,foldWithMap} from './search-text.js';
 
 import {ORIGIN,noteUrl,readerUrl} from './origin.js';
-import {fetchData,foldedSourceIndex} from './published-data.js';
+import {fetchData,fromD1} from './published-data.js';
+import {openLibrary,originsOf} from './search-library.js';
 export {ORIGIN,noteUrl};
 const short=meta=>({id:meta.id,title:meta.title,course:meta.course,date:meta.date,chapters:meta.chapters||[],abstract:meta.abstract||'',url:noteUrl(meta.id)});
 export const MAX_SEARCH_OFFSET = 200;
@@ -14,7 +15,8 @@ export function assertSearchOffset(offset) {
 }
 
 export class NoteReader{
- constructor(env){this.env=env;this.memo=null;}
+ /** `ctx` lets work that nobody waits for go on after the answer; `library` is one that is on its way already. */
+ constructor(env,ctx=null,library=null){this.env=env;this.ctx=ctx?.waitUntil?ctx:null;this.library=library;this.memo=null;}
  async object(path){const r=await fetchData(this.env,ORIGIN,path);if(!r.ok)throw Error('资料暂不可用');return r;}
  async json(path){return (await this.object(path)).json();}
  async catalog(){return this.memo||=await this.json('/data/catalog.json');}
@@ -177,19 +179,28 @@ function recordClassroomHit(found,chunk,featureCount){
  found.set(chunk.note,record);
 }
 
-async function classroomMatches(reader,terms,features,allowed){
+// The counts of every note for every feature, from the texts in memory.
+function countNotes(notes,features,allowed){
+ return [...allowed].map(id=>({id,counts:features.map(key=>count(notes.get(id)?.text||'',key))}));
+}
+function countPassages(sources,terms,features,allowed){
  const found=new Map();
- let entries=null;
- try{entries=await foldedSourceIndex(reader.env,()=>reader.json('/data/search-sources.json'));}catch{return found;}
- if(entries){
-  for(const entry of entries){
-   if(!allowed.has(entry.note)||!/^source-\d+$/.test(entry.section))continue;
-   const hit=matchClassroomText(entry.note,entry.section,entry.text,entry.folded,terms,features);
-   if(hit)recordClassroomHit(found,hit,features.length);
-  }
-  return found;
+ for(const [note,passages] of sources)if(allowed.has(note))for(const {section,text,folded} of passages){
+  const hit=matchClassroomText(note,section,text,folded,terms,features);
+  if(hit)recordClassroomHit(found,hit,features.length);
  }
- let index;
+ return found;
+}
+// The same from the database: for the static snapshot, and while the library is being made.
+async function countNotesInDatabase(reader,features,course){
+ const sums=features.map((_,i)=>`SUM(CASE WHEN instr(c.text,?)>0 THEN length(c.text)-length(replace(c.text,?,'')) ELSE 0 END) AS f${i}`).join(',');
+ const bindings=features.flatMap(f=>[f,f]);
+ if(course)bindings.push(course);
+ const {results}=await reader.env.DB.prepare('SELECT n.id,n.version,'+sums+' FROM mcp_notes n LEFT JOIN mcp_chunks c ON c.note_id=n.id'+(course?' WHERE n.course=?':'')+' GROUP BY n.id').bind(...bindings).all();
+ return results.map(row=>({id:row.id,version:row.version,counts:features.map((f,i)=>Math.round((row['f'+i]||0)/[...f].length))}));
+}
+async function classroomMatches(reader,terms,features,allowed){
+ const found=new Map();let index;
  try{index=await reader.json('/data/search-sources.json');}catch{return found;}
  if(!Array.isArray(index))return found;
  for(let i=0;i<index.length;i+=16){
@@ -204,9 +215,12 @@ async function classroomMatches(reader,terms,features,allowed){
  return found;
 }
 
-async function searchNotes(reader,{query,course='',chapter='',limit=8,offset=0,includeSources=true}){
+/** `blocks`: name the paragraph of each hit for a link to it, which means parsing the whole note. */
+async function searchNotes(reader,{query,course='',chapter='',limit=8,offset=0,includeSources=true,blocks=true}){
  assertSearchOffset(offset);
  const terms=parseQuery(query);if(!terms.length)throw Error('请输入要检索的关键词，例如知识点名称、英文术语或公式写法');
+ const live=fromD1(reader.env),library=live?await (reader.library||openLibrary(reader.env,reader.ctx)).catch(()=>null):null;
+ if(library)reader.memo=library.catalog;
  course=await reader.resolveCourse(course);
  const catalog=await reader.catalog();
  const resolve=chapter?chapterResolver(catalog.notes,course):undefined;
@@ -218,21 +232,16 @@ async function searchNotes(reader,{query,course='',chapter='',limit=8,offset=0,i
  const byId=new Map(filteredNotes.map(n=>[n.id,n]));
  const allowed=new Set(byId.keys());
  const features=[...new Set([...terms.flatMap(t=>[t.key,...t.parts]),...(terms.phrase?[terms.phrase]:[]),...terms.flatMap(t=>t.grams)])].slice(0,MAX_FEATURES);
- const sums=features.map((_,i)=>`SUM(CASE WHEN instr(c.text,?)>0 THEN length(c.text)-length(replace(c.text,?,'')) ELSE 0 END) AS f${i}`).join(',');
- const bindings=features.flatMap(f=>[f,f]);
- if(course)bindings.push(course);
- const dbQuery=reader.env.DB.prepare('SELECT n.id,n.version,'+sums+' FROM mcp_notes n LEFT JOIN mcp_chunks c ON c.note_id=n.id'+(course?' WHERE n.course=?':'')+' GROUP BY n.id').bind(...bindings).all();
- const [{results:rows},sources]=await Promise.all([dbQuery,includeSources?classroomMatches(reader,terms,features,allowed):new Map()]);
+ const [rows,sources]=await Promise.all([
+  library?.notes?countNotes(library.notes,features,allowed):countNotesInDatabase(reader,features,course),
+  !includeSources?new Map():live?library?.sources().then(texts=>texts&&countPassages(texts,terms,features,allowed)).catch(()=>null):classroomMatches(reader,terms,features,allowed),
+ ]);
  const ranked=[];
  for(const row of rows){
-  const meta=byId.get(row.id);if(!meta||meta.version!==row.version)continue;
-  const source=sources.get(row.id);
-  let noteBodyHits=0;
-  const body=new Map(features.map((f,i)=>{
-   const chunkHits=Math.round((row['f'+i]||0)/[...f].length);
-   noteBodyHits+=chunkHits;
-   return [f,chunkHits+(source?.counts[i]||0)];
-  }));
+  const meta=byId.get(row.id);if(!meta||(row.version&&meta.version!==row.version))continue;
+  const source=sources?.get(row.id);
+  const noteBodyHits=row.counts.reduce((sum,n)=>sum+n,0);
+  const body=new Map(features.map((f,i)=>[f,row.counts[i]+(source?.counts[i]||0)]));
   const chapterText=(meta.chapters?.length?meta.chapters:meta.chapter?[meta.chapter]:[]).join('|');
   const fields={title:fold(meta.title),chapter:fold(chapterText),abstract:fold(meta.abstract||''),course:fold(meta.course)};
   const anywhere=key=>(body.get(key)||0)>0||fields.title.includes(key)||fields.chapter.includes(key)||fields.abstract.includes(key);
@@ -255,8 +264,10 @@ async function searchNotes(reader,{query,course='',chapter='',limit=8,offset=0,i
   let hits=[];
   if(entry.noteBodyHits>0){
    try{
-    const {note}=await reader.note(entry.meta.id);
-    hits=findHits(note.markdown,terms.filter(t=>entry.matched.includes(t.label)),terms.filter(t=>entry.partial.includes(t.label)),entry.phrase?terms.phrase:'',2,(note.sources||[]).map(s=>s.id))
+    const words=[terms.filter(t=>entry.matched.includes(t.label)),terms.filter(t=>entry.partial.includes(t.label)),entry.phrase?terms.phrase:'',2];
+    const ready=library?.notes?.get(entry.meta.id),{note}=ready?{}:await reader.note(entry.meta.id);
+    hits=(ready?hitsIn({...ready,origins:(from,to)=>originsOf(ready,from,to),paragraphs:blocks?paragraphsOf(ready):[]},...words)
+     :findHits(note.markdown,...words,blocks?(note.sources||[]).map(s=>s.id):undefined))
      .map(hit=>{const anchor=hit.block_id?'block-'+hit.block_id:hit.section_id;return {...hit,url:noteUrl(entry.meta.id)+(anchor?'#'+anchor:'')};});
    }catch{}
   }
@@ -271,6 +282,7 @@ async function searchNotes(reader,{query,course='',chapter='',limit=8,offset=0,i
  }));
  const next=offset+limit<ranked.length&&offset+limit<=MAX_SEARCH_OFFSET?offset+limit:null;
  return {query_terms:terms.map(t=>t.label),total:ranked.length,results,next_offset:next,
+  ...(sources?{}:{sources_pending:true}),
   ...(ranked.length?{}:{hint:'没有命中。可以换成更短或更通用的词、补充同义词或英文术语'+(course?'、去掉课程限定':'')+'，或用 list_notes 浏览目录。'})};
 }
 
@@ -299,7 +311,18 @@ function blockRanges(markdown,text,sourceIds){
 }
 
 export function findHits(markdown,exact,partial,phrase='',max=2,sourceIds){
- const {text,map}=foldWithMap(markdown);const occ=[];
+ const {text,map}=foldWithMap(markdown);
+ return hitsIn({markdown,text,origins:(from,to)=>[map[from],map[to]],paragraphs:sourceIds?blockRanges(markdown,text,sourceIds):[]},exact,partial,phrase,max);
+}
+const paragraphs=new WeakMap();
+function paragraphsOf(entry){
+ let ranges=paragraphs.get(entry);
+ if(!ranges)paragraphs.set(entry,ranges=blockRanges(entry.markdown,entry.text,entry.sourceIds));
+ return ranges;
+}
+// `origins` gives the offsets in the note of two characters of the folded text.
+function hitsIn({markdown,text,origins,paragraphs},exact,partial,phrase,max){
+ const occ=[];
  const add=(key,term,weight)=>{let at=text.indexOf(key),n=0;while(at>=0&&n<300){occ.push({at,len:key.length,term,weight});n++;at=text.indexOf(key,at+key.length);}return n;};
  // Rarer terms identify a passage better than ones repeated on every line.
  exact.forEach((t,i)=>{const start=occ.length,n=add(t.key,i,1);for(let k=start;k<occ.length;k++)occ[k].weight=1/(1+Math.log2(1+n)/3);});
@@ -312,11 +335,11 @@ export function findHits(markdown,exact,partial,phrase='',max=2,sourceIds){
  scored.sort((a,b)=>b.score-a.score||b.o.weight-a.o.weight||a.o.at-b.o.at);
  const chosen=[];
  for(const s of scored){if(chosen.length===max)break;if(chosen.length&&s.score<chosen[0].score*.6)break;if(chosen.some(c=>Math.abs(c.o.at-s.o.at)<500))continue;chosen.push(s);}
- const heads=headings(markdown),blocks=sourceIds?blockRanges(markdown,text,sourceIds):[];
+ const heads=headings(markdown);
  return chosen.map(hit=>{
-  const from=map[hit.from],to=map[hit.to-1]+1;const section=heads.filter(h=>h.offset<=from).at(-1);
+  const [from,last]=origins(hit.from,hit.to-1),to=last+1;const section=heads.filter(h=>h.offset<=from).at(-1);
   const read=section&&from-section.offset<=8000?section.offset:Math.max(0,from-1000);
-  const block=blocks.findLast(({start,end})=>start<=hit.o.at&&hit.o.at<end);
+  const block=paragraphs.findLast(({start,end})=>start<=hit.o.at&&hit.o.at<end);
   return {section:section?section.title:'',section_id:section?section.id:'',...(block?{block_id:block.id}:{}),read_offset:read,text:snippet(markdown,from,to)};
  });
 }

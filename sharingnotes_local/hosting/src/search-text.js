@@ -21,8 +21,8 @@ const SPACES = new Set(['\t', '\n', '\v', '\f', '\r', ' ', '\u00a0', '\u1680', '
 const isSpace = ch => SPACES.has(ch);
 const isLetter = ch => ch >= 'a' && ch <= 'z';
 
-// Returns the folded text and, for every folded character, the UTF-16 offset of
-// the original character it came from, so hits can be mapped back to Markdown.
+// Returns the folded text and, for every UTF-16 unit of it, the offset of the
+// original character it came from, so hits can be mapped back to Markdown.
 export function foldWithMap(value) {
   const chars = [], origin = [];
   let offset = 0;
@@ -48,7 +48,7 @@ export function foldWithMap(value) {
     }
     if (isSpace(ch) || DROP.has(ch)) continue;
     text += ch;
-    map.push(origin[i]);
+    for (let k = 0; k < ch.length; k++) map.push(origin[i]);
   }
   return { text, map };
 }

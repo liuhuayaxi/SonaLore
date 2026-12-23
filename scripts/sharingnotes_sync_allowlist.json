@@ -41,13 +41,13 @@
   },
   "mcp.js": {
     "reason": "本地 Bearer token 模式不含 hosted OAuth、更新提醒、全站统计及本地没有数据源的往年试卷；采用上游 MCP 版本和笔记、作业、课件检索协议",
-    "local_sha256": "8838c6f114a3205d5f3405b7f073cc551c6ac990581f5f983aaa27ebaa1b3b79",
-    "upstream_sha256": "93324e2d0534ac1171676701d6371d524452fbeefbe5f051879282341baf10ec"
+    "local_sha256": "a87f1f43c260e5481e614c96117442c4374479e468e325bdca683e15bdbf312a",
+    "upstream_sha256": "35a1161988f4ad8d395d4ea957440ba225a723ef42bff7a5ea7c75d2d48c3f87"
   },
   "note-reader.js": {
     "reason": "本地 search 调用 env.refreshSearch()，课件链接使用 readerUrl(/sharingnotes/...)",
-    "local_sha256": "19a55d7b211052999381f27ea7b17381d7dd2df07d0283780e5e8d89f5eaa3bf",
-    "upstream_sha256": "81205da22d4270d6f49db3b709195b4aa680c7e5858319cc6a3281ba94e21530"
+    "local_sha256": "1be260d93d576166204fb883665a7e9c3372d70e98ff9dd5f3066b1205e71635",
+    "upstream_sha256": "b939023973083e8db38230354cca6f39df1e12c31c691e3a8a02c0739c099e6f"
   },
   "origin.js": {
     "reason": "本地版用 AsyncLocalStorage 动态解析请求 origin 与 /sharingnotes 前缀",
@@ -56,7 +56,7 @@
   },
   "search-api.js": {
     "reason": "env.LOCAL_READER 模式下允许使用本地 SQLite 搜索",
-    "local_sha256": "02008c81bb8f4196d6bd54eadcbb4d0791f0617075bb48484adcfc9e9f9a3ec2",
-    "upstream_sha256": "aeb5878737f4c2e1859732e0d447d7740f9e406ac2cc77331da933ebf5b8c019"
+    "local_sha256": "505b09ff0658dab62fda35be34dcc2fce3bc5aec2cda581e006129fe62d2db85",
+    "upstream_sha256": "578bc882e8e2891dfeb554d20bfaeb805e3bfe2a24c1add64a7e1d5bf21c5652"
   }
 }
