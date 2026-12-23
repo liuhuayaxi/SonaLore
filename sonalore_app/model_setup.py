@@ -1,5 +1,6 @@
 """Shared launch/runtime model policy; downloads are an explicit operation."""
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -53,7 +54,15 @@ def launch_plan():
 
 
 def requirements_path():
-    return ROOT / ('requirements-windows.lock' if sys.platform == 'win32' else 'requirements.lock')
+    # Linux uses the lock that every CI run installs. The macOS lock adds only
+    # MLX helpers, which cannot transcribe there.
+    return ROOT / {'win32': 'requirements-windows.lock', 'darwin': 'requirements.lock'}.get(
+        sys.platform, 'requirements-core.lock')
+
+
+def runtime_missing():
+    """The Linux package has no PyTorch; 4.7 GB of weights alone could not transcribe."""
+    return sys.platform == 'linux' and asr_backend() == 'cuda' and importlib.util.find_spec('torch') is None
 
 
 def prepare_model(download=None, *, max_attempts=6):
@@ -115,6 +124,10 @@ def main():
     if args.action == 'requirements':
         print(requirements_path())
         return
+    if runtime_missing():
+        print('Linux 版不含本地转写运行库。请在「设置」中选择在线转写服务；'
+              '有 NVIDIA 显卡时可自行安装 CUDA 版 PyTorch 和 transformers 后再准备模型。')
+        sys.exit(args.action == 'prepare')
     plan = prepare_model() if args.action == 'prepare' else launch_plan()
     if plan['ready']:
         print(f"本地模型已准备：{plan['path']}；实际转写时加载。")
