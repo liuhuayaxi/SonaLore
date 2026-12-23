@@ -107,7 +107,19 @@ A local-first AI workspace for transcription, intelligent notes, and course know
 
 ## 快速开始
 
-**运行平台** · macOS（Apple Silicon）· Windows 10/11（见下方「Windows」）
+**运行平台** · macOS 14 及以上（Apple Silicon）· Windows 10/11 x64（见下方「Windows」）· Linux x64（见下方「Linux」）
+
+### 下载发布包
+
+从 [Releases](https://github.com/liuhuayaxi/SonaLore/releases/latest) 下载对应系统的 ZIP，解压到可写位置，先安装 [uv](https://docs.astral.sh/uv/) 和 Node.js 22.13+，再运行根目录的启动入口：
+
+| 系统 | 文件 | 启动 / 停止 |
+| --- | --- | --- |
+| macOS | `SonaLore-macos-arm64-版本.zip` | `Start SonaLore.command` / `Stop SonaLore.command` |
+| Windows | `SonaLore-windows-x64-版本.zip` | `Start SonaLore.cmd` / `Stop SonaLore.cmd` |
+| Linux | `SonaLore-linux-x64-版本.zip` | `./Start\ SonaLore.sh` / `./Stop\ SonaLore.sh` |
+
+三个包的程序代码相同，各自只带本系统的启动脚本和依赖清单。用 `SHA256SUMS.txt` 核对下载。发布包没有开发者证书签名，首次启动需要联网安装 Python 依赖。
 
 ### 包管理器安装
 
@@ -129,9 +141,9 @@ scoop install sonalore/sonalore
 sonalore start
 ```
 
-首次启动完成后，运行 `sonalore prepare` 下载本地转写模型。模型放在数据目录的 `models/` 下。用 `sonalore status` 查看服务状态，更新或卸载前先运行 `sonalore stop`。用 `sonalore data` 查看数据目录。macOS 默认使用 `~/Library/Application Support/SonaLore`，Windows 默认使用 `%LOCALAPPDATA%\SonaLore`。课程文件在其中的 `library/`，配置与数据库在 `private/`。原有源码安装的资料请先导出 ZIP，按[换机与恢复](docs/portable-recovery.md)导入。不要删除原目录。
+首次启动完成后，运行 `sonalore prepare` 下载本地转写模型。模型放在数据目录的 `models/` 下。用 `sonalore status` 查看服务状态，更新或卸载前先运行 `sonalore stop`。用 `sonalore data` 查看数据目录。macOS 默认使用 `~/Library/Application Support/SonaLore`，Windows 默认使用 `%LOCALAPPDATA%\SonaLore`，Linux 默认使用 `~/.local/share/SonaLore`。课程文件在其中的 `library/`，配置与数据库在 `private/`。原有源码安装的资料请先导出 ZIP，按[换机与恢复](docs/portable-recovery.md)导入。不要删除原目录。
 
-也可以在检出的 Git 仓库中用 Python 3.14 执行 `python packaging/build.py`，从当前提交生成两平台 ZIP 和 SHA-256 清单，输出到 `output/packages/`。解压到可写位置，安装 uv 和 Node.js 22.13+，用根目录的 **Start SonaLore** 和 **Stop SonaLore** 启停。首次启动完成后双击 **Prepare SonaLore** 下载本地模型。请保留整个解压目录。这些入口与包管理器使用相同的数据目录，支持通过 `SONALORE_DATA_DIR` 指定其他位置。ZIP 不含个人资料、Python 环境或模型。
+也可以在检出的 Git 仓库中用 Python 3.14 执行 `python packaging/build.py`，从当前提交生成三个平台的 ZIP 和 SHA-256 清单，输出到 `output/packages/`；在 Linux 上用 `python tests/package_smoke.py` 检查它们。macOS 和 Windows 首次启动完成后双击 **Prepare SonaLore** 下载本地模型。请保留整个解压目录。这些入口与包管理器使用相同的数据目录，支持通过 `SONALORE_DATA_DIR` 指定其他位置。ZIP 不含个人资料、Python 环境或模型。
 
 ### 直接从源码启动
 
@@ -183,6 +195,15 @@ cd SonaLore
 也可以双击 `start_sonalore.bat`，或运行 `powershell -ExecutionPolicy Bypass -File .\start_sonalore.ps1`。启动器首次运行时会用 uv 创建 Python 3.14 的 `.venv` 并安装依赖，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。停止服务时运行 `.\stop_sonalore.bat` 或 `powershell -ExecutionPolicy Bypass -File .\stop_sonalore.ps1`。Windows 上的 Python 路径是 `.venv\Scripts\python.exe`。如果需要将配置、录音和私有状态指向独立目录（如隔离验收或多环境并行），可在启动和停止前设置 `$env:SONALORE_DATA_DIR = "D:\path\to\data"`。安装了 Google Chrome 时，课件 PDF 用 Chrome 打开。
 
 Windows 版目前还有三项限制：本地 Sharing Notes 阅读器的同步接口不可用，MinerU 4 文档识别还没有经过验证，也没有 macOS 的待机省电模式。
+
+</details>
+
+<details>
+<summary><b>Linux</b></summary>
+
+需要 x64 系统和 `bash`、`ps`（procps）。下载发布包后运行 `./Start\ SonaLore.sh`，源码检出则运行 `./start_sonalore.command`，然后打开 [http://127.0.0.1:8765](http://127.0.0.1:8765)。
+
+Linux 版不含本地转写运行库，请在设置中选择在线转写服务。程序保留了 NVIDIA 显卡（CUDA）的转写代码，但需要自行安装 PyTorch 和 transformers，尚未在 Linux 实机验证。系统文件选择器、复制文件到剪贴板、在文件管理器中显示和待机省电模式也不可用，页面会给出提示。
 
 </details>
 
@@ -253,7 +274,10 @@ SonaLore/
 ```bash
 .venv/bin/python -m unittest discover -s tests -q
 node --test tests/*.cjs
+.venv/bin/python tests/standby_acceptance.py   # 待机与唤醒，macOS 和 Linux 可用
 ```
+
+CI 只使用 Linux。发布新版本：先写好 `docs/releases/版本.md` 并合并到 main，再在 Actions 中运行 **Release** 工作流；测试和三个平台的包检查全部通过后才会创建 Release。
 
 浏览器验收见[测试文档](tests/browser/README.md)，持续集成见 [GitHub Actions](https://github.com/liuhuayaxi/SonaLore/actions/workflows/tests.yml)。
 

@@ -81,6 +81,11 @@ say_line "正在启动本地服务；模型将在点击转写时按需加载…"
   exit "$code"
 }
 if [ "${WTP_NO_OPEN:-0}" != "1" ] && [ "${SONALORE_RESTART-${QWEN_ASR_RESTART:-0}}" != "1" ]; then
-  open "$URL"
+  if [ "$(uname -s)" = Darwin ]; then
+    open "$URL"
+  else
+    # A server or container has no desktop browser; the service is running either way.
+    xdg-open "$URL" >/dev/null 2>&1 || say_line "请在浏览器中打开 $URL"
+  fi
 fi
 say_line "关闭本窗口不会中断录音或课程任务。停止服务请运行 stop_sonalore.command。"

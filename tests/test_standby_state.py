@@ -179,3 +179,60 @@ class StandbyWatchTests(unittest.TestCase):
                 names = {entry.name for entry in entries}
             self.assertIn('real.md', names)
             self.assertNotIn('app-settings.json', names)
+
+
+class IdleServerWakeRecoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_startup_skips_stale_inherited_socket_instead_of_crashing(self):
+        import asyncio
+        import errno
+        import socket
+        from contextlib import ExitStack
+        from unittest.mock import AsyncMock
+        import uvicorn
+        from sonalore_app.http_runtime import IdleServer
+
+        async def app(scope, receive, send):
+            pass
+
+        with ExitStack() as sockets:
+            def handoff():
+                connection, client = socket.socketpair()
+                sockets.enter_context(client)
+                return connection.detach()
+
+            stale_fd = handoff()
+            wake_fd = handoff()
+            event_fd = handoff()
+            config = uvicorn.Config(app, host='127.0.0.1', port=0, interface='asgi3')
+            server = IdleServer(config)
+            server.enabled = True
+            server.lifespan = SimpleNamespace(state={})
+            attached = []
+
+            async def fake_connect(protocol_factory, sock):
+                attached.append(sock.fileno())
+                if sock.fileno() == stale_fd:
+                    raise OSError(errno.EINVAL, 'Invalid argument')
+                sock.close()
+
+            loop = asyncio.get_running_loop()
+            with (
+                patch.object(uvicorn.Server, 'startup', new=AsyncMock()),
+                patch.object(loop, 'connect_accepted_socket', side_effect=fake_connect),
+                patch.object(server, 'event_stream', new=AsyncMock()) as event_stream,
+                patch.dict(os.environ, {
+                    'SONALORE_IDLE_FDS': f'{stale_fd},{stale_fd}',
+                    'SONALORE_ACCEPTED_FD': str(wake_fd),
+                    'SONALORE_EVENT_FDS': f'invalid,{event_fd},{event_fd}',
+                }),
+            ):
+                await server.startup()
+                await asyncio.sleep(0)
+
+            for stream in server.event_sockets:
+                sockets.enter_context(stream)
+            self.assertEqual(attached, [stale_fd, wake_fd])
+            with self.assertRaises(OSError):
+                os.fstat(stale_fd)
+            self.assertEqual([stream.fileno() for stream in server.event_sockets], [event_fd])
+            event_stream.assert_awaited_once_with(server.event_sockets[0])

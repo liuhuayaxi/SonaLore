@@ -383,7 +383,9 @@ course_file_api.auto.busy = lambda: bool(
 )
 library_watch = LibraryWatch(app_settings, recording_store)
 library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
-sharingnotes_publisher = AutoPublisher(recording_store, courseware=CoursewareSource(CourseFiles(app_settings)))
+sharingnotes_publisher = AutoPublisher(
+    recording_store, courseware=CoursewareSource(CourseFiles(app_settings)), startup_delay=3
+)
 backup_manager = BackupManager()
 
 app.include_router(course_file_api.router)
