@@ -1,8 +1,10 @@
 """Full ASGI runtime; its imported modules are released on idle re-exec."""
 import asyncio
+from contextlib import suppress
 import hashlib
 import importlib
 import json
+import logging
 import os
 from pathlib import Path
 import signal
@@ -13,6 +15,7 @@ import time
 
 import uvicorn
 
+from .standby import inherited_connections
 from .standby_state import Activity,refreshable
 
 
@@ -88,18 +91,24 @@ class IdleServer(uvicorn.Server):
         await super().startup(sockets)
         if self.enabled:
             self.activity.last_action = time.monotonic()
-            descriptors=list(filter(None,os.environ.pop('SONALORE_IDLE_FDS','').split(',')))
-            accepted_descriptor=os.environ.pop('SONALORE_ACCEPTED_FD','')
-            if accepted_descriptor:descriptors.append(accepted_descriptor)
-            for descriptor in descriptors:
-                accepted = socket.socket(fileno=int(descriptor))
-                os.set_inheritable(accepted.fileno(), False)
-                await asyncio.get_running_loop().connect_accepted_socket(
-                    lambda: self.config.http_protocol_class(config=self.config,server_state=self.server_state,
-                        app_state=self.lifespan.state,_loop=asyncio.get_running_loop()),accepted)
-            for descriptor in filter(None,os.environ.pop('SONALORE_EVENT_FDS','').split(',')):
-                stream=socket.socket(fileno=int(descriptor));stream.setblocking(False)
-                os.set_inheritable(stream.fileno(),False)
+            loop = asyncio.get_running_loop()
+            for accepted in inherited_connections('SONALORE_IDLE_FDS', 'SONALORE_ACCEPTED_FD'):
+                try:
+                    await loop.connect_accepted_socket(
+                        lambda: self.config.http_protocol_class(
+                            config=self.config,
+                            server_state=self.server_state,
+                            app_state=self.lifespan.state,
+                            _loop=loop,
+                        ),
+                        accepted,
+                    )
+                except (OSError, ValueError) as error:
+                    # A dropped browser connection must not abort startup.
+                    logging.getLogger('uvicorn.error').debug('Skipping inherited HTTP connection: %s', error)
+                    with suppress(OSError):
+                        accepted.close()
+            for stream in inherited_connections('SONALORE_EVENT_FDS'):
                 self.event_sockets.append(stream)
                 asyncio.create_task(self.event_stream(stream))
 
