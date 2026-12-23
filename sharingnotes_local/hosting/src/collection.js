@@ -7,13 +7,20 @@ const COLLECT_WINDOW=10*60000,COLLECT_PER_READER=300,COLLECT_PER_ADDRESS=1500;
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// Browsers driven by scripts, and crawlers that run page scripts. Only names that
+// identify themselves count: a bare "bot" would also match phones such as CUBOT.
+const AUTOMATED=/headless|phantomjs|puppeteer|playwright|selenium|lighthouse|googlebot|google-inspectiontool|bingbot|baiduspider|yandexbot|applebot|bytespider|petalbot|gptbot|claudebot/i;
+export const isAutomatedBrowser=value=>typeof value==='string'&&AUTOMATED.test(value);
+
 // `user` is null for an anonymous reader: their events keep the browser's
 // tracking ID (visitor) and this page load's session, and are attributed to an
 // account later, when that browser signs in (see linkVisitor in auth.js).
 export async function collectForReader(request,env,user,origin){
  if(!['POST','OPTIONS'].includes(request.method))return new Response('Method not allowed',{status:405});
  if(request.headers.get('Origin')!==origin)return new Response('Invalid origin',{status:403});
- const discard=Boolean(user)&&isTestReader(user);
+ // Discarded batches are acknowledged, so the browser empties its queue, but
+ // nothing is stored.
+ let discard=Boolean(user)&&isTestReader(user)||isAutomatedBrowser(request.headers.get('User-Agent'));
  if(!discard&&!env.ANALYTICS)return new Response('Statistics temporarily unavailable',{status:503});
  const headers=new Headers(request.headers);headers.delete('Cookie');headers.delete('Authorization');headers.delete('Content-Length');headers.delete('X-SN-Collect-Key');
  if(env.PUBLISH_SECRET)headers.set('X-SN-Collect-Key',env.PUBLISH_SECRET);
@@ -34,6 +41,7 @@ export async function collectForReader(request,env,user,origin){
   }catch{return Response.json({error:'invalid'},{status:400});}
   if(!body||typeof body!=='object'||Array.isArray(body)||!Array.isArray(body.events)||body.events.length<1||body.events.length>20||body.events.some(e=>!e||typeof e!=='object'||Array.isArray(e)))return Response.json({error:'invalid'},{status:400});
   if(body.reader_id&&body.reader_id!==user?.id)return Response.json({error:'account_changed'},{status:409});
+  discard||=isAutomatedBrowser(body.environment?.browser);
   if(discard)return Response.json({accepted:body.events.map(e=>e.id)});
   // Bind only a batch created for the current authenticated reader. Older
   // anonymous batches remain anonymous rather than being assigned by guesswork.

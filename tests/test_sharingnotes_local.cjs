@@ -117,7 +117,7 @@ test('local MCP credentials enforce scopes and can be revoked', async t => {
   assert.equal(versionCall.status, 200);
   const versionPayload = JSON.parse((await versionCall.json()).result.content[0].text);
   assert.equal(versionPayload.status, 'current');
-  assert.equal(versionPayload.server_version, '1.6.0');
+  assert.equal(versionPayload.server_version, '1.7.0');
   assert.equal((await run('/api/connections', 'POST', { id })).status, 200);
   assert.equal((await run('/mcp', 'POST', listTools, authorized)).status, 401);
 });

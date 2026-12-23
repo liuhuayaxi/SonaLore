@@ -1,6 +1,6 @@
 import {ORIGIN} from './origin.js';
 
-export const MCP_VERSION = '1.6.0';
+export const MCP_VERSION = '1.7.0';
 // Bump the configuration version only when clients need to set up the connection again.
 export const MCP_CONFIG_VERSION = 1;
 const VERSION_PARAM = 'config_version';
