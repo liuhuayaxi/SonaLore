@@ -1,4 +1,8 @@
-"""Real macOS socket/re-exec acceptance with synthetic data and no accounts."""
+"""Real socket/re-exec acceptance with synthetic data and no accounts.
+
+macOS uses the native kqueue and also checks the memory target. Linux runs the
+same handovers through tests/linux_kqueue, so CI needs no macOS machine.
+"""
 import asyncio
 import json
 import http.client
@@ -72,8 +76,9 @@ def wait_for(test,timeout=15):
 
 
 def main():
-    if not hasattr(__import__('select'),'kqueue'):
-        raise SystemExit('This native acceptance requires macOS kqueue')
+    native=hasattr(__import__('select'),'kqueue')
+    if not native and sys.platform!='linux':
+        raise SystemExit('This acceptance requires macOS kqueue or Linux')
     import websockets
     output=ROOT/'output/standby';output.mkdir(parents=True,exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='qwen-standby-acceptance-') as raw:
@@ -82,9 +87,11 @@ def main():
         (directory/'synthetic_standby.py').write_text(FIXTURE)
         listener=socket.socket();listener.bind(('127.0.0.1',0));port=listener.getsockname()[1];listener.close()
         environment={**os.environ,'SONALORE_DATA_DIR':str(directory/'private-data'),
-             'SONALORE_STANDBY':'1','SONALORE_STANDBY_SECONDS':'.5',
+             'SONALORE_STANDBY':'1','SONALORE_STANDBY_SECONDS':'.25',
              'SONALORE_INSTANCE':'synthetic-standby-instance','FIXTURE_BOOKS':str(books),
              'PYTHONPATH':str(directory)+os.pathsep+str(ROOT)}
+        if not native:
+            environment.update(SONALORE_TEST_KQUEUE='1',PYTHONPATH=str(ROOT/'tests/linux_kqueue')+os.pathsep+environment['PYTHONPATH'])
         command=[sys.executable,'-m','sonalore_app.server','synthetic_standby:app','--host','127.0.0.1','--port',str(port)]
         log=(output/'acceptance.log').open('w')
         process=subprocess.Popen(command,cwd=ROOT,env=environment,stdout=log,stderr=log,start_new_session=True)
@@ -149,12 +156,14 @@ def main():
             # The original EventSource still has a valid chunked connection.
             assert stream.readline().startswith(b'data:')
             stream.close()
-            summary=subprocess.check_output(['vmmap','-summary',str(process.pid)],text=True,stderr=subprocess.DEVNULL)
-            match=re.search(r'Physical footprint:\s+([\d.]+)([KMG])',summary)
-            memory=float(match[1])*{'K':1/1024,'M':1,'G':1024}[match[2]]
-            assert memory<20,('Idle memory target exceeded',memory)
+            memory=None
+            if native:
+                summary=subprocess.check_output(['vmmap','-summary',str(process.pid)],text=True,stderr=subprocess.DEVNULL)
+                match=re.search(r'Physical footprint:\s+([\d.]+)([KMG])',summary)
+                memory=float(match[1])*{'K':1/1024,'M':1,'G':1024}[match[2]]
+                assert memory<20,('Idle memory target exceeded',memory)
             started=time.monotonic();process.send_signal(signal.SIGTERM);process.wait(timeout=3)
-            report={'synthetic':True,'same_pid':True,'cached_reads':True,'http_body_handoff':True,
+            report={'synthetic':True,'native_kqueue':native,'same_pid':True,'cached_reads':True,'http_body_handoff':True,
               'websocket_handoff':True,'active_work_preserved':True,'event_stream_preserved':True,
               'filesystem_wakeup':True,'keepalive_handoff':True,'scheduled_wakeup':True,
               'origin_and_host_guards':True,

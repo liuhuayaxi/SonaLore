@@ -2,8 +2,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export SONALORE_PACKAGED=1
-export SONALORE_DATA_DIR="${SONALORE_DATA_DIR:-$HOME/Library/Application Support/SonaLore}"
-export SONALORE_MODEL_PATH="${SONALORE_MODEL_PATH:-$SONALORE_DATA_DIR/models/Qwen3-ASR-1.7B-MLX-bf16}"
+if [ "$(uname -s)" = Darwin ]; then
+  export SONALORE_DATA_DIR="${SONALORE_DATA_DIR:-$HOME/Library/Application Support/SonaLore}"
+  export SONALORE_MODEL_PATH="${SONALORE_MODEL_PATH:-$SONALORE_DATA_DIR/models/Qwen3-ASR-1.7B-MLX-bf16}"
+else
+  export SONALORE_DATA_DIR="${SONALORE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/SonaLore}"
+  export SONALORE_MODEL_PATH="${SONALORE_MODEL_PATH:-$SONALORE_DATA_DIR/models/Qwen3-ASR-1.7B}"
+fi
 case "${1:-start}" in
   start) exec /bin/bash ./start_sonalore.command ;;
   prepare)

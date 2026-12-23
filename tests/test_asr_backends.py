@@ -23,9 +23,25 @@ class BackendSelectionTests(unittest.TestCase):
                 self.assertEqual(model_setup.asr_backend(), 'cuda')
                 self.assertTrue(str(model_setup.model_path()).endswith('Qwen3-ASR-1.7B'))
                 self.assertEqual(model_setup.requirements_path().name, 'requirements-windows.lock')
+            with patch.object(model_setup.sys, 'platform', 'linux'):
+                self.assertTrue(str(model_setup.model_path()).endswith('Qwen3-ASR-1.7B'))
+                self.assertEqual(model_setup.requirements_path().name, 'requirements-core.lock')
         with patch.dict(os.environ, {'SONALORE_ASR_BACKEND': 'tpu'}):
             with self.assertRaises(ValueError):
                 model_setup.asr_backend()
+
+    def test_linux_without_pytorch_never_downloads_an_unusable_model(self):
+        with (patch.object(model_setup.sys, 'platform', 'linux'),
+              patch.object(model_setup.importlib.util, 'find_spec', return_value=None) as spec,
+              patch.object(model_setup, 'prepare_model') as prepare, patch('builtins.print') as shown):
+            for action, code in (('prepare', 1), ('check', 0)):
+                with patch.object(model_setup.sys, 'argv', ['model_setup', action]), self.assertRaises(SystemExit) as stop:
+                    model_setup.main()
+                self.assertEqual(int(stop.exception.code), code)
+                self.assertIn('在线转写', shown.call_args.args[0])
+            prepare.assert_not_called()
+            spec.return_value = object()
+            self.assertFalse(model_setup.runtime_missing())
 
     def test_cuda_downloads_the_transformers_checkpoint(self):
         calls = []

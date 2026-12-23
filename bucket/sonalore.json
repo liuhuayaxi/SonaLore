@@ -1,10 +1,10 @@
 {
-    "version": "2026.12.12",
+    "version": "2026.12.23",
     "description": "Local-first workspace for lecture recordings, transcripts and course notes",
     "homepage": "https://github.com/liuhuayaxi/SonaLore",
     "license": {
         "identifier": "PolyForm-Noncommercial-1.0.0",
-        "url": "https://github.com/liuhuayaxi/SonaLore/blob/4a81de94c1515798699cc10218af0b3a307f9469/LICENSE"
+        "url": "https://github.com/liuhuayaxi/SonaLore/blob/c63c866324c7a6445ced1f87bf95dbe490ab5455/LICENSE"
     },
     "depends": [
         "main/git",
@@ -13,12 +13,12 @@
     ],
     "architecture": {
         "64bit": {
-            "url": "https://raw.githubusercontent.com/liuhuayaxi/SonaLore/4a81de94c1515798699cc10218af0b3a307f9469/LICENSE#/SonaLore-LICENSE.txt",
+            "url": "https://raw.githubusercontent.com/liuhuayaxi/SonaLore/c63c866324c7a6445ced1f87bf95dbe490ab5455/LICENSE#/SonaLore-LICENSE.txt",
             "hash": "ffcca38841adb694b6f380647e15f17c446a4d1656fed51a1e2041d064c94cc8"
         }
     },
     "pre_install": [
-        "$revision = '4a81de94c1515798699cc10218af0b3a307f9469'",
+        "$revision = 'c63c866324c7a6445ced1f87bf95dbe490ab5455'",
         "$source = Join-Path $dir 'app'",
         "git init --quiet \"$source\"",
         "if ($LASTEXITCODE -ne 0) { throw 'Cannot initialize SonaLore' }",

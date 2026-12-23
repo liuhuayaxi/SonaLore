@@ -1,0 +1,64 @@
+name: Release
+
+# Run from main: Actions -> Release -> Run workflow, with a version such as 2026.12.23.
+# Nothing is published unless the full tests and the package checks pass.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 2026.12.23
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse other branches, unknown versions and existing releases
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$GITHUB_REF" = refs/heads/main
+          [[ "$VERSION" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}(\.[0-9]+)?$ ]]
+          test -f "docs/releases/$VERSION.md"
+          ! gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$VERSION" >/dev/null 2>&1
+
+  tests:
+    needs: check
+    uses: ./.github/workflows/tests.yml
+
+  packages:
+    needs: check
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: ${{ inputs.version }}
+
+  publish:
+    needs: [tests, packages]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: SonaLore-source-packages
+          path: packages
+      - run: cd packages && sha256sum --check SHA256SUMS.txt
+      - env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "v$VERSION" packages/*.zip packages/SHA256SUMS.txt
+          --target "$GITHUB_SHA" --title "SonaLore $VERSION" --notes-file "docs/releases/$VERSION.md"
