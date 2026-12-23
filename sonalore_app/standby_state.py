@@ -10,6 +10,10 @@ SAFE_GETS = {'/api/health', '/api/config', '/api/library', '/api/session', '/api
             '/api/ai-tasks', '/api/ai/settings', '/api/ai/secrets',
             '/api/mineru/settings', '/api/course-files', '/api/notes', '/course/api/status'}
 SAFE_PAGES = {'/', '/workspace', '/library', '/tasks', '/course-files', '/course/'}
+# Every page needs these, so each standby entry saves a fresh copy.
+ALWAYS_WARM = {'/api/health', '/course/api/status', '/api/session', '/api/tasks', '/api/config', '/api/library'}
+OVERDUE_RETRY_SECONDS = 30
+OVERDUE_RETRY_LIMIT = 3600
 
 
 def cacheable(path):
@@ -65,13 +69,18 @@ class Activity:
     def __init__(self, application):
         self.application = application
         self.last_action = time.monotonic()
+        self.last_visit = float('-inf')
         self.urls = set()
         self.active = 0
         self.draining = False
         self.hibernating = False
-        self.interrupted = False
+        self.interruption = asyncio.Event()
         self.released = asyncio.Event()
         self.released.set()
+
+    @property
+    def interrupted(self):
+        return self.interruption.is_set()
 
     async def __call__(self, scope, receive, send):
         kind = scope['type']
@@ -82,11 +91,13 @@ class Activity:
         token = os.getenv('SONALORE_INSTANCE', '')
         warm = bool(token) and headers.get(b'x-sonalore-standby-warm', b'').decode() == token
         if self.draining and not warm:
-            self.interrupted = True
+            if self.hibernating:
+                return await reconnect(scope, send)
+            self.interruption.set()
             await self.released.wait()
         events = kind == 'http' and path == '/api/library/events'
         if kind == 'websocket' or (scope.get('method') not in {'GET', 'HEAD', 'OPTIONS'} and not path.startswith('/api/service/')):
-            self.last_action = time.monotonic()
+            self.last_action = self.last_visit = time.monotonic()
         candidate=kind=='http' and scope.get('method')=='GET' and cacheable(path) and not warm
         url=None
         if candidate:
@@ -94,6 +105,11 @@ class Activity:
             url=scope.get('raw_path', path.encode()).decode('ascii', errors='replace') + ('?' + query if query else '')
         if not events and not warm:
             self.active += 1
+            if (kind == 'http' and scope.get('method') == 'GET' and not path.startswith('/static/')
+                    and url not in self.urls and url not in ALWAYS_WARM):
+                # The light host cannot answer this one: someone is opening new
+                # pages, and sleeping now would make the next click wait again.
+                self.last_visit = time.monotonic()
 
         response={};chunks=[];size=0
         async def forwarded(message):
@@ -125,6 +141,36 @@ class Activity:
         finally:
             if not events and not warm:
                 self.active -= 1
+
+
+async def reconnect(scope, send):
+    """Send a request that arrived during the handover to the light host's new connection."""
+    if scope['type'] == 'websocket':
+        await send({'type': 'websocket.close', 'code': 1012})
+        return
+    query = scope.get('query_string', b'')
+    # A leading // would name another host.
+    target = b'/' + (scope.get('raw_path') or scope['path'].encode()).lstrip(b'/')
+    await send({'type': 'http.response.start', 'status': 307, 'headers': [
+        (b'location', target + (b'?' + query if query else b'')), (b'cache-control', b'no-store'),
+        (b'connection', b'close'), (b'content-length', b'0')]})
+    await send({'type': 'http.response.body', 'body': b''})
+
+
+def next_wake(deadlines, retries, now):
+    """When to wake next, and how often each deadline was already missed.
+
+    A deadline that is still due while the full service is idle is one it could
+    not settle. Waking for it at once would restart the service every few
+    seconds, so each further attempt waits twice as long.
+    """
+    missed, times = {}, []
+    for key, at in deadlines.items():
+        if at <= now:
+            missed[key] = min(OVERDUE_RETRY_LIMIT, max(OVERDUE_RETRY_SECONDS, 2 * retries.get(key, 0)))
+            at = now + missed[key]
+        times.append(at)
+    return min(times, default=None), missed
 
 
 def restore_deadlines(drive):
