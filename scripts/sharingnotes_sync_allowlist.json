@@ -5,9 +5,9 @@
     "upstream_sha256": "76ee2fc779b7b65efbc3bd5a16e7c92b86646217f93a5eb70faf19da284130c1"
   },
   "ai-shares.js": {
-    "reason": "本地阅读器挂载在 /sharingnotes 路径前缀下，文案为本机只读快照",
+    "reason": "本地阅读器挂载在 /sharingnotes 路径前缀下，文案为本机只读快照，资源版本随本地前端",
     "local_sha256": "d1bd6a660ee8de6c6776ea88f436ad6eee423134febc10714a2da03ce8e2ec89",
-    "upstream_sha256": "8f5ecff0996c6b1ecc1ffb0c0dd9eae9d17e9691aabf62282a3457b6ebff1c02"
+    "upstream_sha256": "b2f32a854010e78b509bcf654a552486334c0c3ac0b4ad7344fcb882de681d09"
   },
   "ai-site-providers.js": {
     "reason": "本地版移除站点管理员写接口 saveSiteAIProvider / removeSiteAIProvider",
@@ -20,24 +20,29 @@
     "upstream_sha256": "9f2d6d148d505667c75f2e47bad5ca444ea6e5b3f4851953d6ec56c727a501d6"
   },
   "auth-view.js": {
-    "reason": "本地版无 OAuth 登录页，静态资源使用 /sharingnotes/ 前缀",
+    "reason": "本地版无 OAuth 登录页，静态资源使用 /sharingnotes/ 前缀及本地前端版本",
     "local_sha256": "b55bebb8d4564f06c7457ae314919fea313842811c0ae57412f6a5037d6fe283",
-    "upstream_sha256": "fa35afa9c199fe218019cb721e542340911216b3ea4ce7ef7a43cff9d97c73e7"
+    "upstream_sha256": "7725f9e6abf29988282ac6ed6b6fdf1f8b20805e44d609a9296abd97f0d204a7"
   },
   "auth.js": {
-    "reason": "本地单用户模式精简为 authResponse / isTestReader 桩函数，不含 Cloudflare D1/JWT/OAuth",
+    "reason": "本地单用户模式保留 authResponse、digest、isTestReader，不含托管用户会话查询、登录及站点统计授权",
     "local_sha256": "8200615c6ad7dd229056afadf0d93633ae80cddbf3a66c45ae307fc131e67704",
-    "upstream_sha256": "c9f312cc692eb818c5d62bd07d5995c7212ba11234f285f1b8841421beb4bd50"
+    "upstream_sha256": "8a395c767cf881cdfb89a41fef144c74755d6c9769339184c9ecdcabe60edbc4"
   },
   "credentials.js": {
     "reason": "本地版无南邮学校凭据存储，readerAIQuota 在 LOCAL_READER 下短路；已同步上游 credentialModels",
     "local_sha256": "3ee16896249243502545a77b53b0199adb2bb06669d9d336440867a898cd5cfa",
     "upstream_sha256": "45e46eabf2dd7c23bfa87a97ccc09237f67faaeebaac02f0f110551c8fe97db4"
   },
+  "homework-reader.js": {
+    "reason": "本地课后作业附件采用题目 ID/文件 ID，支持 PDF 附件；链接使用 /sharingnotes 前缀",
+    "local_sha256": "265831ebd9dc20ca0a96f7f793a658bbf1184d50112feabfe52d59b6d67a1d38",
+    "upstream_sha256": "dbace04fc01e9bce5a80998a60e0ba94b08e35e1b111d34f7136114bf1c18988"
+  },
   "mcp.js": {
-    "reason": "本地 Bearer token 模式不含 hosted readingAccess 与 OAuth resource_metadata；已同步 1.4.0、check_mcp_version 及 noteUrl 修复",
-    "local_sha256": "7ebb489e019595024f7bd11c2104baed3a90575d7660303ebebd502652473469",
-    "upstream_sha256": "2f40845361bc36f3260bc8c649d547b9821d56dfa35569a4810db1680639dcec"
+    "reason": "本地 Bearer token 模式不含 hosted OAuth、更新提醒、全站统计及本地没有数据源的往年试卷；采用上游 MCP 版本和笔记、作业、课件检索协议",
+    "local_sha256": "8838c6f114a3205d5f3405b7f073cc551c6ac990581f5f983aaa27ebaa1b3b79",
+    "upstream_sha256": "93324e2d0534ac1171676701d6371d524452fbeefbe5f051879282341baf10ec"
   },
   "note-reader.js": {
     "reason": "本地 search 调用 env.refreshSearch()，课件链接使用 readerUrl(/sharingnotes/...)",

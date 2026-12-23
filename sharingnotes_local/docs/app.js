@@ -443,7 +443,7 @@ function routeFor(note, { section, heading }) {
 function setRoute(note, replace = false, target = {}) {
   if (!guideOrigin) history[replace ? "replaceState" : "pushState"](null, "", routeFor(note, target));
 }
-function showWorkspace({ replace = false, route = true, homework = false, assignment = "" } = {}) {
+function showWorkspace({ replace = false, route = true, homework = false, assignment = "", questionAnchor = "" } = {}) {
   if (!state.catalog) return;
   const fromReader = state.view === "reader";
   studyClock.flush();
@@ -486,6 +486,7 @@ function showWorkspace({ replace = false, route = true, homework = false, assign
   if (homework) {
     url.searchParams.set("view", "homework");
     if (assignment) url.searchParams.set("assignment", assignment);
+    if (assignment && /^#question-[a-f0-9]{32}$/.test(questionAnchor)) url.hash = questionAnchor;
   }
   $("reading-progress").style.width = "0";
   if (route && !guideOrigin) history[replace ? "replaceState" : "pushState"](null, "", url);
@@ -493,12 +494,12 @@ function showWorkspace({ replace = false, route = true, homework = false, assign
     (state.course ? state.course + " · " : "") + "复习工作台 · Sharing Notes";
   renderLessons();
   $("workspace").setAttribute("aria-busy", "false");
-  if (homework) void showHomeworkContent(assignment);
+  if (homework) void showHomeworkContent(assignment, url.hash);
   else if (route) void workspace?.loadReadingTime(flushed);
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-async function showHomeworkContent(assignment) {
+async function showHomeworkContent(assignment, questionAnchor = "") {
   const epoch = state.epoch;
   const course = state.course;
   const listUrl = homeworkUrl(course);
@@ -532,6 +533,10 @@ async function showHomeworkContent(assignment) {
       measureHeadings();
       updateScroll();
       if (!window.katex) $("katex-lib").addEventListener("load", () => hydrateMath(target), {once:true});
+      if (questionAnchor) {
+        const question = document.getElementById(questionAnchor.slice(1));
+        if (question && target.contains(question)) question.scrollIntoView({behavior:"instant", block:"start"});
+      }
     }
   } catch {
     if (epoch !== state.epoch) return;
@@ -540,7 +545,7 @@ async function showHomeworkContent(assignment) {
     retry.type = "button";
     retry.className = "quiet-button";
     retry.textContent = "重新加载";
-    retry.onclick = () => showHomeworkContent(assignment);
+    retry.onclick = () => showHomeworkContent(assignment, questionAnchor);
     target.append(retry);
     if (assignment) $("reader-shell").setAttribute("aria-busy", "false");
   }
@@ -1645,7 +1650,7 @@ async function restoreRoute() {
   restoreScope(params);
   renderCourses();
   if (params.has("note")) await loadNoteRoute(params);
-  else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || ""});
+  else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || "", questionAnchor:location.hash});
   else if (params.get("view") === "library") showLibrary({ replace: true });
   else if (params.get("view") === "ai") whenReaderReady(() => showAIPage({ replace: true }));
   else showWorkspace({ replace: true });
@@ -1776,7 +1781,7 @@ try {
   if (params.has("note")) {
     void katexReady.then(() => hydrateMath($("note-body")));
     await loadNoteRoute(params);
-  } else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || ""});
+  } else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || "", questionAnchor:location.hash});
   else if (params.get("view") === "library") showLibrary({ replace: true });
   else if (params.get("view") === "ai" || params.get("ai") === "1") await whenReaderReady(() => showAIPage({ replace: true }));
   else showWorkspace({ replace: true, route: !guideDestination });

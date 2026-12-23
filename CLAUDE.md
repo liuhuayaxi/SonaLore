@@ -34,7 +34,7 @@
 - `sharingnotes_local/hosting/src/` 是独立上游仓库 `../sharingnotes/hosting/src/` 的本地只读阅读器副本；同步时**只修改 `SonaLore/sharingnotes_local/`，绝不反向改写 `../sharingnotes`**。
 - 每次同步或修改 `sharingnotes_local/` 前后，运行 `.venv/bin/python scripts/check_sharingnotes_sync.py --strict` 检查漂移：
   - **非白名单模块**（未列在 `scripts/sharingnotes_sync_allowlist.json`）：必须与 `../sharingnotes/hosting/src/` 保持字节一致，上游更新后直接覆盖同步。
-  - **白名单模块**（11 个本地适配文件，见 `scripts/sharingnotes_sync_allowlist.json`）：仅保留 `LOCAL_READER`、`/sharingnotes` 前缀与本地免登录/单用户差异；若上游修复了 Bug 或变更了协议/接口（如 `mcp.js`、`credentials.js`），须人工合并进本地副本，并在必要时同步 `sharingnotes_local/hosting/server.js`。
+  - **白名单模块**（见 `scripts/sharingnotes_sync_allowlist.json`）：仅保留 `LOCAL_READER`、`/sharingnotes` 前缀、本地数据布局与免登录/单用户差异；若上游修复了 Bug 或变更了协议/接口（如 `mcp.js`、`credentials.js`），须人工合并进本地副本，并在必要时同步 `sharingnotes_local/hosting/server.js`。
 - 同步完成后必须执行两步验收：
   1. `node --test tests/test_sharingnotes_local.cjs` 全部通过；
   2. `.venv/bin/python scripts/check_sharingnotes_sync.py --update-baseline` 刷新基线，再用 `--strict` 确认退出码为 0。

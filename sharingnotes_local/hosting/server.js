@@ -140,7 +140,7 @@ async function start(folder, socket) {
         ...(/^(GET|HEAD)$/.test(incoming.method) ? {} : { body: Readable.toWeb(incoming), duplex: 'half' }),
       });
       const assets = path => {
-        if (!/^\/(?:data|media)\/[a-zA-Z0-9./_-]+$/.test(path) || path.includes('..'))
+        if (!/^\/(?:data|media|homework-bank)\/[a-zA-Z0-9./_-]+$/.test(path) || path.includes('..'))
           return new Response('', { status: 404 });
         return fetch('http://127.0.0.1:' + port + '/sharingnotes' + path, { redirect: 'error', signal: AbortSignal.timeout(60000) });
       };
