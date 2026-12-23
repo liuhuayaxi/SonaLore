@@ -5,13 +5,11 @@ import {decodeTranscript,encodeTranscript} from '../../docs/cipher.js';
 import {SQL} from './published-schema.js';
 import {blobKey} from './publish-keys.js';
 import {archivePath,ARCHIVE_SOURCE,PUBLISHED_SOURCE} from './published-archive.js';
-import {fold} from './search-text.js';
 
 const SHA=/^[a-f0-9]{64}$/;
 const JSON_TYPE='application/json; charset=utf-8';
 const DERIVED='derived/v1/';
 const SEARCH_BUILD_BATCH=6;
-const FOLDED_SOURCES_CACHE=new WeakMap();
 const KEYS={note:s=>blobKey('note',s),image:s=>blobKey('image',s),page:s=>blobKey('page',s),manifest:s=>blobKey('manifest',s)};
 
 export const fromD1=env=>env.NOTES_SOURCE==='d1';
@@ -39,13 +37,16 @@ const parse=(text,fallback)=>{try{return text?JSON.parse(text):fallback;}catch{r
 export class PublishedStore{
  constructor(env){this.env=env;this.db=env.DB;}
  async state(){return this.memoState||=await this.db.prepare(SQL.state).first()||{published_at:'',generation:''};}
- async catalog(){
+ async catalog(){return (await this.catalogWithHashes()).catalog;}
+ /** The catalog, and where the text of each of its notes is stored. */
+ async catalogWithHashes(){
   const [state,{results:courses},{results:notes},{results:materialCourses}]=await Promise.all([this.state(),this.db.prepare(SQL.courses).all(),this.db.prepare(SQL.catalogNotes).all(),this.db.prepare(SQL.materialCourses).all()]);
   const entries=notes.map(catalogEntry);
   // Like the static snapshot: courses with notes, then courses that only have materials.
   const used=new Set([...entries.map(n=>n.course),...materialCourses.map(c=>c.course)]);
   const ordered=[...new Set([...courses.map(c=>c.name),...entries.map(n=>n.course),...materialCourses.map(c=>c.course)])].filter(c=>used.has(c));
-  return {version:1,publishedAt:shanghaiTime(state.published_at),courses:ordered,notes:entries,textOnly:false,includesImages:true,authentication:'njupt'};
+  return {hashes:new Map(notes.filter(n=>SHA.test(n.note_sha256||'')).map(n=>[n.id,n.note_sha256])),
+   catalog:{version:1,publishedAt:shanghaiTime(state.published_at),courses:ordered,notes:entries,textOnly:false,includesImages:true,authentication:'njupt'}};
  }
  async manifest(){
   const state=await this.state();const key=DERIVED+'publish-manifest-'+encodeURIComponent(String(state.generation))+'.json';
@@ -173,51 +174,6 @@ export async function serveData(request,env,path,located){
  if(!file)return notFound();
  const {kind,sha,source}=file,type=kind==='image'?'image/png':kind==='page'?'image/webp':JSON_TYPE;
  return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source});
-}
-
-/**
- * Return pre-decoded, pre-folded classroom source entries for the current D1
- * publish generation using isolate memory (WeakMap keyed by env.MEDIA) backed
- * by an internal R2 derived object. Returns null when D1/R2/generation are
- * unavailable so callers fall back to live decoding.
- */
-export async function foldedSourceIndex(env,loadSources){
- if(!fromD1(env)||!env.MEDIA||!env.DB)return null;
- let generation='';
- try{
-  const state=await env.DB.prepare(SQL.state).first();
-  generation=state?.generation||'';
- }catch{return null;}
- if(!generation)return null;
- const cached=FOLDED_SOURCES_CACHE.get(env.MEDIA);
- if(cached&&cached.generation===generation)return cached.entries;
- const key=DERIVED+'search-sources-folded-'+encodeURIComponent(String(generation))+'.json';
- try{
-  const stored=await env.MEDIA.get(key);
-  if(stored){
-   const entries=parse(await stored.text(),null);
-   if(Array.isArray(entries)){
-    FOLDED_SOURCES_CACHE.set(env.MEDIA,{generation,entries});
-    return entries;
-   }
-  }
- }catch{}
- const index=await loadSources();
- if(!Array.isArray(index))return [];
- const entries=[];
- for(let i=0;i<index.length;i+=16){
-  const batch=await Promise.all(index.slice(i,i+16).map(async chunk=>{
-   if(chunk?.kind!=='source'||!/^source-\d+$/.test(chunk.section))return null;
-   try{
-    const text=await decodeTranscript(chunk.cipher,chunk.note,chunk.section,chunk.part);
-    return {note:chunk.note,section:chunk.section,text,folded:fold(text)};
-   }catch{return null;}
-  }));
-  for(const entry of batch)if(entry)entries.push(entry);
- }
- try{await env.MEDIA.put(key,JSON.stringify(entries),{httpMetadata:{contentType:JSON_TYPE}});}catch{}
- FOLDED_SOURCES_CACHE.set(env.MEDIA,{generation,entries});
- return entries;
 }
 
 /** Fetch a published data file by site path ("/data/..."), from whichever backend is active. */

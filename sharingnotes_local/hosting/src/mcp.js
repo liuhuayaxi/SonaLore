@@ -33,8 +33,8 @@ const CREATE={readOnlyHint:false,destructiveHint:false,idempotentHint:true,openW
 const UPDATE={readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false};
 const ERRORS={ambiguous:'原句在笔记中出现多次，没有写入：请从 candidates 选一个，用 block_id、start、end 或 heading、prefix/suffix 重新指定',not_found:'批注不存在，或不属于当前账号',conflict:'批注已被修改：请用返回的最新 revision 重试',anchor_mismatch:'原文已变化，无法定位，请重新调用 resolve_anchor',note_unavailable:'没有找到这篇笔记',note_id:'笔记编号无效',request_id:'request_id 无效：使用 1–80 位字母、数字或 ._:-',annotation_id:'批注标识冲突',thread_taken:'批注标识冲突',revision:'缺少 expected_revision'};
 const LOCAL_VERSION_STATUS={status:'current',server_version:MCP_VERSION,installed_config_version:1,latest_config_version:1,message:'Sharing Notes 本地 MCP 连接已是最新配置。'};
-export function createMcpServer(env,toolNames=new Set(),{scopes=['notes:read'],readerId=''}={}){
- const reader=new NoteReader(env),homework=new HomeworkReader(reader);const granted=new Set(scopes);const canRead=granted.has('annotations:read')||granted.has('annotations:write'),canWrite=granted.has('annotations:write');
+export function createMcpServer(env,toolNames=new Set(),{scopes=['notes:read'],readerId='',ctx=null}={}){
+ const reader=new NoteReader(env,ctx),homework=new HomeworkReader(reader);const granted=new Set(scopes);const canRead=granted.has('annotations:read')||granted.has('annotations:write'),canWrite=granted.has('annotations:write');
  const canReadHistory=Boolean(readerId&&granted.has('ai_history:read'));
  const server=new McpServer({name:'sharingnotes',version:MCP_VERSION},{instructions:GUIDE+(canRead&&readerId?ANNOTATION_GUIDE:'')+(canReadHistory?CONVERSATION_GUIDE:'')});
  function register(name,config,run){toolNames.add(name);server.registerTool(name,config,run);}
@@ -197,7 +197,7 @@ export default {
   }
   const transport=new WebStandardStreamableHTTPServerTransport({enableJsonResponse:true,maxRequestBodySize:65536});
   const toolNames=new Set();
-  const server=createMcpServer(env,toolNames,{scopes:ctx.auth.scope,readerId:identity.readerId});await server.connect(transport);
+  const server=createMcpServer(env,toolNames,{scopes:ctx.auth.scope,readerId:identity.readerId,ctx});await server.connect(transport);
   trackToolCalls(transport,env,ctx,identity,toolNames);
   return transport.handleRequest(request);
  }

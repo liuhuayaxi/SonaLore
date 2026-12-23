@@ -1,5 +1,6 @@
 import { NoteReader, MAX_SEARCH_OFFSET, assertSearchOffset } from "./note-reader.js";
-import { fromD1 } from "./published-data.js";
+import { fetchData, fromD1 } from "./published-data.js";
+import { openLibrary } from "./search-library.js";
 import { authResponse } from "./auth.js";
 
 const MAX_QUERY_LENGTH = 200;
@@ -29,13 +30,15 @@ function parseIntegerParam(url, name, { defaultValue, min, max }) {
  *   - `sources`: `"0"` excludes classroom transcripts; default includes them
  *   - `limit`: 1..50 (default 20)
  *   - `offset`: 0..200 (default 0)
+ *   - `ready=1`: no search yet, only have everything in memory for the next one
  *
  * Returns `{ error: "search_unavailable" }` (503) when D1 is inactive so the
  * frontend can fall back to the local search index.
  */
 // `user` is null for an anonymous reader, who searches note text only:
 // classroom transcripts stay behind sign-in whatever `sources` asks for.
-export async function searchApi(request, env, user) {
+// `library` is what worker.js began to open while the session was looked up.
+export async function searchApi(request, env, user, ctx, library) {
   if (request.method !== "GET")
     return authResponse({ error: "method_not_allowed" }, 405, { Allow: "GET" });
 
@@ -43,6 +46,19 @@ export async function searchApi(request, env, user) {
     return authResponse({ error: "search_unavailable" }, 503);
 
   const url = new URL(request.url);
+  if (url.searchParams.get("ready") === "1") {
+    if (fromD1(env)) {
+      const opened = await (library || openLibrary(env, ctx)).catch(() => null);
+      if (user) await opened?.sources().catch(() => null);
+    } else {
+      // The local snapshot uses SQLite and the cached classroom source index.
+      await Promise.allSettled([
+        env.refreshSearch?.(),
+        user && fetchData(env, url.origin, "/data/search-sources.json"),
+      ]);
+    }
+    return new Response(null, { status: 204, headers: { "Cache-Control": "no-store" } });
+  }
   const rawQuery = (url.searchParams.get("q") || "").trim();
   if (!rawQuery)
     return authResponse({ error: "query_required" }, 400);
@@ -62,8 +78,9 @@ export async function searchApi(request, env, user) {
   }
 
   try {
-    const reader = new NoteReader(env);
-    const result = await reader.search({ query, course, chapter, limit, offset, includeSources });
+    const reader = new NoteReader(env, ctx, library);
+    // Readers go to the section of a hit; only links given to others name its paragraph.
+    const result = await reader.search({ query, course, chapter, limit, offset, includeSources, blocks: false });
     return authResponse(result);
   } catch (err) {
     const message = err?.message || "搜索出错";

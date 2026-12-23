@@ -100,7 +100,7 @@ export async function readerAPI(DB, secret, upstream = fetch) {
       ANALYTICS: { fetch: request => collect(request, { DB, ALLOWED_ORIGIN: origin }) },
     };
     if (path === '/mcp') return serveMCP(request, env, user, ctx);
-    if (path === '/api/search') return searchApi(request, env, user);
+    if (path === '/api/search') return searchApi(request, env, user, ctx);
     if (path === '/api/credentials/models') return credentialModels(request, env, user, upstream);
     if (path === '/api/ai') return proxyAI(request, env, user, upstream, ctx);
     if (path === '/api/collect') return collectForReader(request, env, user, origin);
