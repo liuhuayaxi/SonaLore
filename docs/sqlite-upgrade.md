@@ -31,7 +31,7 @@
 
 首次打开旧数据库会自动升级。先停止旧版服务，保留原资料库和完整的私有状态目录。默认数据库在 `local-data/sonalore.db`，如有同名 WAL、SHM 文件也一并保留。日常 ZIP 用于资料导出，不能替代升级前的整库快照。备份可能含凭证，请勿上传。
 
-建议先在单独的代码目录中使用合成数据运行回归。下面的命令在仓库根目录执行，Python 3.12 环境需要装好 `requirements-core.lock`。
+建议先在单独的代码目录中使用合成数据运行回归。下面的命令在仓库根目录执行，Python 3.14 环境需要装好 `requirements-core.lock`。
 
 ```bash
 python -m unittest tests.test_sqlite_integrity tests.test_program_library tests.test_security_and_unified_sqlite tests.test_classroom_chat -v

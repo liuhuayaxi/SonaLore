@@ -207,6 +207,7 @@ class IdleServer(uvicorn.Server):
             atomic_json(self.standby_file,{'root':str(ROOT),'urls':entries,'watch':watch,
                         'revision':getattr(getattr(owner,'library_watch',None),'revision',time.time_ns()),
                         'wake_at':context.get('wake_at'),'deadlines':context.get('deadlines',{}),
+                        'drive_changed':context.get('drive_changed',False),
                         'knowledge_stamps':context.get('knowledge_stamps',{})})
             # Duplicate listeners and already-open SSE sockets. Uvicorn closes
             # its own descriptors; these copies survive the same-PID exec.
