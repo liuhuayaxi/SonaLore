@@ -29,6 +29,9 @@ class AutoPushQueue:
         self.edit_enabled = edit_enabled
         self.spacing = DELIVERY_SPACING_SECONDS
         self.task = None
+        # Due items whose recording is not finished. Waiting for the clock, or
+        # waking the service for them, cannot help until the recording changes.
+        self.stalled = set()
         self.wake = asyncio.Event()
         try:
             self.items = json.loads(path.read_text())
@@ -137,7 +140,9 @@ class AutoPushQueue:
             self.report(item, 'failed', '录音已移除，自动推送已停止')
             return
         if record.metadata.get('status') != 'completed':
+            self.stalled.add(item['id'])
             return
+        self.stalled.discard(item['id'])
         if item.get('kind') == 'edit':
             if not self.edit_enabled():
                 self.report(item, 'cancelled')

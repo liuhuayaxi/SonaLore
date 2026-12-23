@@ -566,14 +566,23 @@ class AutoPublisher:
     """
 
     def __init__(self, store, config=None, transport=None, state=None, debounce=5, retry=60,
-                 reconcile_interval=6 * 3600, courseware=None):
+                 reconcile_interval=6 * 3600, courseware=None, startup_delay=0):
         self.store, self.config, self.courseware = store, config, courseware
         self.transport, self.state = transport, state
         self.debounce, self.retry, self.reconcile_interval = debounce, retry, reconcile_interval
+        self.startup_delay = startup_delay
+        self.running = self.backing_off = False
         self.task = None
         self.publisher = None
         self.last = {}
         self.full = False
+
+    @property
+    def busy(self):
+        """Publishing now or about to. Standby must wait: the worker thread outlives its task."""
+        if self.publisher is None or self.task is None or self.task.done():
+            return False
+        return self.running or self.full or bool(self.publisher.state.marks) and not self.backing_off
 
     def mark(self, paths=None):
         if self.publisher is None:
@@ -633,19 +642,27 @@ class AutoPublisher:
     async def run(self):
         from .background_wakeup import library_changes
         next_reconcile = time.monotonic() + self.reconcile_interval
+        # The full check competes for the interpreter; answer the page that woke us first.
+        await asyncio.sleep(self.startup_delay)
         while True:
             version = library_changes.version
             if time.monotonic() >= next_reconcile:
                 self.full = True
                 next_reconcile = time.monotonic() + self.reconcile_interval
             if self.full or self.publisher.state.pending:
+                self.running = True
                 try:
                     results = await asyncio.to_thread(self.run_once)
                 except Exception as exc:  # noqa: BLE001 - keep the server healthy
                     results = [{'status': 'retry', 'error': str(exc)[:400]}]
                     self.last = {'at': _now(), 'error': str(exc)[:400]}
+                finally:
+                    self.running = False
                 if any(r['status'] == 'retry' for r in results):
+                    # Standby may start now; the next wake checks everything again.
+                    self.backing_off = True
                     await asyncio.sleep(self.retry)
+                    self.backing_off = False
                     continue
             await library_changes.wait(version, max(0, next_reconcile - time.monotonic()))
             await asyncio.sleep(self.debounce)  # coalesce saves of one edit
