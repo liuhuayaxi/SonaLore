@@ -890,12 +890,15 @@ def register_ai_task_routes(host) -> APIRouter:
         """Finalize legacy saved corrections locally, respecting explicit stops."""
         from sonalore_app.transcription_assist.routes import active_candidates
 
-        ids = [
-            r.id
-            for r in getattr(host.recording_store, "iter_records", host.recording_store.list_records)()
-            if r.metadata.get("status") == "completed" and active_candidates(r)
-        ]
-        for ident in ids:
+        def unfinished():
+            return [
+                r.id
+                for r in getattr(host.recording_store, "iter_records", host.recording_store.list_records)()
+                if r.metadata.get("status") == "completed" and active_candidates(r)
+            ]
+
+        # Runs right after a wake, when the page that caused it is still waiting.
+        for ident in await asyncio.to_thread(unfinished):
             await host.queue_correction_verification(ident)
 
     async def queue_correction_verification(ident):

@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from sonalore_app.api_protocol import api_mode
 from sonalore_app.asr_providers import get_asr_settings
 from sonalore_app.context_budget import DEFAULT_CONTEXT_WINDOW
+from sonalore_app.ideashell_auto_push import PENDING
 from sonalore_app.library_layout import INDEX, metadata_path
 from sonalore_app.mineru_settings import CHOICES, DEFAULT_MINERU_SETTINGS, mineru_settings, runtime_info
 from sonalore_app.paths import PRIVATE_ROOT
@@ -35,6 +36,11 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
     """Build API router and page router for settings, health, standby, and service control."""
     api_router = APIRouter()
     page_router = APIRouter()
+
+    missed_deadlines = {}
+
+    def stalled_pushes():
+        return getattr(host.ideashell_auto_push, 'stalled', ())
 
     def standby_blockers():
         """Report only operation names, so idle diagnostics never include note data."""
@@ -85,17 +91,20 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
             'recording': bool(
                 host.recording_store.active and host.recording_store.active.metadata.get('status') == 'active'
             ),
+            # Due retries too: standby would wake for them again immediately.
             'ideashell_push': any(
                 item['status'] == 'running'
-                or (item['status'] == 'queued' and item.get('next_attempt', 0) <= time.time())
+                or (item['status'] in PENDING and item['id'] not in stalled_pushes()
+                    and item.get('next_attempt', 0) <= time.time())
                 for item in host.ideashell_auto_push.items
             ),
+            'publication': host.sharingnotes_publisher.busy,
         }
         from sonalore_app.standby_state import companion_ready
 
         companion = os.getenv('SHARINGNOTES_COMPANION_PLIST')
         if companion and Path(companion).expanduser().is_file():
-            checks['publication'] = not companion_ready(
+            checks['publication'] = checks['publication'] or not companion_ready(
                 host.sharingnotes_state() / 'companion.json',
                 PRIVATE_ROOT / 'services/mode.json',
                 os.getpid(),
@@ -107,6 +116,7 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
 
     def standby_context():
         from sonalore_app.database import _RAW_OS_SCANDIR, _raw_is_dir
+        from sonalore_app.standby_state import next_wake
 
         root = host.app_settings.storage_root
         # Watch the user's library directories (and sonalore.db via http_runtime),
@@ -145,16 +155,24 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
         if drive_due is not None:
             deadlines['drive'] = drive_due
         for item in host.ideashell_auto_push.items:
-            if item['status'] in {'waiting_retry', 'queued'} and item.get('next_attempt'):
+            if item['status'] in PENDING and item.get('next_attempt') and item['id'] not in stalled_pushes():
                 deadlines['push:' + item['id']] = item['next_attempt']
-        for record in host.recording_store.iter_records():
-            package = (record.metadata.get('ai_note_summary') or {}).get('review_package')
-            if package:
-                assets = record.directory / package / 'assets'
-                if _raw_is_dir(assets):
-                    watch.append(assets)
-            if record.metadata.get('pending_segments') or (record.metadata.get('remote_backlog') or {}).get('status') == 'pending':
-                deadlines['remote-backlog'] = time.time() + 30
+        backlog = set(host.recording_store.remote_backlog_ids())
+        clips = 0
+        for directory in host.recording_store.recording_directories():
+            try:  # Transcripts are not needed, and decoding them all blocks the event loop.
+                saved = json.loads((directory / 'session.json').read_text(encoding='utf-8'))
+                package = (saved.get('ai_note_summary') or {}).get('review_package')
+                if str(saved.get('id')) in backlog:
+                    clips += len(saved.get('pending_segments') or {})
+            except (OSError, ValueError, AttributeError):
+                continue
+            if package and _raw_is_dir(directory / str(package) / 'assets'):
+                watch.append(directory / str(package) / 'assets')
+        if backlog:
+            # The running service retries these on its own, so they are overdue by
+            # now. The count makes any progress start a new, short wait.
+            deadlines[f'remote-backlog:{clips}'] = time.time()
         intelligence = host.intelligence_router.intelligence_service
         for _, rows in intelligence._note_job_index.records(intelligence.store):
             for row in rows:
@@ -164,16 +182,19 @@ def register_settings_service(host) -> tuple[APIRouter, APIRouter]:
         # A restored service resumes the real backup schedule, while standby itself
         # may sleep past it when nothing changed since the last clean backup.
         wakes = {**deadlines, 'drive': drive.standby_wake_at()} if drive_due is not None else deadlines
+        wake_at, missed = next_wake(wakes, missed_deadlines, time.time())
         return {
             'watch_dirs': [str(path) for path in watch if _raw_is_dir(path)],
             'knowledge_stamps': dict(host.knowledge_coordinator.stamps),
-            'wake_at': min(wakes.values(), default=None),
+            'wake_at': wake_at,
+            'missed_deadlines': missed,
             'deadlines': deadlines,
             'drive_changed': drive.changed,
         }
 
     def restore_standby_context(metadata):
         host.knowledge_coordinator.stamps.update(metadata.get('knowledge_stamps', {}))
+        missed_deadlines.update(metadata.get('missed_deadlines') or {})
 
     def schedule_memory_cleanup():
         from sonalore_app.runtime_memory import schedule_idle_reclaim
