@@ -129,8 +129,32 @@ function shanghaiTime(value){
 }
 const generationTag=(state,name)=>'"'+name+'-'+String(state.generation||state.published_at||'0').replace(/[^\w.-]/g,'_')+'"';
 
-/** Serve one /data/<path> request from D1/R2. */
-export async function serveData(request,env,path){
+/**
+ * Which stored file a note, figure or page address means. Only the published
+ * tables are consulted; the file itself is not read. Null when there is none.
+ */
+export async function locate(env,path){
+ const address=archivePath(path);
+ if(!address)return null;
+ const store=new PublishedStore(env),{kind}=address;
+ let sha;
+ if(kind==='note' && address.noteId)sha=(await store.noteRow(address.noteId,address.versionPrefix))?.note_sha256;
+ if(kind==='image' && await store.imageVisible(address.sha256))sha=address.sha256;
+ if(kind==='manifest')sha=(await store.pageSet(path.split('/')[1]))?.manifest_sha256;
+ if(kind==='page'){
+  const [,pdf,name]=path.split('/');
+  const thumb=name.startsWith('t'), file=await store.pageFile(pdf,Number(name.slice(thumb?1:0,-5)));
+  sha=thumb?file?.thumb_sha256:file?.full_sha256;
+ }
+ if(SHA.test(sha||''))return {kind,sha,source:PUBLISHED_SOURCE};
+ const archived=await env.DB.prepare(SQL.archive).bind(path).first();
+ return archived?{kind,sha:archived.sha256,source:ARCHIVE_SOURCE}:null;
+}
+/**
+ * Serve one /data/<path> request from D1/R2. A caller that already started
+ * locate() for the path passes its promise.
+ */
+export async function serveData(request,env,path,located){
  const store=new PublishedStore(env);
  if(!['GET','HEAD'].includes(request?.method||'GET'))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}});
  let m;
@@ -145,21 +169,10 @@ export async function serveData(request,env,path){
   return jsonResponse(request,await store.pageLinks(),etag);
  }
  if((m=/^search-(notes|sources|index)\.json$/.exec(path)))return store.searchIndex(request,m[1]==='index'?'all':m[1]);
- const address=archivePath(path);
- if(!address)return notFound();
- const {kind}=address,type=kind==='image'?'image/png':kind==='page'?'image/webp':JSON_TYPE;
- let sha;
- if(kind==='note' && address.noteId)sha=(await store.noteRow(address.noteId,address.versionPrefix))?.note_sha256;
- if(kind==='image' && await store.imageVisible(address.sha256))sha=address.sha256;
- if(kind==='manifest')sha=(await store.pageSet(path.split('/')[1]))?.manifest_sha256;
- if(kind==='page'){
-  const [,pdf,name]=path.split('/');
-  const thumb=name.startsWith('t'), file=await store.pageFile(pdf,Number(name.slice(thumb?1:0,-5)));
-  sha=thumb?file?.thumb_sha256:file?.full_sha256;
- }
- if(SHA.test(sha||''))return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':PUBLISHED_SOURCE});
- const archived=await env.DB.prepare(SQL.archive).bind(path).first();
- return archived?blobResponse(request,env,KEYS[kind](archived.sha256),type,'"'+archived.sha256+'"',{'X-Notes-Source':ARCHIVE_SOURCE}):notFound();
+ const file=await(located??locate(env,path));
+ if(!file)return notFound();
+ const {kind,sha,source}=file,type=kind==='image'?'image/png':kind==='page'?'image/webp':JSON_TYPE;
+ return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source});
 }
 
 /**

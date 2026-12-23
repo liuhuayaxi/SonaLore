@@ -228,11 +228,20 @@ const restoreMath = (text, math) => text.replace(/MATH_TOKEN_(\d+)_END/g, (raw, 
  * units[i].raw is rendered on its own; units[i].shape tells the reader which
  * rendered elements carry which block id.
  */
-export function noteBlocks(markdown, { sourceIds = [], listMarkdown = false } = {}) {
-  const top = lexer.lexer(String(markdown || ""));
-  const definitions = top.filter((t) => t.type === "def").map((t) => t.raw).join("\n");
+export function noteBlocks(markdown, options) {
+  const model = noteModel(options);
+  const units = model.read(markdown);
+  return { units, blocks: model.blocks, definitions: model.definitions };
+}
+/**
+ * The same model, built from text that arrives in pieces (note-parts.js cuts
+ * them so that this gives exactly what the whole note would). read() returns
+ * the units of one more piece; `blocks` holds everything so far.
+ */
+export function noteModel({ sourceIds = [], listMarkdown = false } = {}) {
   const ctxBase = { sources: new Set([...sourceIds].map(String)) };
-  const blocks = [], units = [], seen = new Map(), path = [];
+  const blocks = [], seen = new Map(), path = [];
+  const model = { blocks, definitions: "", read };
   const add = (type, text, extra = {}) => {
     const clean = cleanText(text);
     const key = "b" + hashText(type + "\u0001" + clean);
@@ -242,62 +251,68 @@ export function noteBlocks(markdown, { sourceIds = [], listMarkdown = false } = 
     blocks.push(block);
     return block;
   };
-  for (const token of top) {
-    const unit = { raw: token.raw, type: token.type, shape: null };
-    units.push(unit);
-    if (["space", "def", "hr"].includes(token.type)) continue;
-    const protectedMath = protectMarkdownMath(token.raw);
-    const inner = lexer.lexer((definitions ? definitions + "\n\n" : "") + protectedMath.text).filter((t) => !["space", "def"].includes(t.type));
-    const first = inner[0];
-    if (!first) continue;
-    const ctx = () => ({ ...ctxBase, images: [] });
-    const text = (fn) => { const c = ctx(); return { text: restoreMath(fn(c), protectedMath.tokens), images: c.images }; };
-    if (first.type === "heading") {
-      const { text: value } = text((c) => inlineText(first.tokens, c));
-      while (path.length && path.at(-1).depth >= first.depth) path.pop();
-      const block = add("heading", value, { depth: first.depth });
-      path.push({ depth: first.depth, text: block.text });
-      unit.shape = { id: block.id };
-    } else if (first.type === "paragraph" && /^MATH_TOKEN_\d+_END$/.test(cleanText(first.text)) && protectedMath.tokens.length === 1 && protectedMath.tokens[0].display) {
-      // A standalone $$…$$ line: protected before Marked, rendered as a formula block.
-      unit.shape = { id: add("math", mathSource(protectedMath.tokens[0].text)).id };
-    } else if (first.type === "paragraph") {
-      const { text: value, images } = text((c) => inlineText(first.tokens, c));
-      const onlyImage = !cleanText(value) && images.length;
-      const block = add(onlyImage ? "image" : "paragraph", onlyImage ? images.join(" ") : value, images.length ? { images } : {});
-      unit.shape = { id: block.id };
-    } else if (first.type === "blockMath") {
-      unit.shape = { id: add("math", mathSource(first.text)).id };
-    } else if (first.type === "table") {
-      unit.shape = { id: add("table", text((c) => tableText(first, c)).text).id };
-    } else if (first.type === "code") {
-      unit.shape = { id: add("code", first.text).id };
-    } else if (first.type === "blockquote") {
-      unit.shape = { id: add("quote", text((c) => blockText(first.tokens, c)).text).id };
-    } else if (first.type === "list") {
-      const items = (list) => list.items.map((item) => {
-        const { text: value, images } = text((c) => blockText(item.tokens, c, true));
-        const block = add("item", value, images.length ? { images } : {});
-        const children = [], childPrefixes = [];
-        const restore = (raw) => raw.replace(/MATH_TOKEN_(\d+)_END/g,
-          (marker, index) => protectedMath.tokens[index]?.raw ?? marker);
-        let prefix = listMarkdown ? item.raw.match(/^ *(?:[*+-]|\d{1,9}[.)])(?=\s|$)/)?.[0] || "" : "";
-        for (const token of item.tokens) {
-          if (token.type === "list") {
-            children.push(items(token));
-            if (listMarkdown) childPrefixes.push(restore(prefix));
+  return model;
+  function read(markdown) {
+    const top = lexer.lexer(String(markdown || ""));
+    const definitions = model.definitions = top.filter((t) => t.type === "def").map((t) => t.raw).join("\n");
+    const units = [];
+    for (const token of top) {
+      const unit = { raw: token.raw, type: token.type, shape: null };
+      units.push(unit);
+      if (["space", "def", "hr"].includes(token.type)) continue;
+      const protectedMath = protectMarkdownMath(token.raw);
+      const inner = lexer.lexer((definitions ? definitions + "\n\n" : "") + protectedMath.text).filter((t) => !["space", "def"].includes(t.type));
+      const first = inner[0];
+      if (!first) continue;
+      const ctx = () => ({ ...ctxBase, images: [] });
+      const text = (fn) => { const c = ctx(); return { text: restoreMath(fn(c), protectedMath.tokens), images: c.images }; };
+      if (first.type === "heading") {
+        const { text: value } = text((c) => inlineText(first.tokens, c));
+        while (path.length && path.at(-1).depth >= first.depth) path.pop();
+        const block = add("heading", value, { depth: first.depth });
+        path.push({ depth: first.depth, text: block.text });
+        unit.shape = { id: block.id };
+      } else if (first.type === "paragraph" && /^MATH_TOKEN_\d+_END$/.test(cleanText(first.text)) && protectedMath.tokens.length === 1 && protectedMath.tokens[0].display) {
+        // A standalone $$…$$ line: protected before Marked, rendered as a formula block.
+        unit.shape = { id: add("math", mathSource(protectedMath.tokens[0].text)).id };
+      } else if (first.type === "paragraph") {
+        const { text: value, images } = text((c) => inlineText(first.tokens, c));
+        const onlyImage = !cleanText(value) && images.length;
+        const block = add(onlyImage ? "image" : "paragraph", onlyImage ? images.join(" ") : value, images.length ? { images } : {});
+        unit.shape = { id: block.id };
+      } else if (first.type === "blockMath") {
+        unit.shape = { id: add("math", mathSource(first.text)).id };
+      } else if (first.type === "table") {
+        unit.shape = { id: add("table", text((c) => tableText(first, c)).text).id };
+      } else if (first.type === "code") {
+        unit.shape = { id: add("code", first.text).id };
+      } else if (first.type === "blockquote") {
+        unit.shape = { id: add("quote", text((c) => blockText(first.tokens, c)).text).id };
+      } else if (first.type === "list") {
+        const items = (list) => list.items.map((item) => {
+          const { text: value, images } = text((c) => blockText(item.tokens, c, true));
+          const block = add("item", value, images.length ? { images } : {});
+          const children = [], childPrefixes = [];
+          const restore = (raw) => raw.replace(/MATH_TOKEN_(\d+)_END/g,
+            (marker, index) => protectedMath.tokens[index]?.raw ?? marker);
+          let prefix = listMarkdown ? item.raw.match(/^ *(?:[*+-]|\d{1,9}[.)])(?=\s|$)/)?.[0] || "" : "";
+          for (const token of item.tokens) {
+            if (token.type === "list") {
+              children.push(items(token));
+              if (listMarkdown) childPrefixes.push(restore(prefix));
+            }
+            if (listMarkdown) prefix += token.raw;
           }
-          if (listMarkdown) prefix += token.raw;
-        }
-        return { id: block.id, children, ...(listMarkdown ? { raw: restore(item.raw), childPrefixes } : {}) };
-      });
-      unit.shape = { list: items(first) };
-    } else if (first.type === "html") {
-      const value = cleanText(decodeEntities(String(first.raw).replace(/<[^>]*>/g, "")));
-      if (value) unit.shape = { id: add("html", value).id };
+          return { id: block.id, children, ...(listMarkdown ? { raw: restore(item.raw), childPrefixes } : {}) };
+        });
+        unit.shape = { list: items(first) };
+      } else if (first.type === "html") {
+        const value = cleanText(decodeEntities(String(first.raw).replace(/<[^>]*>/g, "")));
+        if (value) unit.shape = { id: add("html", value).id };
+      }
     }
+    return units;
   }
-  return { units, blocks, definitions };
 }
 export const WHOLE_BLOCK = new Set(["math", "table", "image", "code"]);
 
@@ -360,6 +375,68 @@ export const candidateView = (o) => ({ block_id: o.block.id, start: o.start, end
  *    accepted.
  * 3. Missing or ambiguous: orphaned, keep the old quote for manual relocation.
  */
+const looseTex = (value) => String(value || "")
+  .replace(/\\(?:mathrm|text|textrm|textnormal|mathbf|boldsymbol|mathit|mathsf|operatorname)\s*\{([^{}]*)\}/g, "$1")
+  .replace(/\\(?:left|right|,|;|!|quad|qquad|enspace)\b/g, " ")
+  .replace(/[\s\u3000]+/g, " ")
+  .trim();
+const fuzzyTokens = (value) => {
+  const clean = looseTex(value).toLowerCase();
+  const set = new Set();
+  for (const m of clean.matchAll(/[\u3400-\u9fff]{2,}/g)) {
+    const run = m[0];
+    for (let i = 0; i + 1 < run.length; i++) set.add(run.slice(i, i + 2));
+  }
+  for (const m of clean.matchAll(/[a-z0-9_]{2,}/g)) set.add(m[0]);
+  return set;
+};
+function fuzzyRelocate(anchor, model) {
+  const quote = anchor.quote || "";
+  const qNorm = looseTex(quote);
+  if (qNorm.length >= 6) {
+    const subHits = model.blocks.filter((b) => !(WHOLE_BLOCK.has(b.type) && anchor.kind === "text") && looseTex(b.text).includes(qNorm));
+    if (subHits.length === 1) {
+      const b = subHits[0], at = b.text.indexOf(quote);
+      if (at >= 0) return makeAnchor(model, b, at, at + quote.length);
+      return { ...makeAnchor(model, b, 0, b.text.length), quote };
+    }
+  }
+  const qSet = fuzzyTokens(quote);
+  if (qSet.size < 8) return null;
+  const pSet = fuzzyTokens((anchor.path || []).slice(-2).join(" "));
+  const scored = [];
+  for (const b of model.blocks) {
+    if (anchor.kind === "block" && b.type !== anchor.blockType) continue;
+    if (anchor.blockType === "heading" && b.type !== "heading") continue;
+    const bSet = fuzzyTokens(b.text);
+    let shared = 0;
+    for (const t of qSet) if (bSet.has(t)) shared++;
+    if (shared < 6) continue;
+    const bpSet = fuzzyTokens(b.path.slice(-2).join(" ") + (b.type === "heading" ? " " + b.text : ""));
+    let pShared = 0;
+    for (const t of pSet) if (bpSet.has(t)) pShared++;
+    const recall = shared / qSet.size;
+    const precision = shared / Math.max(1, Math.min(bSet.size, qSet.size * 2.5));
+    const pRatio = pSet.size ? pShared / pSet.size : 0;
+    const score = recall * 0.65 + precision * 0.2 + pRatio * 0.15;
+    scored.push({ b, shared, recall, pRatio, score });
+  }
+  scored.sort((x, y) => y.score - x.score || y.shared - x.shared);
+  const top = scored[0], next = scored[1];
+  if (!top) return null;
+  const strong = (top.recall >= 0.7 && top.shared >= 6)
+    || (top.recall >= 0.5 && top.shared >= 10 && top.pRatio >= 0.3)
+    || (top.recall >= 0.6 && top.pRatio >= 0.5 && top.shared >= 6);
+  const margin = !next || top.score - next.score >= 0.08 || top.shared >= next.shared + 3;
+  if (!strong || !margin) return null;
+  const b = top.b;
+  if (WHOLE_BLOCK.has(b.type) || anchor.kind !== "text")
+    return { ...makeAnchor(model, b, 0, b.text.length, { kind: b.type === "image" ? "image" : "block" }), quote };
+  const at = quote.length >= 2 ? b.text.indexOf(quote) : -1;
+  if (at >= 0 && b.text.indexOf(quote, at + 1) < 0) return makeAnchor(model, b, at, at + quote.length);
+  return { ...makeAnchor(model, b, 0, b.text.length), quote };
+}
+
 export function resolveAnchor(anchor, model) {
   const byId = new Map(model.blocks.map((b) => [b.id, b]));
   const keep = (block, start, end) => ({ state: "anchored", anchor: { ...makeAnchor(model, block, start, end, { kind: anchor.kind, target: anchor.target }), path: block.path.slice(-6) } });
@@ -368,10 +445,18 @@ export function resolveAnchor(anchor, model) {
   if (anchor.kind === "block" || anchor.kind === "image") {
     const found = model.blocks.filter((b) => anchor.kind === "image" ? (b.images || []).includes(anchor.target) : b.type === anchor.blockType && hashText(b.text) === anchor.textHash);
     if (found.length === 1) return keep(found[0], 0, found[0].text.length);
+    if (!found.length && anchor.kind === "block") {
+      const fuzzy = fuzzyRelocate(anchor, model);
+      if (fuzzy) return { state: "anchored", anchor: fuzzy };
+    }
     return { state: "orphaned", reason: found.length ? "ambiguous" : "missing", candidates: found.slice(0, 5).map((b) => candidateView({ block: b, start: 0, end: Math.min(b.text.length, 60) })) };
   }
   const all = occurrences(model, anchor.quote).map((o) => scoreOccurrence(o, anchor));
-  if (!all.length) return { state: "orphaned", reason: "missing", candidates: [] };
+  if (!all.length) {
+    const fuzzy = fuzzyRelocate(anchor, model);
+    if (fuzzy) return { state: "anchored", anchor: fuzzy };
+    return { state: "orphaned", reason: "missing", candidates: [] };
+  }
   const inSection = all.filter((o) => o.sameSection);
   const pool = inSection.length ? inSection : all;
   let pick = null;

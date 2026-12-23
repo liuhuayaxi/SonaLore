@@ -8,8 +8,16 @@ const meta = { id: '0123456789abcdef0123', title: '平凹腔', course: '激光�
   date: '2026-12-02', version: '123456abcdef', chapters: ['谐振腔'], abstract: '', sourceCount: 0,
   file: 'notes/0123456789abcdef0123-123456abcdef.json' };
 const note = { ...meta, markdown: '# 谐振腔\n\n平凹腔的束腰位于平面镜。', sources: [] };
+const question = { id: 'a'.repeat(32), course: meta.course, chapter: '谐振腔', number: '1-2',
+  statement: '求平面镜处的束腰。', solution: '束腰位于平面镜。', attachments: [
+    { path: 'a'.repeat(32) + '/' + 'b'.repeat(32) + '.png', name: '图', type: 'image/png' },
+    { path: 'a'.repeat(32) + '/' + 'c'.repeat(32) + '.pdf', name: '原题', type: 'application/pdf' },
+  ] };
 const assets = path => path === '/data/catalog.json' ? Response.json({ courses: [meta.course], notes: [meta] })
-  : path === '/data/' + meta.file ? Response.json(note) : new Response(null, { status: 404 });
+  : path === '/data/' + meta.file ? Response.json(note)
+  : path === '/homework-bank/catalog.json' ? Response.json({ schemaVersion: 1, questions: [question] })
+  : path === '/homework-bank/' + question.attachments[0].path ? new Response(new Uint8Array([137, 80, 78, 71]))
+  : new Response(null, { status: 404 });
 
 async function fixture(t, upstream) {
   const [{ sqlite }, { readerAPI }] = await Promise.all([
@@ -102,14 +110,47 @@ test('local MCP credentials enforce scopes and can be revoked', async t => {
   const names = (await response.json()).result.tools.map(tool => tool.name);
   assert.ok(names.includes('read_note'));
   assert.ok(names.includes('check_mcp_version'));
+  assert.ok(names.includes('list_homework') && names.includes('read_homework_image'));
+  assert.ok(!names.includes('get_site_statistics') && !names.includes('list_past_papers'));
   assert.ok(!names.includes('create_annotation') && !names.includes('list_ai_conversations'));
   const versionCall = await run('/mcp', 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'check_mcp_version', arguments: {} } }, authorized);
   assert.equal(versionCall.status, 200);
   const versionPayload = JSON.parse((await versionCall.json()).result.content[0].text);
   assert.equal(versionPayload.status, 'current');
-  assert.equal(versionPayload.server_version, '1.4.0');
+  assert.equal(versionPayload.server_version, '1.6.0');
   assert.equal((await run('/api/connections', 'POST', { id })).status, 200);
   assert.equal((await run('/mcp', 'POST', listTools, authorized)).status, 401);
+});
+
+test('local MCP searches, reads and links published homework and its attachments', async t => {
+  const { run } = await fixture(t);
+  const { token } = await (await run('/api/connections', 'POST', { name: 'Homework fixture', scopes: [] })).json();
+  const headers = { Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + token };
+  let id = 0;
+  const call = async (name, args) => {
+    const response = await run('/mcp', 'POST', { jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, headers);
+    assert.equal(response.status, 200);
+    const { result } = await response.json();
+    assert.ok(!result.isError, JSON.stringify(result));
+    return { payload: JSON.parse(result.content[0].text), content: result.content };
+  };
+  const { payload: listed } = await call('list_homework', { course: meta.course, number: question.number });
+  assert.equal(listed.questions[0].id, question.id);
+  assert.match(listed.questions[0].url, /^http:\/\/localhost\/sharingnotes\/\?.*#question-[a-f0-9]{32}$/);
+  const { payload: read } = await call('read_homework', { id: question.id, include_solution: false });
+  assert.equal(read.statement, question.statement);
+  assert.ok(!Object.hasOwn(read, 'solution'));
+  assert.equal(read.attachments[0].url, origin + '/sharingnotes/homework-bank/' + question.attachments[0].path);
+  const { content: image } = await call('read_homework_image', { id: question.id, index: 1 });
+  assert.equal(image[1].type, 'image');
+  const { content: pdf } = await call('read_homework_image', { id: question.id, index: 2 });
+  assert.equal(pdf[1].type, 'resource_link');
+  assert.equal(pdf[1].mimeType, 'application/pdf');
+  const { payload: results } = await call('search', { query: '束腰', types: ['homework'] });
+  assert.equal(results.results[0].id, 'homework:' + question.id);
+  const { payload: fetched } = await call('fetch', { id: results.results[0].id });
+  assert.match(fetched.text, /解析/);
+  assert.equal(fetched.url, listed.questions[0].url);
 });
 
 test('local Sharing Notes lists models from personal AI provider via /api/credentials/models', async t => {

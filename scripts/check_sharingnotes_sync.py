@@ -29,13 +29,14 @@ BASELINE_PATH = ROOT / "scripts" / "sharingnotes_sync_allowlist.json"
 
 ALLOWED_REASONS: dict[str, str] = {
     "ai-quota.js": "本地无站点赠送 AI 额度，调整 site_ai_not_configured 提示文案",
-    "ai-shares.js": "本地阅读器挂载在 /sharingnotes 路径前缀下，文案为本机只读快照",
+    "ai-shares.js": "本地阅读器挂载在 /sharingnotes 路径前缀下，文案为本机只读快照，资源版本随本地前端",
     "ai-site-providers.js": "本地版移除站点管理员写接口 saveSiteAIProvider / removeSiteAIProvider",
     "ai-usage.js": "env.LOCAL_READER 模式下跳过 D1 站点额度查询",
-    "auth-view.js": "本地版无 OAuth 登录页，静态资源使用 /sharingnotes/ 前缀",
-    "auth.js": "本地单用户模式精简为 authResponse / isTestReader 桩函数，不含 Cloudflare D1/JWT/OAuth",
+    "auth-view.js": "本地版无 OAuth 登录页，静态资源使用 /sharingnotes/ 前缀及本地前端版本",
+    "auth.js": "本地单用户模式保留 authResponse、digest、isTestReader，不含托管用户会话查询、登录及站点统计授权",
     "credentials.js": "本地版无南邮学校凭据存储，readerAIQuota 在 LOCAL_READER 下短路；已同步上游 credentialModels",
-    "mcp.js": "本地 Bearer token 模式不含 hosted readingAccess 与 OAuth resource_metadata；已同步 1.4.0、check_mcp_version 及 noteUrl 修复",
+    "homework-reader.js": "本地课后作业附件采用题目 ID/文件 ID，支持 PDF 附件；链接使用 /sharingnotes 前缀",
+    "mcp.js": "本地 Bearer token 模式不含 hosted OAuth、更新提醒、全站统计及本地没有数据源的往年试卷；采用上游 MCP 版本和笔记、作业、课件检索协议",
     "note-reader.js": "本地 search 调用 env.refreshSearch()，课件链接使用 readerUrl(/sharingnotes/...)",
     "origin.js": "本地版用 AsyncLocalStorage 动态解析请求 origin 与 /sharingnotes 前缀",
     "search-api.js": "env.LOCAL_READER 模式下允许使用本地 SQLite 搜索",
