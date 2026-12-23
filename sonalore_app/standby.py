@@ -5,6 +5,7 @@ Cached reads and static assets do not load FastAPI, inference or PDF modules.
 """
 import hashlib
 import json
+from contextlib import suppress
 import os
 import select
 import signal
@@ -60,6 +61,39 @@ def mode(path, value):
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps({'mode':value, 'pid':os.getpid(), 'at':time.time()}))
     temporary.replace(path)
+
+
+def inherited_connections(*variables):
+    """Take ownership of optional client sockets left open across exec."""
+    seen = set()
+    for variable in variables:
+        for value in filter(None, os.environ.pop(variable, '').split(',')):
+            connection = None
+            try:
+                descriptor = int(value)
+                if descriptor < 0 or descriptor in seen:
+                    continue
+                seen.add(descriptor)
+                connection = socket.socket(fileno=descriptor)
+                connection.set_inheritable(False)
+                connection.setblocking(False)
+            except (OSError, ValueError, OverflowError):
+                if connection is not None:
+                    with suppress(OSError):
+                        connection.close()
+                continue
+            yield connection
+
+
+def register_client(queue, connections, connection):
+    descriptor = connection.fileno()
+    try:
+        queue.control([select.kevent(descriptor, filter=select.KQ_FILTER_READ, flags=select.KQ_EV_ADD)], 0, 0)
+    except OSError:
+        with suppress(OSError):
+            connection.close()
+        return
+    connections[descriptor] = connection
 
 
 def wake(listener, state, accepted=None, streams=(), idle=(), changed=False):
@@ -145,15 +179,11 @@ def run(args):
     for sig in (signal.SIGTERM,signal.SIGINT):
         signal.signal(sig,stop)
     queue.control([select.kevent(listener.fileno(),filter=select.KQ_FILTER_READ,flags=select.KQ_EV_ADD)],0,0)
-    for descriptor in filter(None,os.environ.pop('SONALORE_IDLE_FDS','').split(',')):
-        connection=socket.socket(fileno=int(descriptor));connection.setblocking(False)
-        os.set_inheritable(connection.fileno(),False);clients[connection.fileno()]=connection
-        queue.control([select.kevent(connection.fileno(),filter=select.KQ_FILTER_READ,flags=select.KQ_EV_ADD)],0,0)
+    for connection in inherited_connections('SONALORE_IDLE_FDS'):
+        register_client(queue, clients, connection)
     # Existing chunked SSE connections retain their TCP and HTTP state.
-    for descriptor in filter(None,os.environ.pop('SONALORE_EVENT_FDS','').split(',')):
-        stream = socket.socket(fileno=int(descriptor));stream.setblocking(False)
-        os.set_inheritable(stream.fileno(),False);events[stream.fileno()] = stream
-        queue.control([select.kevent(stream.fileno(),filter=select.KQ_FILTER_READ,flags=select.KQ_EV_ADD)],0,0)
+    for stream in inherited_connections('SONALORE_EVENT_FDS'):
+        register_client(queue, events, stream)
     changed = False
     soft,hard=resource.getrlimit(resource.RLIMIT_NOFILE)
     needed=len(metadata.get('watch',[]))+256
@@ -194,8 +224,12 @@ def run(args):
                     while True:
                         try:connection,_ = listener.accept()
                         except BlockingIOError:break
-                        connection.setblocking(False);clients[connection.fileno()] = connection
-                        queue.control([select.kevent(connection.fileno(),filter=select.KQ_FILTER_READ,flags=select.KQ_EV_ADD)],0,0)
+                        try:
+                            connection.setblocking(False)
+                        except OSError:
+                            connection.close()
+                            continue
+                        register_client(queue, clients, connection)
                     continue
                 if descriptor in events:
                     stream = events[descriptor]
@@ -206,7 +240,10 @@ def run(args):
                 connection = clients.get(descriptor)
                 if connection is None:continue
                 try:
-                    raw = connection.recv(65536,socket.MSG_PEEK)
+                    try:
+                        raw = connection.recv(65536, socket.MSG_PEEK)
+                    except BlockingIOError:
+                        continue
                     if not raw:raise OSError('closed')
                     if b'\r\n\r\n' not in raw:
                         wake(listener,state,accepted=connection,streams=events.values(),idle=clients.values())
