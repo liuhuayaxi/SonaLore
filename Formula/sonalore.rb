@@ -1,8 +1,8 @@
 class Sonalore < Formula
   desc "Local-first workspace for lecture recordings, transcripts and course notes"
   homepage "https://github.com/liuhuayaxi/SonaLore"
-  url "https://github.com/liuhuayaxi/SonaLore.git", revision: "4a81de94c1515798699cc10218af0b3a307f9469"
-  version "2026.12.12"
+  url "https://github.com/liuhuayaxi/SonaLore.git", revision: "c63c866324c7a6445ced1f87bf95dbe490ab5455"
+  version "2026.12.23"
   license "PolyForm-Noncommercial-1.0.0"
 
   depends_on "node"
