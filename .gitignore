@@ -62,3 +62,8 @@ sharingnotes_local/node_modules/
 
 # Recovered profiles contain personal documents and optionally credentials.
 /restores/
+
+# Local instructions for coding agents stay on this machine.
+CLAUDE.md
+AGENTS.md
+.claude/
