@@ -45,7 +45,7 @@ const HEADS = {
   place: /^(教室名称|教室|考场|考试地点|地点|考试教室|考场名称|location|place|room|cdmc)$/i,
   campus: /^(校区|考试校区|所在校区|campus|cdxqmc)$/i,
   seat: /^(座位号?|座号|seat|zwh)$/i,
-  group: /^(班级名称?|教学班|考试班级|class)$/i,
+  group: /^(班级(名称?)?|教学班|考试班级|class)$/i,
 };
 /** A table with a line of headings in it. */
 function fromTable(rows, now) {
@@ -141,10 +141,10 @@ export const readRows = (rows, now = Date.now()) => finish(fromTable(rows, now) 
 function finish(rows) {
   const seen = new Set();
   return rows.filter((row) => {
-    const key = [row.name, row.start, row.place, row.seat].join("|");
+    const key = [row.name, row.start, row.place, row.seat, row.group].join("|");
     if (!row.name || seen.has(key)) return false;
     return seen.add(key);
-  }).slice(0, 400);
+  }).slice(0, 5000); // a whole school has some 1200 in one list
 }
 
 // Files ----------------------------------------------------------------------
@@ -228,12 +228,48 @@ export function matchCourse(name, courses) {
   return near.length === 1 ? near[0] : "";
 }
 
+const alike = (name, course) => bare(name) === bare(course) ? 2 : short(name) === short(course) ? 1 : 0;
+/** What was read, ready to choose from. The rooms of one exam stand together, and
+    ticked is what is surely the reader's: the list may be that of a whole school. */
+export function arrange(exams, courses, group = "", now = Date.now()) {
+  const rows = new Map();
+  for (const exam of exams.filter(({ start }) => start)) {
+    const key = [exam.name, exam.start, exam.end, exam.group, exam.seat].join("|");
+    if (!rows.has(key)) rows.set(key, { exam, course: matchCourse(exam.name, courses), rooms: [], on: false });
+    if (exam.place && !rows.get(key).rooms.includes(exam.place)) rows.get(key).rooms.push(exam.place);
+  }
+  const all = [...rows.values()].map((row) => row.rooms.length > 1 ? { ...row, exam: { ...row.exam, place: "" } } : row);
+  const school = all.length > MOST_EXAMS;
+  for (const course of courses) {
+    const same = all.filter((row) => row.course === course), best = Math.max(...same.map(({ exam }) => alike(exam.name, course)));
+    const own = same.filter(({ exam }) => group && exam.group.toUpperCase().includes(group)), left = (row) => !over(row.exam, now);
+    // A whole school has other courses with nearly the same name.
+    const mine = (own.length ? own : same.filter(({ exam }) => alike(exam.name, course) === best && (best || !school))).filter(left);
+    // Several of one course: in a list of one's own all of them, else only the reader can tell.
+    if (mine.length === 1 || !school && !mine.some(({ exam }) => exam.group)) for (const row of mine) row.on = true;
+  }
+  return all.sort((a, b) => Number(Boolean(b.course)) - Number(Boolean(a.course)) || (a.exam.start < b.exam.start ? -1 : a.exam.start > b.exam.start ? 1 : 0));
+}
+
+// The school's own list ------------------------------------------------------
+/** A student number ends with the class and the number in it: A00000307 is 07 of class 03. */
+export const classOf = (username) => /^[A-Z]\d{8}$/i.test(username || "") ? username.slice(0, -2).toUpperCase() : "";
+/** What the school has set (exams-official.js) for a reader of this class, as far as
+    the reader has not entered it, and has not said that it is not for them. */
+export function scheduled(official, group, { items = [], skip = [] } = {}, now = Date.now()) {
+  return official.exams.filter((exam) => !over(exam, now) && !skip.includes(exam.course) && !items.some((item) => item.course === exam.course && !over(item, now)))
+    .map(({ course, name, start, end, rooms, classes }) => ({ name, course, start, end, place: classes[group] || "", seat: "", rooms }));
+}
+
 // What is kept ---------------------------------------------------------------
 /** The list as it is kept with the account; the server checks it with this, too. */
 export function normalizeExams(value) {
   if (!Array.isArray(value?.items) || value.items.length > MOST_EXAMS) throw Error("invalid");
+  if (value.skip !== undefined && !(Array.isArray(value.skip) && value.skip.length <= MOST_EXAMS && value.skip.every((course) => typeof course === "string"))) throw Error("invalid");
   const text = (word, most) => typeof word === "string" ? tidy(word).slice(0, most) : "";
-  return { items: value.items.map((item) => {
+  // Courses of the school's list that are not for this reader.
+  const skip = [...new Set((value.skip || []).map((course) => course.trim().slice(0, 80)).filter(Boolean))];
+  return { ...(skip.length ? { skip } : {}), items: value.items.map((item) => {
     const name = text(item?.name, 80), start = String(item?.start || ""), end = String(item?.end || "");
     if (!name || !valid(start) || (end && (!valid(end) || end <= start))) throw Error("invalid");
     // The course as this site writes it, to the letter: 光电子器件（全英文） with its own brackets.
