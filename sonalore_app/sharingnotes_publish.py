@@ -630,7 +630,8 @@ def store_loader(store, session_id):
 def published_courses(store, state):
     """Courses with a note online. ``*`` may select courses that nobody has decided to publish yet."""
     live = {entry.get('session') for entry in state.notes.values() if not entry.get('deleted')}
-    return {record.category for record in store.iter_records() if record.id in live and record.category}
+    courses = {record.metadata.get('category') for record in store.iter_records() if record.id in live}
+    return {course for course in courses if course}
 
 
 def session_ids_for_paths(paths):

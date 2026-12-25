@@ -15,6 +15,7 @@ from sonalore_app import courseware_publish as cp
 from sonalore_app import sharingnotes_publish
 from sonalore_app.sharingnotes_courseware import CoursewareSource, material_id
 from sonalore_app.sharingnotes_export import export_note
+from sonalore_app.storage import RecordingRecord
 from sonalore_app.sharingnotes_mock_api import MockPublishAPI
 from sonalore_app.sharingnotes_publish import (
     AutoPublisher, PublishConfig, Publisher, PublishError, PublishState, build_upsert)
@@ -395,21 +396,12 @@ class UnusedCoursewareTests(CoursewareHarness):
     def _automatic(self, materials, category=COURSE, first=None):
         value = {**self.note_session(), 'category': category}
 
-        class Record:
-            id = 'rec-1'
+        class Store:  # real records: what they offer is what the server has
+            def iter_records(store):
+                return [store.find('rec-1')]
 
-            def __init__(self):
-                self.category = category
-
-            def public(self):
-                return copy.deepcopy(value)
-
-        class Store:
-            def iter_records(self):
-                return [Record()]
-
-            def find(self, ident):
-                return Record()
+            def find(store, ident):
+                return RecordingRecord(self.tmp / 'rec', copy.deepcopy(value))
 
         auto = AutoPublisher(Store(), PublishConfig('https://notes.example', 't', ['*'], materials),
                              transport=self.api, state=self.state, courseware=self.source)
