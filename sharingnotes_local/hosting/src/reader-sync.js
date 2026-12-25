@@ -2,6 +2,7 @@ import { credentialRow, publicCredentials } from "./credentials.js";
 import { readJSON, sameOrigin, seal, unseal } from "./secure-data.js";
 import { authResponse } from "./auth.js";
 import { GUIDE_PREFERENCE } from "../../docs/site-guide-state.js";
+import { EXAMS_PREFERENCE, normalizeExams } from "../../docs/exam-schedule.js";
 const NOTE = /^[a-f0-9]{20}$/,
   PDF = /^[a-f0-9]{64}$/,
   ID = /^[A-Za-z0-9:_-]{1,120}$/;
@@ -38,6 +39,7 @@ export function normalizeItem(kind, key, value) {
     };
   if (kind === "preference" && ["site-guide", GUIDE_PREFERENCE].includes(key) && value.seen === true)
     return { seen: true };
+  if (kind === "preference" && key === EXAMS_PREFERENCE) return normalizeExams(value);
   if (kind === "preference" && key === "connections-archive" &&
       Array.isArray(value.ids) && value.ids.length <= 100 &&
       value.ids.every((id) => typeof id === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(id)))

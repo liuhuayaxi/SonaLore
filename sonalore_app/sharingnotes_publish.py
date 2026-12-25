@@ -8,6 +8,8 @@ upsert is replayed. Contract: sharingnotes-code ``contract/README.md``.
 Configuration (environment wins over ``<PRIVATE_ROOT>/sharingnotes-publish/config.json``):
 ``SHARINGNOTES_PUBLISH_URL``, ``SHARINGNOTES_PUBLISH_TOKEN`` and
 ``SHARINGNOTES_PUBLISH_COURSES`` (comma separated; ``*`` selects all courses; empty publishes nothing).
+``SHARINGNOTES_PUBLISH_MATERIALS`` or ``"materials"``: ``notes`` (default) sends only the courseware that
+published notes use; ``all`` sends every finished AI PDF of the courses that have a published note.
 For the official site on macOS, a missing token is read from the shared Keychain item.
 """
 from __future__ import annotations
@@ -43,8 +45,13 @@ KEYCHAIN_ACCOUNT = 'sharingnotes'
 NOTES_PATH = '/api/publish/v1/notes'
 DELETE_PATH = '/api/publish/v1/notes/delete'
 BLOBS_PATH = '/api/publish/v1/blobs'
+MATERIALS_PATH = '/api/publish/v1/backfill/materials'
 MAX_REPLAYS = 3
 BLOB_CONCURRENCY = 8
+UPLOAD_CHUNK = 256 * 1024
+UPLOAD_ANSWER = 300  # seconds for the server to take in and store what has been sent
+LARGE_BLOB = 8 * 1024 * 1024
+PDF_LIMIT = 100 * 1024 * 1024  # what the server takes in one request
 
 
 class PublishError(RuntimeError):
@@ -75,9 +82,10 @@ def _read_keychain_token():
 
 
 class PublishConfig:
-    def __init__(self, url='', token='', courses=()):
+    def __init__(self, url='', token='', courses=(), materials='notes'):
         self.url = str(url or '').strip().rstrip('/')
         self.token = str(token or '').strip()
+        self.all_materials = str(materials or '').strip() == 'all'
         self._uses_keychain = False
         self.courses = [c for c in (str(v).strip() for v in courses) if c]
         if self.url:
@@ -102,7 +110,8 @@ class PublishConfig:
         courses = os.environ.get('SHARINGNOTES_PUBLISH_COURSES')
         courses = [c for c in courses.split(',')] if courses is not None else saved.get('courses') or []
         token = (os.environ.get('SHARINGNOTES_PUBLISH_TOKEN') or '').strip() or saved.get('token')
-        config = cls(os.environ.get('SHARINGNOTES_PUBLISH_URL') or saved.get('url'), token, courses)
+        config = cls(os.environ.get('SHARINGNOTES_PUBLISH_URL') or saved.get('url'), token, courses,
+                     os.environ.get('SHARINGNOTES_PUBLISH_MATERIALS') or saved.get('materials'))
         if read_keychain:
             config.load_keychain()
         return config
@@ -147,13 +156,23 @@ class HttpTransport:
     def close(self):
         self._client.close()
 
+    def _pieces(self, body):
+        """A body given to TLS as a whole must be gone within one timeout, however
+        large it is. In pieces the timeout only ends an upload that has stopped."""
+        if len(body) <= UPLOAD_CHUNK:
+            return body, {}, httpx.USE_CLIENT_DEFAULT
+        return ((body[at:at + UPLOAD_CHUNK] for at in range(0, len(body), UPLOAD_CHUNK)),
+                {'Content-Length': str(len(body))}, httpx.Timeout(self.timeout, read=max(self.timeout, UPLOAD_ANSWER)))
+
     def request(self, method, path, body=b'', content_type='application/json'):
+        content, headers, timeout = self._pieces(body or b'')
         try:
             response = self._client.request(
-                method, self.base_url + path, content=body or b'',
-                headers={'Content-Type': content_type},
+                method, self.base_url + path, content=content,
+                headers={'Content-Type': content_type, **headers}, timeout=timeout,
             )
-        except (httpx.HTTPError, OSError, ValueError) as exc:
+        # RuntimeError: the client was closed because the server is going to sleep.
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
             raise PublishError(f'发布接口不可达：{exc}') from None
         status = response.status_code
         try:
@@ -217,6 +236,7 @@ class PublishState:
         self.pending_path = self.path.with_name(self.path.stem + '.pending.json')
         self.lock = threading.RLock()
         self.notes, self.sessions, self.marks = {}, {}, {}
+        self.materials = {}  # courseware no note uses: id -> {sha256, status}
         self.blobs = set()  # "kind/sha256" the server confirmed it stores
         self.reload()
 
@@ -245,6 +265,7 @@ class PublishState:
         with self.lock:
             self.notes = data.get('notes') if isinstance(data.get('notes'), dict) else {}
             self.sessions = data.get('sessions') if isinstance(data.get('sessions'), dict) else {}
+            self.materials = data.get('materials') if isinstance(data.get('materials'), dict) else {}
             self.blobs = set(data.get('blobs') or []) if isinstance(data.get('blobs'), list) else set()
             with _process_lock(self.pending_path):
                 self.marks = self._read_marks()
@@ -252,7 +273,8 @@ class PublishState:
     def save(self):
         with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-            atomic_json(self.path, {'notes': self.notes, 'sessions': self.sessions, 'blobs': sorted(self.blobs)})
+            atomic_json(self.path, {'notes': self.notes, 'sessions': self.sessions, 'materials': self.materials,
+                                    'blobs': sorted(self.blobs)})
 
     def mark(self, session_ids):
         with self.lock, _process_lock(self.pending_path):
@@ -300,6 +322,7 @@ class Publisher:
         # Optional hook: exported -> dict of build_upsert courseware kwargs plus
         # ``blobs`` {sha256: (kind, content_type, bytes)} for PDFs/pages/manifests.
         self.courseware = courseware
+        self._large = threading.Lock()  # one large file at a time: they share the line, and the memory
 
     def _record(self, session_id, **fields):
         with self.state.lock:
@@ -327,11 +350,12 @@ class Publisher:
 
     def _put(self, descriptor, payload):
         path = f"{BLOBS_PATH}/{descriptor['kind']}/{descriptor['sha256']}"
-        if isinstance(payload, Path):  # courseware is read only when the server lacks it
-            payload = payload.read_bytes()
-            if hashlib.sha256(payload).hexdigest() != descriptor['sha256']:
-                raise PublishError(f"{descriptor['kind']} 文件在发布时被修改，下次再发布")
-        status, response = self.transport.request('PUT', path, payload, descriptor['contentType'])
+        with self._large if descriptor['size'] > LARGE_BLOB else contextlib.nullcontext():
+            if isinstance(payload, Path):  # courseware is read only when the server lacks it
+                payload = payload.read_bytes()
+                if hashlib.sha256(payload).hexdigest() != descriptor['sha256']:
+                    raise PublishError(f"{descriptor['kind']} 文件在发布时被修改，下次再发布")
+            status, response = self.transport.request('PUT', path, payload, descriptor['contentType'])
         if status >= 300 or not isinstance(response, dict) or response.get('status') != 'accepted':
             error = response.get('error') if isinstance(response, dict) else None
             raise PublishError(error or f"上传 {descriptor['kind']} 失败（HTTP {status}）")
@@ -428,6 +452,11 @@ class Publisher:
         except OSError as exc:
             raise PublishError(f'读取课件失败：{exc}') from None
         blobs.update(extra.pop('blobs', {}) or {})
+        large = [m['title'] for m in extra.get('materials') or () if m['bytes'] > PDF_LIMIT]
+        if large:  # refused however often it is sent; say what has to be done instead of trying again
+            error = f"课件 {'、'.join(large)} 超过 100 MB，压缩后才能发布"
+            self._record(session_id, status='invalid', error=error[:400])
+            return {'session': session_id, 'status': 'invalid', 'error': error}
         previous = self.state.notes.get(note['id']) or {}
         if previous.get('deleted') and not force:
             return {'session': session_id, 'id': note['id'], 'status': 'skipped_deleted'}
@@ -505,6 +534,64 @@ class Publisher:
                 results += self._sync([(i, loader(i)) for i in follow], read_asset, False)
             return results
 
+    def publish_materials(self, courses):
+        """Send the finished AI PDFs of these courses that no published note uses:
+        nobody else does. Those a note uses go along with it, in newer versions too."""
+        if not self.courseware:
+            return []
+        with _process_lock(self.state.path):
+            self.state.reload()
+            with self.state.lock:
+                used = {ident for entry in self.state.notes.values() if not entry.get('deleted')
+                        for ident in entry.get('materials') or ()}
+            results = []
+            for course in sorted(course for course in courses if course_selected(self.courses, course)):
+                try:
+                    available = self.courseware.materials(course)
+                except (OSError, ValueError) as exc:
+                    results.append({'course': course, 'status': 'retry', 'error': f'读取课件失败：{exc}'[:400]})
+                    continue
+                for material, path in available:
+                    before = self.state.materials.get(material['id']) or {}
+                    if material['id'] in used or before.get('sha256') == material['sha256']:
+                        continue
+                    try:
+                        answer = self._publish_material(material, path)
+                    except PublishError as exc:
+                        results.append({'material': material['title'], 'status': 'retry', 'error': str(exc)[:400]})
+                        continue
+                    with self.state.lock:
+                        self.state.materials[material['id']] = {'sha256': material['sha256'], 'at': _now(), **answer}
+                        self.state.save()
+                    if answer['status'] != 'online':
+                        results.append({'material': material['title'], **answer})
+            return results
+
+    def _publish_material(self, material, path):
+        """The server only adds courseware this way, it does not replace any."""
+        status, known = self.transport.request('GET', f"{MATERIALS_PATH}/{material['id']}")
+        if status >= 400 or not isinstance(known, dict) or known.get('state') not in {'visible', 'absent'}:
+            raise PublishError(f'查询课件失败（HTTP {status}）')
+        if known['state'] == 'visible':
+            if known.get('version') == material['sha256']:
+                return {'status': 'online'}
+            return {'status': 'outdated', 'error': '线上是这份课件的旧版本；没有笔记用到它，不能自动替换'}
+        if material['bytes'] > PDF_LIMIT:
+            return {'status': 'too_large', 'error': '超过 100 MB，压缩后才能发布'}
+        blobs = {material['sha256']: ('pdf', 'application/pdf', path)}
+        message = {'contractVersion': CONTRACT_VERSION, 'material': material, 'pageSet': None}
+        self._ensure_blobs(blobs, blobs)
+        for _ in range(MAX_REPLAYS):
+            response = self._call(MATERIALS_PATH, message)
+            if response.get('status') != 'missing_blobs':
+                break
+            self._upload_missing(response.get('missingBlobs'), blobs)
+        if response.get('status') == 'accepted':
+            return {'status': 'accepted'}
+        if response.get('status') in {'missing_blobs', 'conflict'}:  # somebody else has just added it: look again
+            raise PublishError(response.get('error') or '上传缺失资源后服务端仍报告缺失')
+        return {'status': str(response.get('status') or 'invalid_response'), 'error': str(response.get('error') or '')[:400]}
+
     def _sync(self, sessions, read_asset, force):
         results = []
         for session_id, load in sessions:
@@ -540,6 +627,12 @@ def store_loader(store, session_id):
     return load
 
 
+def published_courses(store, state):
+    """Courses with a note online. ``*`` may select courses that nobody has decided to publish yet."""
+    live = {entry.get('session') for entry in state.notes.values() if not entry.get('deleted')}
+    return {record.category for record in store.iter_records() if record.id in live and record.category}
+
+
 def session_ids_for_paths(paths):
     """Recording ids touched by changed paths (the ``session.json`` beside them)."""
     found = []
@@ -572,17 +665,19 @@ class AutoPublisher:
         self.debounce, self.retry, self.reconcile_interval = debounce, retry, reconcile_interval
         self.startup_delay = startup_delay
         self.running = self.backing_off = False
+        self.all_materials = False
         self.task = None
         self.publisher = None
         self.last = {}
         self.full = False
+        self.materials = False  # courseware that no note uses is to be looked through
 
     @property
     def busy(self):
         """Publishing now or about to. Standby must wait: the worker thread outlives its task."""
         if self.publisher is None or self.task is None or self.task.done():
             return False
-        return self.running or self.full or bool(self.publisher.state.marks) and not self.backing_off
+        return self.running or self.full or (bool(self.publisher.state.marks) or self.materials) and not self.backing_off
 
     def mark(self, paths=None):
         if self.publisher is None:
@@ -605,9 +700,15 @@ class AutoPublisher:
         ids = list(self.publisher.state.pending)
         if self.full:
             self.full = False
+            self.materials = self.all_materials
             ids = list(dict.fromkeys([*ids, *self._all_ids()]))
         results = self.publisher.sync([(i, store_loader(self.store, i)) for i in ids],
                                       loader=lambda i: store_loader(self.store, i))
+        if self.materials:
+            self.materials = False
+            extra = self.publisher.publish_materials(published_courses(self.store, self.publisher.state))
+            self.materials = any(r['status'] == 'retry' for r in extra)
+            results += extra
         changed = [r for r in results if r['status'] not in {'unchanged', 'skipped_course', 'skipped_unpublishable', 'skipped_deleted'}]
         self.last = {'at': _now(), 'checked': len(results), 'results': changed[-50:]}
         return results
@@ -637,6 +738,7 @@ class AutoPublisher:
                                    config.courses, self.state or PublishState(state_path(config.url)),
                                    courseware=self.courseware)
         library_changes.callbacks.add(self.mark)
+        self.all_materials = config.all_materials
         self.full = True
 
     async def run(self):
@@ -649,7 +751,7 @@ class AutoPublisher:
             if time.monotonic() >= next_reconcile:
                 self.full = True
                 next_reconcile = time.monotonic() + self.reconcile_interval
-            if self.full or self.publisher.state.pending:
+            if self.full or self.materials or self.publisher.state.pending:
                 self.running = True
                 try:
                     results = await asyncio.to_thread(self.run_once)

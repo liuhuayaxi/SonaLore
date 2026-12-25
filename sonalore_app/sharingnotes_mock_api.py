@@ -14,7 +14,8 @@ import threading
 from pathlib import Path
 
 from .durable import atomic_bytes, atomic_json
-from .sharingnotes_publish import BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, NOTES_PATH, PublishError
+from .sharingnotes_publish import (
+    BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, MATERIALS_PATH, NOTES_PATH, PublishError)
 
 KINDS = {'note': 'application/json', 'manifest': 'application/json', 'image': 'image/png',
          'page': 'image/webp', 'pdf': 'application/pdf'}
@@ -42,6 +43,7 @@ class MockPublishAPI:
         self.lock = threading.RLock()
         self.notes, self.descriptors, self.tombstones = {}, {}, {}
         self.delete_requests = {}
+        self.materials = {}  # those added without a note
         self.stored = set()
         self.calls = []
         self.drop_next_response = False
@@ -49,6 +51,7 @@ class MockPublishAPI:
             data = json.loads((self.directory / 'state.json').read_text(encoding='utf-8'))
             self.notes, self.descriptors = data['notes'], data['descriptors']
             self.tombstones, self.stored = data['tombstones'], set(data['stored'])
+            self.materials = data.get('materials', {})
             if 'deleteRequests' in data:
                 self.delete_requests = data['deleteRequests']
             else:
@@ -62,6 +65,7 @@ class MockPublishAPI:
             atomic_bytes(self.directory / 'blobs' / kind / sha, payload)
         atomic_json(self.directory / 'state.json', {'notes': self.notes, 'descriptors': self.descriptors,
                                                     'tombstones': self.tombstones, 'stored': sorted(self.stored),
+                                                    'materials': self.materials,
                                                     'deleteRequests': self.delete_requests})
 
     def visible(self, note_id):
@@ -79,6 +83,9 @@ class MockPublishAPI:
     def _handle(self, method, path, body, content_type):
         if method == 'PUT' and path.startswith(BLOBS_PATH + '/'):
             return self._put(path[len(BLOBS_PATH) + 1:], body, content_type)
+        if method == 'GET' and path.startswith(MATERIALS_PATH + '/'):
+            known = self._material(path[len(MATERIALS_PATH) + 1:])
+            return 200, {'state': 'visible', 'version': known['sha256']} if known else {'state': 'absent'}
         if method != 'POST':
             return 405, _response('rejected', error='method not allowed')
         try:
@@ -93,7 +100,30 @@ class MockPublishAPI:
             return self._upsert(message)
         if path == DELETE_PATH:
             return self._delete(message)
+        if path == MATERIALS_PATH:
+            return self._add_material(message)
         return 404, _response('rejected', error='unknown route')
+
+    def _material(self, ident):
+        listed = [m for entry in self.notes.values() for m in entry['materials'] if m['id'] == ident]
+        return listed[-1] if listed else self.materials.get(ident)
+
+    def _add_material(self, message):
+        material = message.get('material')
+        if set(message) != {'contractVersion', 'material', 'pageSet'} or not isinstance(material, dict) \
+                or material.get('url') != f"/media/pdf-{material.get('sha256')}.pdf":
+            return 400, _response('rejected', error='invalid material', operation='backfill_material')
+        op = {'operation': 'backfill_material', 'ident': material['id']}
+        if self._material(material['id']):
+            return 409, _response('conflict', error='Material already exists', **op)
+        descriptor = self.descriptors.get(material['sha256'])
+        if not descriptor or descriptor['size'] != material['bytes']:
+            return 400, _response('rejected', error='unregistered blob reference', **op)
+        if material['sha256'] not in self.stored:
+            return 409, _response('missing_blobs', missing=[descriptor], **op)
+        self.materials[material['id']] = material
+        self._persist()
+        return 200, _response('accepted', **op)
 
     def _register(self, descriptor):
         sha, kind = descriptor.get('sha256'), descriptor.get('kind')

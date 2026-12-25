@@ -10,10 +10,12 @@ manual catch-up, a dry run, or testing against the in-process mock API.
   .venv/bin/python scripts/publish_sharingnotes.py --mock /tmp/sharingnotes-mock --courses 信号与系统
   .venv/bin/python scripts/publish_sharingnotes.py --serve-mock /tmp/sharingnotes-mock --port 8799
   .venv/bin/python scripts/publish_sharingnotes.py --session <recording-id>
+  .venv/bin/python scripts/publish_sharingnotes.py --materials
   .venv/bin/python scripts/publish_sharingnotes.py --delete <note-id> --expected-version <version>
 
 Configure ``SHARINGNOTES_PUBLISH_URL`` / ``SHARINGNOTES_PUBLISH_TOKEN`` /
 ``SHARINGNOTES_PUBLISH_COURSES`` or ``<private data>/sharingnotes-publish/config.json``.
+``"materials": "all"`` there also publishes courseware that no note uses.
 On macOS, the official site can reuse the shared Keychain token.
 """
 import argparse
@@ -28,7 +30,7 @@ sys.path.insert(0, str(ROOT))
 
 from sonalore_app.sharingnotes_export import export_note  # noqa: E402
 from sonalore_app.sharingnotes_publish import (  # noqa: E402
-    PublishConfig, PublishState, Publisher, build_upsert, course_selected, state_path, store_loader)
+    PublishConfig, PublishState, Publisher, build_upsert, course_selected, published_courses, state_path, store_loader)
 
 SKIPPED_STATUSES = {'unchanged', 'skipped_course', 'skipped_unpublishable', 'skipped_deleted'}
 
@@ -38,6 +40,7 @@ def main():
     parser.add_argument('--session', action='append', default=[], help='只发布指定录音（可重复）')
     parser.add_argument('--courses', help='逗号分隔的课程，* 为所有课程；覆盖配置')
     parser.add_argument('--force', action='store_true', help='内容未变也重新提交')
+    parser.add_argument('--materials', action='store_true', help='只补发没有笔记用到的课件（仅限已有笔记上线的课程）')
     parser.add_argument('--dry-run', action='store_true', help='只在本机生成消息并统计，不发请求')
     parser.add_argument('--mock', metavar='DIR', help='发到保存在 DIR 的本机模拟接口')
     parser.add_argument('--serve-mock', metavar='DIR', help='在 127.0.0.1:--port 运行保存在 DIR 的模拟接口')
@@ -100,8 +103,11 @@ def main():
             return 0 if result.get('status') == 'deleted' else 1
         if not courses:
             raise SystemExit('没有要发布的课程：设置 SHARINGNOTES_PUBLISH_COURSES 或 --courses')
-        results = publisher.sync([(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
-                                 loader=lambda ident: store_loader(recording_store, ident))
+        results = [] if args.materials else publisher.sync(
+            [(ident, store_loader(recording_store, ident)) for ident in ids], force=args.force,
+            loader=lambda ident: store_loader(recording_store, ident))
+        if args.materials or (config.all_materials and not args.session):
+            results += publisher.publish_materials(published_courses(recording_store, state))
         for item in results:
             if item['status'] not in SKIPPED_STATUSES:
                 print(json.dumps(item, ensure_ascii=False))

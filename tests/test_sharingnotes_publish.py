@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import zlib
 from pathlib import Path
@@ -605,6 +606,111 @@ class TransportAndConcurrencyTests(Harness):
                 transport.request('POST', '/html-502', b'{}')
             with self.assertRaisesRegex(PublishError, '发布接口不可达'):
                 transport.request('POST', '/connect-fail', b'{}')
+
+
+    def test_a_large_upload_may_take_longer_than_the_timeout_while_it_moves(self):
+        import datetime
+        import socket
+        import ssl
+        import time
+
+        import httpx
+        from cryptography import x509
+        from cryptography.hazmat.primitives import hashes, serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.x509.oid import NameOID
+
+        key, name = ec.generate_private_key(ec.SECP256R1()), x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, 'localhost')])
+        now = datetime.datetime.now(datetime.timezone.utc)
+        cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+                .serial_number(1).not_valid_before(now - datetime.timedelta(days=1)).not_valid_after(now + datetime.timedelta(days=1))
+                .sign(key, hashes.SHA256()))
+        pem = self.tmp / 'server.pem'
+        pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+                        + cert.public_bytes(serialization.Encoding.PEM))
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(pem)
+        listener = socket.socket()
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 65536)
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        got = {}
+
+        def slow():
+            raw, _ = listener.accept()
+            with context.wrap_socket(raw, server_side=True) as line:
+                data = b''
+                while b'\r\n\r\n' not in data:
+                    data += line.recv(65536)
+                head, _, body = data.partition(b'\r\n\r\n')
+                got['head'], size = head.decode(), len(body)
+                while size < len(payload):
+                    size += len(line.recv(65536))
+                    time.sleep(.004)
+                got['size'] = size
+                line.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 21\r\n\r\n{"status":"accepted"}')
+
+        payload = b'%PDF-' + os.urandom(1024) * 12 * 1024
+        thread = threading.Thread(target=slow, daemon=True)
+        thread.start()
+        transport = HttpTransport(f'https://127.0.0.1:{listener.getsockname()[1]}', 'tok', timeout=.6, allow_redirects=False)
+        transport._client.close()
+        transport._client = httpx.Client(timeout=.6, verify=False, trust_env=False)
+        self.addCleanup(transport.close)
+        started = time.monotonic()
+        with isolation.allow_test_server(types.SimpleNamespace(socket=listener)):
+            self.assertEqual(transport.request('PUT', '/blob', payload, 'application/pdf'), (200, {'status': 'accepted'}))
+        self.assertGreater(time.monotonic() - started, .6, 'it did take longer than the timeout')
+        self.assertEqual(got['size'], len(payload))
+        self.assertIn(f'content-length: {len(payload)}', got['head'].lower())
+        self.assertNotIn('chunked', got['head'].lower())
+
+    def test_a_closed_client_keeps_the_note_for_later(self):
+        transport = HttpTransport('https://notes.example', 'tok')
+        transport.close()
+        with self.assertRaisesRegex(PublishError, '发布接口不可达'):
+            transport.request('POST', '/ok', b'{}')
+        self.publisher.transport = transport
+        self.state.mark(['rec-1'])
+        with patch('sonalore_app.sharingnotes_export.read_note_asset', lambda directory, package, name: self.image):
+            result, = self.publisher.sync([('rec-1', session)])
+        self.assertEqual(result['status'], 'retry')
+        self.assertEqual(self.state.pending, ['rec-1'])
+
+    def test_large_files_go_one_after_the_other(self):
+        active, peak, gate = 0, 0, threading.Lock()
+        payloads = {}
+        for i in range(4):
+            path = self.tmp / f'{i}.pdf'
+            path.write_bytes(b'%PDF-' + bytes([i]) * 2000)
+            payloads[sharingnotes_publish._sha(path.read_bytes())] = ('pdf', 'application/pdf', path)
+        original = self.api.request
+
+        def tracking(method, *args):
+            nonlocal active, peak
+            if method != 'PUT':
+                return original(method, *args)
+            with gate:
+                active += 1
+                peak = max(peak, active)
+            threading.Event().wait(.03)
+            with gate:
+                active -= 1
+            return original(method, *args)
+
+        self.api.request = tracking
+        with patch.object(sharingnotes_publish, 'LARGE_BLOB', 1000):
+            self.assertEqual(self.publisher._ensure_blobs(payloads, payloads)[0], 4)
+        self.assertEqual(peak, 1)
+
+    def test_all_courseware_is_only_published_when_it_is_asked_for(self):
+        path = self.tmp / 'config.json'
+        for saved, wanted in (({}, False), ({'materials': 'notes'}, False), ({'materials': 'all'}, True)):
+            path.write_text(json.dumps({'url': 'https://notes.example', 'token': 't', 'courses': ['*'], **saved}))
+            with patch.dict(os.environ, {}, clear=False):
+                os.environ.pop('SHARINGNOTES_PUBLISH_MATERIALS', None)
+                self.assertEqual(PublishConfig.load(path).all_materials, wanted)
 
 
 if __name__ == '__main__':

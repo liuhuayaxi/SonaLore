@@ -7,14 +7,17 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pymupdf
 
 from sonalore_app import courseware_publish as cp
+from sonalore_app import sharingnotes_publish
 from sonalore_app.sharingnotes_courseware import CoursewareSource, material_id
 from sonalore_app.sharingnotes_export import export_note
 from sonalore_app.sharingnotes_mock_api import MockPublishAPI
-from sonalore_app.sharingnotes_publish import AutoPublisher, Publisher, PublishError, PublishState, build_upsert
+from sonalore_app.sharingnotes_publish import (
+    AutoPublisher, PublishConfig, Publisher, PublishError, PublishState, build_upsert)
 from tests.test_sharingnotes_publish import CONTRACT, COURSE, FIGURE, png, session
 
 ASSET = 'c' * 32
@@ -39,7 +42,7 @@ class FakeCourseFiles:
         return copy.deepcopy(self.items)
 
 
-class CoursewareTests(unittest.TestCase):
+class CoursewareHarness(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp, True)
@@ -87,6 +90,8 @@ class CoursewareTests(unittest.TestCase):
     def publish(self, value):
         return self.publisher.publish_session(value, self.read)
 
+
+class CoursewareTests(CoursewareHarness):
     def test_first_publish_uploads_pdf_manifest_and_pages_once(self):
         result = self.publish(self.link(self.note_session()))
         self.assertEqual(result['status'], 'accepted')
@@ -307,6 +312,144 @@ class CoursewareTests(unittest.TestCase):
         self.assertFalse(auto.full)
         auto.mark([str(self.tmp / 'files' / ASSET / 'asset.json')])
         self.assertTrue(auto.full)
+
+
+
+class UnusedCoursewareTests(CoursewareHarness):
+    """Courseware that no note uses, next to the deck of the tests above."""
+    REVIEW = 'd' * 32
+
+    def setUp(self):
+        super().setUp()
+        self.review = self.tmp / 'files' / self.REVIEW / 'PDF' / '总复习.pdf'
+        make_pdf(self.review, 3, 'review')
+        self.files.items.append({'id': self.REVIEW, 'name': '总复习.pdf', 'kind': '课件',
+                                 'conversion': {'status': 'completed', 'name': '总复习.pdf', 'pages': 3, 'source_pages': 2,
+                                                'updated_at': '2026-03-05T00:00:00+08:00'}})
+        self.files.items.append({'id': 'e' * 32, 'name': '还在识别.pdf', 'kind': '课件', 'conversion': {'status': 'running'}})
+        self.assertEqual(self.publish(self.note_session())['status'], 'accepted')
+        self.api.calls.clear()
+
+    def test_it_is_published_once_and_the_deck_of_the_note_is_left_alone(self):
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [{'material': '总复习.pdf', 'status': 'accepted'}])
+        self.assertEqual(list(self.api.materials), [material_id(COURSE, self.REVIEW)])
+        added = self.api.materials[material_id(COURSE, self.REVIEW)]
+        self.assertEqual((added['title'], added['pages'], added['source_pages']), ('总复习.pdf', 3, 2))
+        self.assertEqual(added['sha256'], hashlib.sha256(self.review.read_bytes()).hexdigest())
+        self.assertEqual(self.puts(), ['pdf'])
+        self.api.calls.clear()
+        # Remembered, also by a publisher that starts anew.
+        again = Publisher(self.api, [COURSE], PublishState(self.state.path), courseware=self.source)
+        self.assertEqual(again.publish_materials([COURSE]), [])
+        self.assertEqual(self.api.calls, [])
+
+    def test_one_that_is_online_already_is_not_sent_again(self):
+        self.publisher.publish_materials([COURSE])
+        self.state.materials.clear()
+        self.state.save()
+        self.api.calls.clear()
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+        self.assertEqual([method for method, _ in self.api.calls], ['GET'])
+
+    def test_a_newer_version_is_reported_once_because_the_server_only_adds(self):
+        self.publisher.publish_materials([COURSE])
+        make_pdf(self.review, 4, 'second edition')
+        self.assertEqual([(r['material'], r['status']) for r in self.publisher.publish_materials([COURSE])], [('总复习.pdf', 'outdated')])
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+
+    def test_a_note_that_takes_it_up_later_sends_it_from_then_on(self):
+        self.publisher.publish_materials([COURSE])
+        value = self.note_session('rec-2', '复习课')
+        value['ai_note_summary']['material_version']['course_files'][self.REVIEW] = 'y' * 64
+        self.assertEqual(self.publish(value)['status'], 'accepted')
+        make_pdf(self.review, 4, 'second edition')
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+        self.assertEqual(self.publish(value)['status'], 'accepted')
+
+    def test_a_file_that_is_too_large_is_named_and_not_uploaded(self):
+        with patch.object(sharingnotes_publish, 'PDF_LIMIT', 100):
+            result, = self.publisher.publish_materials([COURSE])
+            self.assertEqual((result['material'], result['status']), ('总复习.pdf', 'too_large'))
+            self.assertEqual(self.puts(), [])
+            self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+            # Nor is a note tried again and again with a deck the server will never take.
+            changed = self.note_session()
+            changed['title'] = '第一课（修订）'
+            answer = self.publish(changed)
+            self.assertEqual(answer['status'], 'invalid')
+            self.assertIn('第一章.pptx 超过 100 MB', answer['error'])
+
+    def test_a_course_that_is_not_selected_is_left_out(self):
+        self.publisher.courses = ['别的课']
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+        self.assertEqual(self.api.calls, [])
+
+    def test_a_lost_connection_leaves_it_for_the_next_time(self):
+        original = self.api.request
+        self.api.request = lambda method, *args: (_ for _ in ()).throw(PublishError('断网')) if method == 'PUT' else original(method, *args)
+        self.assertEqual([r['status'] for r in self.publisher.publish_materials([COURSE])], ['retry'])
+        self.assertEqual(self.state.materials, {})
+        self.api.request = original
+        self.assertEqual([r['status'] for r in self.publisher.publish_materials([COURSE])], ['accepted'])
+
+    def _automatic(self, materials, category=COURSE, first=None):
+        value = {**self.note_session(), 'category': category}
+
+        class Record:
+            id = 'rec-1'
+
+            def __init__(self):
+                self.category = category
+
+            def public(self):
+                return copy.deepcopy(value)
+
+        class Store:
+            def iter_records(self):
+                return [Record()]
+
+            def find(self, ident):
+                return Record()
+
+        auto = AutoPublisher(Store(), PublishConfig('https://notes.example', 't', ['*'], materials),
+                             transport=self.api, state=self.state, courseware=self.source)
+        auto._activate(auto.config)
+        from sonalore_app.background_wakeup import library_changes
+        self.addCleanup(library_changes.callbacks.discard, auto.mark)
+        with patch('sonalore_app.sharingnotes_export.read_note_asset', lambda directory, package, name: self.image):
+            if first:
+                first(auto)
+            auto.run_once()
+        return auto
+
+    def test_the_server_does_it_by_itself_when_it_is_told_to(self):
+        self.assertFalse(self._automatic('notes').materials)
+        self.assertEqual(self.api.materials, {}, 'not unless it is asked for')
+        auto = self._automatic('all')
+        self.assertEqual(len(self.api.materials), 1)
+        self.assertFalse(auto.busy)
+        # A course file has changed: that is when it looks again.
+        auto.mark([str(self.tmp / 'files' / 'asset.json')])
+        self.assertTrue(auto.full)
+
+    def test_courses_that_are_not_online_stay_private(self):
+        self.state.notes.clear()
+        self.state.save()
+        broken = {'status': 'in_progress'}
+        with patch.object(CoursewareHarness, 'note_session', lambda *_: {**session(), **broken}):
+            self._automatic('all')
+        self.assertEqual(self.api.materials, {})
+
+    def test_it_tries_again_after_a_failure(self):
+        original = self.api.request
+        def offline(auto):
+            self.api.request = lambda method, *args: (_ for _ in ()).throw(PublishError('断网')) if method == 'GET' else original(method, *args)
+        auto = self._automatic('all', first=offline)
+        self.assertTrue(auto.materials)
+        self.api.request = original
+        auto.run_once()
+        self.assertFalse(auto.materials)
+        self.assertEqual(len(self.api.materials), 1)
 
 
 if __name__ == '__main__':

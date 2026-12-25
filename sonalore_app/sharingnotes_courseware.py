@@ -121,6 +121,10 @@ class CoursewareSource:
             found[item['id']] = (material, path)
         return found, bad
 
+    def materials(self, course):
+        """``(material, path)`` of every AI PDF of a course that can be published."""
+        return list(self._materials(course)[0].values())
+
     # --------------------------------------------------------- page links
     def _links(self, session, note, by_sha):
         if not self.enabled():
