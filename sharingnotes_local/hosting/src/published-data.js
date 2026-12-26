@@ -21,6 +21,11 @@ export const fromD1=env=>env.NOTES_SOURCE==='d1';
  * two weeks nothing has to be asked for again.
  */
 export const KEPT='private, max-age=1209600, immutable';
+/**
+ * Page images of a deck and scans of a paper, which could be made anew under the
+ * same address: used at once for as long, and looked after behind that once a day.
+ */
+export const RENEWED='private, max-age=86400, stale-while-revalidate=1209600';
 const headers=(type,etag,extra={})=>new Headers({'Content-Type':type,'Cache-Control':'private, max-age=0, must-revalidate','X-Content-Type-Options':'nosniff',...(etag?{ETag:etag}:{}),...extra});
 const notFound=()=>new Response('Not found',{status:404,headers:headers('text/plain; charset=utf-8')});
 function conditional(request,etag,type,extra){
@@ -180,7 +185,7 @@ export async function serveData(request,env,path,located){
  const file=await(located??locate(env,path));
  if(!file)return notFound();
  const {kind,sha,source}=file,type=kind==='image'?'image/png':kind==='page'?'image/webp':JSON_TYPE;
- return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source,...(kind==='image'?{'Cache-Control':KEPT}:{})});
+ return blobResponse(request,env,KEYS[kind](sha),type,'"'+sha+'"',{'X-Notes-Source':source,...(kind==='image'?{'Cache-Control':KEPT}:kind==='page'||kind==='manifest'?{'Cache-Control':RENEWED,Vary:'Cookie'}:{})});
 }
 
 /** Fetch a published data file by site path ("/data/..."), from whichever backend is active. */
