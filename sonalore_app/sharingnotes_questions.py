@@ -43,8 +43,13 @@ def publish_bank(publisher, settings, bank):
     publisher._ensure_blobs(blobs, blobs)
 
     def upload(address):
-        path = files[address]
-        code, answer = _ask(transport, 'PUT', f'{bank}/files/{address}', path.read_bytes(), 'application/octet-stream')
+        for attempt in range(3):  # a connection that breaks costs this file, not the whole bank
+            try:
+                code, answer = _ask(transport, 'PUT', f'{bank}/files/{address}', files[address].read_bytes(), 'application/octet-stream')
+                break
+            except PublishError:
+                if attempt == 2:
+                    raise
         if code != 200 or answer.get('sha256') != here[address]:
             raise PublishError(answer.get('error') or f'上传 {address} 后校验值不一致')
     publisher._run_blob_batch(missing, upload)

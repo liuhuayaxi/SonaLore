@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from sonalore_app import homework
 from sonalore_app.background_wakeup import library_changes
 from sonalore_app.sharingnotes_mock_api import MockPublishAPI
-from sonalore_app.sharingnotes_publish import AutoPublisher, PublishConfig, PublishState, Publisher
+from sonalore_app.sharingnotes_publish import AutoPublisher, PublishConfig, PublishError, PublishState, Publisher
 from sonalore_app.sharingnotes_questions import publish_questions
 from tests.test_homework import pdf, png, sha
 
@@ -112,6 +112,21 @@ class QuestionPublishingTests(unittest.TestCase):
         self.api.drop_next_response = True
         self.assertEqual(self.publish()["homework-bank"]["status"], "retry")
         self.assertEqual(self.publish()["homework-bank"]["status"], "accepted")
+
+    def test_a_broken_connection_costs_one_file(self):
+        figure = png("图")
+        self.add("1.1", [figure], attachments=[{"sha256": sha(figure), "name": "图"}])
+        handle, broken = self.api._handle, []
+
+        def shaky(method, path, *more):
+            if "/files/" in path and len(broken) < 2:
+                broken.append(path)
+                raise PublishError("发布接口不可达：EOF")
+            return handle(method, path, *more)
+        self.api._handle = shaky
+        self.assertEqual(self.publish()["homework-bank"]["status"], "accepted")
+        self.assertEqual(len(broken), 2)
+        self.assert_same()
 
     def test_a_saved_question_is_online_by_itself(self):
         async def scenario():
