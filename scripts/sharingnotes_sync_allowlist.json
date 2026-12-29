@@ -37,7 +37,7 @@
   "homework-reader.js": {
     "reason": "本地课后作业附件采用题目 ID/文件 ID，支持 PDF 附件；链接使用 /sharingnotes 前缀",
     "local_sha256": "265831ebd9dc20ca0a96f7f793a658bbf1184d50112feabfe52d59b6d67a1d38",
-    "upstream_sha256": "dbace04fc01e9bce5a80998a60e0ba94b08e35e1b111d34f7136114bf1c18988"
+    "upstream_sha256": "bbd90c2d7543ff501102162d0d0e952e7356e3ce2cf7de631415787adce21f31"
   },
   "mcp.js": {
     "reason": "本地 Bearer token 模式不含 hosted OAuth、更新提醒、全站统计及本地没有数据源的往年试卷；采用上游 MCP 版本和笔记、作业、课件检索协议",
