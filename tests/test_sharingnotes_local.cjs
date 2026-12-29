@@ -10,13 +10,17 @@ const meta = { id: '0123456789abcdef0123', title: '平凹腔', course: '激光�
 const note = { ...meta, markdown: '# 谐振腔\n\n平凹腔的束腰位于平面镜。', sources: [] };
 const question = { id: 'a'.repeat(32), course: meta.course, chapter: '谐振腔', number: '1-2',
   statement: '求平面镜处的束腰。', solution: '束腰位于平面镜。', attachments: [
-    { path: 'a'.repeat(32) + '/' + 'b'.repeat(32) + '.png', name: '图', type: 'image/png' },
-    { path: 'a'.repeat(32) + '/' + 'c'.repeat(32) + '.pdf', name: '原题', type: 'application/pdf' },
+    { path: 'figures/' + 'b'.repeat(64) + '.png', name: '图', type: 'image/png', role: 'statement' },
+    { path: 'figures/' + 'c'.repeat(64) + '.png', name: '解答图', type: 'image/png', role: 'solution' },
   ] };
+const exam = { ...question, id: 'e'.repeat(32), chapter: '期末 A 卷', number: '一.1', position: 1, source: {
+  file: 'f'.repeat(32) + '.pdf', page: 3, printedPage: 1, name: '卷.pdf', sha256: 'd'.repeat(64), scan: 'scans/' + 'f'.repeat(32) + '-3.jpg' } };
+const picture = () => new Response(new Uint8Array([137, 80, 78, 71]));
 const assets = path => path === '/data/catalog.json' ? Response.json({ courses: [meta.course], notes: [meta] })
   : path === '/data/' + meta.file ? Response.json(note)
   : path === '/homework-bank/catalog.json' ? Response.json({ schemaVersion: 1, questions: [question] })
-  : path === '/homework-bank/' + question.attachments[0].path ? new Response(new Uint8Array([137, 80, 78, 71]))
+  : path === '/past-papers/catalog.json' ? Response.json({ schemaVersion: 1, questions: [exam] })
+  : path === '/homework-bank/' + question.attachments[0].path || path === '/past-papers/' + exam.source.scan ? picture()
   : new Response(null, { status: 404 });
 
 async function fixture(t, upstream) {
@@ -111,7 +115,8 @@ test('local MCP credentials enforce scopes and can be revoked', async t => {
   assert.ok(names.includes('read_note'));
   assert.ok(names.includes('check_mcp_version'));
   assert.ok(names.includes('list_homework') && names.includes('read_homework_image'));
-  assert.ok(!names.includes('get_site_statistics') && !names.includes('list_past_papers'));
+  assert.ok(names.includes('list_past_papers') && names.includes('read_past_paper_source'));
+  assert.ok(!names.includes('get_site_statistics'));
   assert.ok(!names.includes('create_annotation') && !names.includes('list_ai_conversations'));
   const versionCall = await run('/mcp', 'POST', { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'check_mcp_version', arguments: {} } }, authorized);
   assert.equal(versionCall.status, 200);
@@ -143,9 +148,12 @@ test('local MCP searches, reads and links published homework and its attachments
   assert.equal(read.attachments[0].url, origin + '/sharingnotes/homework-bank/' + question.attachments[0].path);
   const { content: image } = await call('read_homework_image', { id: question.id, index: 1 });
   assert.equal(image[1].type, 'image');
-  const { content: pdf } = await call('read_homework_image', { id: question.id, index: 2 });
-  assert.equal(pdf[1].type, 'resource_link');
-  assert.equal(pdf[1].mimeType, 'application/pdf');
+  assert.equal(read.attachments.length, 1, 'the figure of the solution is no part of the question');
+  const { payload: papers } = await call('list_past_papers', {});
+  assert.deepEqual(papers.papers.map(paper => [paper.paper, paper.count]), [['期末 A 卷', 1]]);
+  const { payload: sheet, content: scan } = await call('read_past_paper_source', { id: exam.id });
+  assert.equal(sheet.url, origin + '/sharingnotes/past-papers/originals/' + exam.source.sha256 + '.pdf#page=3');
+  assert.equal(scan[1].type, 'image');
   const { payload: results } = await call('search', { query: '束腰', types: ['homework'] });
   assert.equal(results.results[0].id, 'homework:' + question.id);
   const { payload: fetched } = await call('fetch', { id: results.results[0].id });

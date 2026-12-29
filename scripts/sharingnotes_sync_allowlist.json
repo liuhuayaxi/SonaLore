@@ -34,15 +34,10 @@
     "local_sha256": "3ee16896249243502545a77b53b0199adb2bb06669d9d336440867a898cd5cfa",
     "upstream_sha256": "45e46eabf2dd7c23bfa87a97ccc09237f67faaeebaac02f0f110551c8fe97db4"
   },
-  "homework-reader.js": {
-    "reason": "本地课后作业附件采用题目 ID/文件 ID，支持 PDF 附件；链接使用 /sharingnotes 前缀",
-    "local_sha256": "265831ebd9dc20ca0a96f7f793a658bbf1184d50112feabfe52d59b6d67a1d38",
-    "upstream_sha256": "bbd90c2d7543ff501102162d0d0e952e7356e3ce2cf7de631415787adce21f31"
-  },
   "mcp.js": {
-    "reason": "本地 Bearer token 模式不含 hosted OAuth、更新提醒、全站统计及本地没有数据源的往年试卷；采用上游 MCP 版本和笔记、作业、课件检索协议",
-    "local_sha256": "a87f1f43c260e5481e614c96117442c4374479e468e325bdca683e15bdbf312a",
-    "upstream_sha256": "35a1161988f4ad8d395d4ea957440ba225a723ef42bff7a5ea7c75d2d48c3f87"
+    "reason": "本地 Bearer token 模式不含 hosted OAuth、更新提醒和全站统计；笔记、作业、试卷、课件的检索与上游相同",
+    "local_sha256": "f7120fd159e2acd8838cc977d1eba012182a480692b3274831301519b5aac46c",
+    "upstream_sha256": "8341cefcda0488ea3e23810a0f17f46dadf843159eea7417ff211456f7fcf56d"
   },
   "note-reader.js": {
     "reason": "本地 search 调用 env.refreshSearch()，课件链接使用 readerUrl(/sharingnotes/...)",
@@ -52,7 +47,7 @@
   "origin.js": {
     "reason": "本地版用 AsyncLocalStorage 动态解析请求 origin 与 /sharingnotes 前缀",
     "local_sha256": "42c3de540cd892f860740740c479eb24a7c2d340c5c4cd5b69de59f62e2b971e",
-    "upstream_sha256": "66edae42ee4e2fdddacc9ec8f872c63134ca2f4ed41ae6f4a7a66e5030ac0ddd"
+    "upstream_sha256": "1df62a8a3fbe41694dea2bb84f25e0622a0de2917120c07792e869a2e3ac590c"
   },
   "search-api.js": {
     "reason": "env.LOCAL_READER 模式下允许使用本地 SQLite 搜索",

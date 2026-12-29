@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,6 +9,7 @@ from unittest.mock import patch
 import httpx
 from fastapi import FastAPI
 
+from sonalore_app import homework
 from sonalore_app.local_reader import LocalLibrary, local_reader_router
 from sonalore_app.section_pages import headings
 from sonalore_app.sharingnotes_export import export_note
@@ -40,8 +42,9 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         router, self.sidecar = local_reader_router(
             self.store, Path(__file__).resolve().parents[1] / 'sharingnotes_local', root,
             SimpleNamespace(folder=lambda course: root, list=lambda course: []),
-            SimpleNamespace(categories=['激光原理'], storage_root=root),
+            settings := SimpleNamespace(categories=['激光原理'], storage_root=root),
         )
+        self.settings = settings
         app.include_router(router)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost')
         self.addAsyncCleanup(self.client.aclose)
@@ -67,6 +70,28 @@ class LocalReaderTests(IsolatedAsyncioTestCase):
         self.assertEqual(note['sources'][0]['start'], 12)
         self.assertIn('cipher', note['sources'][0])
         self.assertNotIn('never-return-this', response.text)
+
+    async def test_homework_and_papers_are_the_bytes_that_go_online(self):
+        figure = b'\x89PNG\r\n\x1a\nfigure'
+        upload = self.settings.storage_root / 'figure.png'
+        upload.write_bytes(figure)
+        name = hashlib.sha256(figure).hexdigest()
+        question = {'course': '激光原理', 'chapter': '第1章', 'number': '1.1', 'statement': '题', 'solution': '解'}
+        homework.save(self.settings, [
+            {**question, 'id': 'a' * 32, 'publish': True, 'attachments': [{'sha256': name, 'name': '图', 'role': 'solution'}]},
+            {**question, 'id': 'b' * 32, 'attachments': []},
+            {**question, 'id': 'c' * 32, 'publish': True, 'bank': 'past-papers', 'attachments': []},
+        ], {name: (upload, 'png')})
+        for bank, ident in (('homework-bank', 'a' * 32), ('past-papers', 'c' * 32)):
+            response = await self.client.get(f'/sharingnotes/{bank}/catalog.json')
+            self.assertEqual(response.content, homework.published(self.settings, bank)[0])
+            self.assertEqual([row['id'] for row in response.json()['questions']], [ident], 'a draft is not shown')
+            again = await self.client.get(f'/sharingnotes/{bank}/catalog.json', headers={'If-None-Match': response.headers['ETag']})
+            self.assertEqual(again.status_code, 304)
+        image = await self.client.get(f'/sharingnotes/homework-bank/figures/{name}.png')
+        self.assertEqual((image.content, image.headers['content-type']), (figure, 'image/png'))
+        for path in ('homework-bank/question.json', f'past-papers/figures/{name}.png', 'homework-bank/../../session.json'):
+            self.assertEqual((await self.client.get('/sharingnotes/' + path)).status_code, 404, path)
 
     async def test_chapters_and_version_match_the_publisher_for_legacy_metadata(self):
         record = self.store.find('saved-note')

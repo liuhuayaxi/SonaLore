@@ -46,6 +46,7 @@ NOTES_PATH = '/api/publish/v1/notes'
 DELETE_PATH = '/api/publish/v1/notes/delete'
 BLOBS_PATH = '/api/publish/v1/blobs'
 MATERIALS_PATH = '/api/publish/v1/backfill/materials'
+BANKS_PATH = '/api/publish/v1/banks'
 MAX_REPLAYS = 3
 BLOB_CONCURRENCY = 8
 UPLOAD_CHUNK = 256 * 1024
@@ -657,11 +658,13 @@ class AutoPublisher:
     Library change notifications mark recordings pending (persisted, so a
     restart resumes); a full reconcile runs at start and every
     ``reconcile_interval`` seconds, which costs no network for unchanged notes.
+    Homework and exam papers (``questions``: the settings of their library) go
+    the same way; for them a full reconcile also looks at what is online.
     """
 
     def __init__(self, store, config=None, transport=None, state=None, debounce=5, retry=60,
-                 reconcile_interval=6 * 3600, courseware=None, startup_delay=0):
-        self.store, self.config, self.courseware = store, config, courseware
+                 reconcile_interval=6 * 3600, courseware=None, startup_delay=0, questions=None):
+        self.store, self.config, self.courseware, self.questions = store, config, courseware, questions
         self.transport, self.state = transport, state
         self.debounce, self.retry, self.reconcile_interval = debounce, retry, reconcile_interval
         self.startup_delay = startup_delay
@@ -672,13 +675,16 @@ class AutoPublisher:
         self.last = {}
         self.full = False
         self.materials = False  # courseware that no note uses is to be looked through
+        self.questions_due = False
+        self.question_results = {}  # bank -> how its last publication went
 
     @property
     def busy(self):
         """Publishing now or about to. Standby must wait: the worker thread outlives its task."""
         if self.publisher is None or self.task is None or self.task.done():
             return False
-        return self.running or self.full or (bool(self.publisher.state.marks) or self.materials) and not self.backing_off
+        waiting = bool(self.publisher.state.marks) or self.materials or self.questions_due
+        return self.running or self.full or waiting and not self.backing_off
 
     def mark(self, paths=None):
         if self.publisher is None:
@@ -688,6 +694,8 @@ class AutoPublisher:
             return
         if any(Path(raw).name == 'asset.json' for raw in paths):
             self.full = True  # a course file changed; fingerprints find the notes it affects
+        if any(Path(raw).name == 'question.json' for raw in paths):
+            self.questions_due = True
         ids = session_ids_for_paths(paths)
         ids += [Path(raw).stem for raw in paths
                 if Path(raw).suffix == '.json' and Path(raw).parent == sp.LINKS]
@@ -697,7 +705,20 @@ class AutoPublisher:
     def _all_ids(self):
         return [record.id for record in self.store.iter_records()]
 
+    def question_state(self):
+        return {'enabled': self.publisher is not None, 'waiting': self.questions_due or self.full, 'banks': self.question_results}
+
+    def _publish_questions(self):
+        from .sharingnotes_questions import publish_questions
+        self.questions_due = False
+        results = publish_questions(self.publisher, self.questions)
+        self.question_results = {result['bank']: result for result in results}
+        self.questions_due |= any(result['status'] == 'retry' for result in results)
+        return results
+
     def run_once(self):
+        # First, because they take a second and somebody may be waiting for them.
+        questions = self._publish_questions() if self.questions and (self.full or self.questions_due) else []
         ids = list(self.publisher.state.pending)
         if self.full:
             self.full = False
@@ -710,6 +731,7 @@ class AutoPublisher:
             extra = self.publisher.publish_materials(published_courses(self.store, self.publisher.state))
             self.materials = any(r['status'] == 'retry' for r in extra)
             results += extra
+        results += questions
         changed = [r for r in results if r['status'] not in {'unchanged', 'skipped_course', 'skipped_unpublishable', 'skipped_deleted'}]
         self.last = {'at': _now(), 'checked': len(results), 'results': changed[-50:]}
         return results
@@ -752,7 +774,7 @@ class AutoPublisher:
             if time.monotonic() >= next_reconcile:
                 self.full = True
                 next_reconcile = time.monotonic() + self.reconcile_interval
-            if self.full or self.materials or self.publisher.state.pending:
+            if self.full or self.materials or self.questions_due or self.publisher.state.pending:
                 self.running = True
                 try:
                     results = await asyncio.to_thread(self.run_once)

@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/settings-bridge.css?v=20261111-current-surface">
   <link rel="stylesheet" href="/static/appearance.css?v=20261207-acceptance5">
   <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
-  <link rel="stylesheet" href="/static/homework.css?v=4">
+  <link rel="stylesheet" href="/static/homework.css?v=5">
   <script defer src="/static/vendor/katex/katex.min.js"></script>
   <script>if (new URLSearchParams(location.search).get("embedded") === "1") document.addEventListener("DOMContentLoaded", () => document.body.classList.add("workspace-embedded"));</script>
 </head>
@@ -40,6 +40,10 @@
       <div><h1>课后作业</h1><p id="homeworkCourse" hidden></p></div>
       <button id="add" class="ui-button primary" type="button" disabled>添加题目</button>
     </header>
+    <div class="homework-toolbar">
+      <nav id="banks" aria-label="题库"><a data-bank="homework-bank">课后作业</a><a data-bank="past-papers">往年试卷</a></nav>
+      <p id="online" role="status"></p>
+    </div>
     <p id="status" class="homework-status" role="status">正在读取作业…</p>
     <div id="courses" aria-label="按课程和章节查看"></div>
   </main>
@@ -53,23 +57,27 @@
       <div class="dialog-body">
         <label>课程<select name="course" class="field-select" required></select></label>
         <div class="homework-fields">
-          <label>章节<input name="chapter" list="chapterList" class="ui-field" required maxlength="160"></label>
+          <label><span id="chapterLabel">章节</span><input name="chapter" list="chapterList" class="ui-field" required maxlength="160"></label>
           <label>题号<input name="number" class="ui-field" required maxlength="100"></label>
           <datalist id="chapterList"></datalist>
         </div>
         <label>题目<textarea name="statement" class="ui-field" rows="5" placeholder="行内公式用 $…$，独立公式用 $$…$$"></textarea></label>
-        <label>题图或原题 PDF<input name="files" class="homework-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
-        <p id="existing" class="homework-attachments"></p>
         <label>解析<textarea name="solution" class="ui-field" rows="6"></textarea></label>
-        <label class="homework-check"><input type="checkbox" name="publish" value="true">收录到下次线上作业发布</label>
+        <ul id="existing" class="homework-attachments" aria-label="已有的图片和 PDF"></ul>
+        <div class="homework-fields">
+          <label>添加图片或原题 PDF<input name="files" class="homework-file" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" multiple></label>
+          <label>新图片放在<select name="role" class="field-select"><option value="statement">题目里</option><option value="solution">解析里</option></select></label>
+        </div>
+        <label class="homework-check"><input type="checkbox" name="publish" value="true">发布到网站（保存后自动上线）</label>
       </div>
       <footer class="homework-footer">
+        <button id="remove" class="ui-button danger" type="button">删除题目</button>
         <p id="editStatus" role="status"></p>
         <button class="ui-button primary" type="submit">保存题目</button>
       </footer>
     </form>
   </dialog>
   <script type="module" src="/static/js/settings-bridge.js?v=sonalore-rename-1"></script>
-  <script type="module" src="/static/js/homework.js?v=20261203-homework"></script>
+  <script type="module" src="/static/js/homework.js?v=20261229-banks"></script>
 </body>
 </html>

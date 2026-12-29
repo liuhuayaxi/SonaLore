@@ -4,6 +4,7 @@
 import {decodeTranscript,encodeTranscript} from '../../docs/cipher.js';
 import {SQL} from './published-schema.js';
 import {blobKey} from './publish-keys.js';
+import {BANK_ADDRESS,serveBank} from './question-banks.js';
 import {archivePath,ARCHIVE_SOURCE,PUBLISHED_SOURCE} from './published-archive.js';
 
 const SHA=/^[a-f0-9]{64}$/;
@@ -191,7 +192,8 @@ export async function serveData(request,env,path,located){
 /** Fetch a published data file by site path ("/data/..."), from whichever backend is active. */
 export async function fetchData(env,origin,path,init){
  if(fromD1(env)&&path.startsWith('/data/'))return serveData(new Request(origin+path,init),env,path.slice(6));
- return env.SITE_ASSETS.fetch(new Request(origin+path,init));
+ const request=new Request(origin+path,init);
+ return (BANK_ADDRESS.test(path.slice(1))&&await serveBank(request,env,path.slice(1)))||env.SITE_ASSETS.fetch(request);
 }
 
 // Port of scripts/export_courses.py:search_chunks (pinned by tests/helpers/search-chunk-cases.json).

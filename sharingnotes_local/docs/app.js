@@ -36,7 +36,7 @@ import {
   UNASSIGNED_CHAPTER,
 } from "./core.js?v=qa-1";
 import { initWorkspace } from "./workspace.js?v=course-sections-2";
-import { homeworkUrl, loadHomework, renderHomework } from "./exercises.js?v=course-sections-2";
+import { exerciseSection, homeworkUrl, loadHomework, renderHomework } from "./exercises.js?v=papers-1";
 import { initLibrary, pdfCoverPages, pdfViewerHref, relatedMaterials, safeResourceUrl } from "./library.js?v=qa-1";
 import { revealNote, revealIndex, revealSource } from "./cipher.js?v=search-1";
 import {
@@ -443,8 +443,9 @@ function routeFor(note, { section, heading }) {
 function setRoute(note, replace = false, target = {}) {
   if (!guideOrigin) history[replace ? "replaceState" : "pushState"](null, "", routeFor(note, target));
 }
-function showWorkspace({ replace = false, route = true, homework = false, assignment = "", questionAnchor = "" } = {}) {
+function showWorkspace({ replace = false, route = true, section = "", assignment = "", questionAnchor = "" } = {}) {
   if (!state.catalog) return;
+  const homework = Boolean(section);
   const fromReader = state.view === "reader";
   studyClock.flush();
   saveProgress();
@@ -458,6 +459,7 @@ function showWorkspace({ replace = false, route = true, homework = false, assign
   annotations.detach();
   fetchController?.abort();
   state.view = homework ? "homework" : "workspace";
+  state.exerciseSection = section;
   window.dispatchEvent(new Event("note-context-change"));
   state.document = null;
   state.current = null;
@@ -479,12 +481,13 @@ function showWorkspace({ replace = false, route = true, homework = false, assign
   const url = scopeRoute();
   $("course-notes-link").href = url;
   $("course-homework-link").href = homeworkUrl(state.course);
+  $("course-exams-link").href = homeworkUrl(state.course, "", "past-papers");
   $("course-sections").querySelectorAll("a").forEach(link => {
-    if ((link.dataset.courseSection === "homework") === homework) link.setAttribute("aria-current", "page");
+    if (link.dataset.courseSection === (section || "notes")) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
   if (homework) {
-    url.searchParams.set("view", "homework");
+    url.searchParams.set("view", section);
     if (assignment) url.searchParams.set("assignment", assignment);
     if (assignment && /^#question-[a-f0-9]{32}$/.test(questionAnchor)) url.hash = questionAnchor;
   }
@@ -494,23 +497,25 @@ function showWorkspace({ replace = false, route = true, homework = false, assign
     (state.course ? state.course + " · " : "") + "复习工作台 · Sharing Notes";
   renderLessons();
   $("workspace").setAttribute("aria-busy", "false");
-  if (homework) void showHomeworkContent(assignment, url.hash);
+  if (homework) void showHomeworkContent(assignment, url.hash, section);
   else if (route) void workspace?.loadReadingTime(flushed);
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
-async function showHomeworkContent(assignment, questionAnchor = "") {
+async function showHomeworkContent(assignment, questionAnchor, section) {
   const epoch = state.epoch;
   const course = state.course;
-  const listUrl = homeworkUrl(course);
+  const listUrl = homeworkUrl(course, "", section);
+  const exams = section === "past-papers";
+  const label = exams ? "往年试卷" : "课后作业";
   const title = course || "全部课程";
-  document.title = title + " · 课后作业 · 一起复习";
+  document.title = title + " · " + label + " · 一起复习";
   $("workspace-title").textContent = title;
   $("workspace-description").hidden = true;
   $("homework-overview").replaceChildren();
   const target = $(assignment ? "homework-body" : "homework-list");
-  target.textContent = "正在读取作业…";
-  $("lesson-list-label").textContent = "作业章节";
+  target.textContent = "正在读取" + label + "…";
+  $("lesson-list-label").textContent = exams ? "试卷列表" : "作业章节";
   $("lesson-list").replaceChildren();
   if (assignment) {
     $("reader-shell").setAttribute("aria-busy", "true");
@@ -518,13 +523,16 @@ async function showHomeworkContent(assignment, questionAnchor = "") {
     $("homework-title").textContent = assignment;
     $("homework-meta").textContent = "";
     $("homework-back").href = listUrl;
+    $("homework-back").dataset.courseSection = section;
+    $("homework-back").title = exams ? "返回试卷列表" : "返回作业列表";
+    $("homework-back").setAttribute("aria-label", $("homework-back").title);
     $("toc").replaceChildren();
     $("toc-count").textContent = "";
   }
   try {
-    const rows = await loadHomework();
+    const rows = await loadHomework(section);
     if (epoch !== state.epoch) return;
-    renderHomework(rows, course, assignment);
+    renderHomework(rows, course, assignment, section);
     if (assignment) {
       document.title = assignment + " · " + course + " · 一起复习";
       $("reader-shell").setAttribute("aria-busy", "false");
@@ -540,12 +548,12 @@ async function showHomeworkContent(assignment, questionAnchor = "") {
     }
   } catch {
     if (epoch !== state.epoch) return;
-    target.textContent = "作业暂时无法读取。";
+    target.textContent = label + "暂时无法读取。";
     const retry = document.createElement("button");
     retry.type = "button";
     retry.className = "quiet-button";
     retry.textContent = "重新加载";
-    retry.onclick = () => showHomeworkContent(assignment, questionAnchor);
+    retry.onclick = () => showHomeworkContent(assignment, questionAnchor, section);
     target.append(retry);
     if (assignment) $("reader-shell").setAttribute("aria-busy", "false");
   }
@@ -559,7 +567,7 @@ document.addEventListener("click", event => {
   const params = new URL(link.href).searchParams;
   restoreScope(params);
   renderCourses();
-  showWorkspace({homework: params.get("view") === "homework", assignment: params.get("assignment") || ""});
+  showWorkspace({section: exerciseSection(params), assignment: params.get("assignment") || ""});
   if (!link.closest(".sidebar")) {
     const title = params.has("assignment") ? $("homework-title") : $("workspace-title");
     title.tabIndex = -1;
@@ -1409,7 +1417,7 @@ $("course-list").addEventListener("click", (event) => {
   state.course = button.dataset.course;
   state.chapter = "";
   renderCourses();
-  if (state.view === "homework") showWorkspace({homework:true});
+  if (state.view === "homework") showWorkspace({section:state.exerciseSection});
   else if (state.view === "library") showLibrary();
   else showWorkspace();
 });
@@ -1650,7 +1658,7 @@ async function restoreRoute() {
   restoreScope(params);
   renderCourses();
   if (params.has("note")) await loadNoteRoute(params);
-  else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || "", questionAnchor:location.hash});
+  else if (exerciseSection(params)) showWorkspace({replace:true, section:exerciseSection(params), assignment:params.get("assignment") || "", questionAnchor:location.hash});
   else if (params.get("view") === "library") showLibrary({ replace: true });
   else if (params.get("view") === "ai") whenReaderReady(() => showAIPage({ replace: true }));
   else showWorkspace({ replace: true });
@@ -1781,7 +1789,7 @@ try {
   if (params.has("note")) {
     void katexReady.then(() => hydrateMath($("note-body")));
     await loadNoteRoute(params);
-  } else if (params.get("view") === "homework") showWorkspace({replace:true, homework:true, assignment:params.get("assignment") || "", questionAnchor:location.hash});
+  } else if (exerciseSection(params)) showWorkspace({replace:true, section:exerciseSection(params), assignment:params.get("assignment") || "", questionAnchor:location.hash});
   else if (params.get("view") === "library") showLibrary({ replace: true });
   else if (params.get("view") === "ai" || params.get("ai") === "1") await whenReaderReady(() => showAIPage({ replace: true }));
   else showWorkspace({ replace: true, route: !guideDestination });

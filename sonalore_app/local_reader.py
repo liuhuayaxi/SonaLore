@@ -17,12 +17,12 @@ from urllib.parse import urlencode
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
 from .chapters import public_chapters
 from .courseware_publish import pages_current
-from .homework import ID as QUESTION_ID, TYPES, directory as homework_dir, read_question
+from .homework import published
 from .library_query import conditional
 from .recording_catalog import recording_stamp
 from .review_materials import safe_path
@@ -198,42 +198,6 @@ class LocalLibrary:
             return ({'pdfs': list(pdfs.values()), 'noteMaterials': related},
                     {'enabled': bool(self.courseware.enabled()), 'notes': links})
 
-    def questions(self):
-        for course in self.settings.categories:
-            root = homework_dir(self.settings, course)
-            for path in sorted(root.glob('*/question.json')):
-                if not QUESTION_ID.fullmatch(path.parent.name):
-                    continue
-                try:
-                    question = read_question(path.parent)
-                except (HTTPException, OSError, ValueError):
-                    continue
-                if question.get('publish'):
-                    yield course, question, path.parent
-
-    def homework(self):
-        questions = []
-        for course, item, _ in self.questions():
-            question = {key: item.get(key, '') for key in ('id', 'chapter', 'number', 'statement', 'solution')}
-            question['course'] = course
-            question['attachments'] = [
-                {'path': item['id'] + '/' + asset['file'], 'name': asset['name'], 'type': asset['type']}
-                for asset in item.get('attachments', [])
-            ]
-            questions.append(question)
-        return {'schemaVersion': 1, 'questions': questions}
-
-    def attachment(self, question_id, name):
-        for _, item, folder in self.questions():
-            if item['id'] != question_id:
-                continue
-            for asset in item.get('attachments', []):
-                if asset['file'] == name and asset['type'] in TYPES.values():
-                    path = folder / name
-                    if path.is_file() and not path.is_symlink():
-                        return FileResponse(path, media_type=asset['type'], headers={'X-Content-Type-Options': 'nosniff'})
-        raise HTTPException(404)
-
 
 class LocalReaderProcess:
     def __init__(self, site, state):
@@ -383,15 +347,29 @@ def local_reader_router(store, site, state, course_files, settings):
         download = request.query_params.get('download') == '1'
         return FileResponse(path, media_type='application/pdf', filename=path.name if download else None)
 
-    @router.get('/homework-bank/catalog.json')
-    def homework(request: Request):
-        return conditional(library.homework(), request)
+    question_files = {}
 
-    @router.get('/homework-bank/{question_id}/{name}')
-    def attachment(question_id: str, name: str):
-        if not QUESTION_ID.fullmatch(question_id) or not re.fullmatch(r'[a-f0-9]{32}\.(png|jpg|webp|pdf)', name):
+    @router.get('/homework-bank/{path:path}')
+    @router.get('/past-papers/{path:path}')
+    def questions(path: str, request: Request):
+        # The same bytes under the same addresses as online.
+        bank = request.url.path.removeprefix(PREFIX + '/').partition('/')[0]
+        known = question_files.get((bank, path))
+        if known and known.is_file():  # an address names its content, so the library need not be read again
+            return FileResponse(known, headers={'X-Content-Type-Options': 'nosniff'})
+        try:
+            text, files = published(settings, bank)
+        except OSError as exc:
+            raise HTTPException(503, f'有题目的文件缺失：{exc.filename}') from None
+        question_files.update({(bank, address): file for address, file in files.items()})
+        if path == 'catalog.json':
+            headers = {'ETag': '"' + hashlib.sha256(text).hexdigest() + '"', 'Cache-Control': 'private, no-cache'}
+            if request.headers.get('if-none-match') == headers['ETag']:
+                return Response(status_code=304, headers=headers)
+            return Response(text, media_type='application/json', headers=headers)
+        if path not in files:
             raise HTTPException(404)
-        return library.attachment(question_id, name)
+        return FileResponse(files[path], headers={'X-Content-Type-Options': 'nosniff'})
 
     @router.api_route('/api/{path:path}', methods=['GET', 'HEAD', 'POST', 'PUT', 'DELETE'])
     @router.get('/ai-share/{path}')

@@ -37,6 +37,18 @@
 .homework-attachments, #editStatus { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #editStatus { color: var(--danger); }
 .homework-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; padding: 12px 24px; border-top: 1px solid var(--line); }
+#remove { margin-inline-end: auto; }
+.homework-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin: -6px 0 18px; }
+#banks { display: inline-flex; gap: 4px; }
+#banks a { padding: 6px 14px; border-radius: 999px; color: var(--muted); font-size: 14px; font-weight: 600; text-decoration: none; }
+#banks a:hover { background: var(--surface); }
+#banks a[aria-current] { background: var(--brand-soft, var(--surface)); color: var(--brand-strong); }
+#online { margin: 0; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+#online[data-state="error"] { color: var(--danger); }
+ul.homework-attachments { display: grid; gap: 6px; padding: 0; list-style: none; }
+.homework-attachments li { display: flex; align-items: center; gap: 8px; }
+.homework-attachments li > span { flex: 1; min-width: 0; }
+.homework-editor .homework-attachments .field-select { width: auto; }
 @media (max-width: 500px) {
   .homework-editor :is(.dialog-header, .dialog-body, .homework-footer) { padding-inline: 14px; }
   .homework-heading { margin-bottom: 16px; }

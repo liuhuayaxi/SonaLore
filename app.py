@@ -384,12 +384,12 @@ course_file_api.auto.busy = lambda: bool(
 library_watch = LibraryWatch(app_settings, recording_store)
 library_watch.on_change = lambda: course_file_api.auto.schedule_scan()
 sharingnotes_publisher = AutoPublisher(
-    recording_store, courseware=CoursewareSource(CourseFiles(app_settings)), startup_delay=3
+    recording_store, courseware=CoursewareSource(CourseFiles(app_settings)), startup_delay=3, questions=app_settings
 )
 backup_manager = BackupManager()
 
 app.include_router(course_file_api.router)
-app.include_router(homework_router(app_settings, course_file_api.guard, course_file_api.lock))
+app.include_router(homework_router(app_settings, course_file_api.guard, course_file_api.lock, sharingnotes_publisher.question_state))
 
 knowledge_service = KnowledgeService(app_settings, recording_store, course_file_api.store)
 configure_knowledge(knowledge_service)

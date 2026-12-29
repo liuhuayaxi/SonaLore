@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .durable import atomic_bytes, atomic_json
 from .sharingnotes_publish import (
-    BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, MATERIALS_PATH, NOTES_PATH, PublishError)
+    BANKS_PATH, BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, MATERIALS_PATH, NOTES_PATH, PublishError)
 
 KINDS = {'note': 'application/json', 'manifest': 'application/json', 'image': 'image/png',
          'page': 'image/webp', 'pdf': 'application/pdf'}
@@ -44,6 +44,7 @@ class MockPublishAPI:
         self.notes, self.descriptors, self.tombstones = {}, {}, {}
         self.delete_requests = {}
         self.materials = {}  # those added without a note
+        self.banks = {}  # homework and papers, only in memory: bank -> {text, files}
         self.stored = set()
         self.calls = []
         self.drop_next_response = False
@@ -81,6 +82,8 @@ class MockPublishAPI:
             return status, response
 
     def _handle(self, method, path, body, content_type):
+        if path.startswith(BANKS_PATH + '/'):
+            return self._bank(method, path[len(BANKS_PATH) + 1:], body)
         if method == 'PUT' and path.startswith(BLOBS_PATH + '/'):
             return self._put(path[len(BLOBS_PATH) + 1:], body, content_type)
         if method == 'GET' and path.startswith(MATERIALS_PATH + '/'):
@@ -103,6 +106,30 @@ class MockPublishAPI:
         if path == MATERIALS_PATH:
             return self._add_material(message)
         return 404, _response('rejected', error='unknown route')
+
+    def _bank(self, method, address, body):
+        address, _, replaces = address.partition('?replaces=')
+        name, _, rest = address.partition('/')
+        bank = self.banks.setdefault(name, {'text': None, 'files': {}})
+        online = hashlib.sha256(bank['text']).hexdigest() if bank['text'] else None
+        if method == 'GET':
+            if rest == 'catalog':
+                return (200, json.loads(bank['text'])) if online else (404, {'status': 'rejected'})
+            questions = len(json.loads(bank['text'])['questions']) if online else 0
+            return 200, {'sha256': online, 'questions': questions,
+                         'files': {path: hashlib.sha256(data).hexdigest() for path, data in bank['files'].items()}}
+        if rest.startswith('files/'):
+            bank['files'][rest[6:]] = body
+            return 200, {'status': 'accepted', 'sha256': hashlib.sha256(body).hexdigest()}
+        needed = set()
+        for row in json.loads(body)['questions']:
+            needed |= {asset['path'] for asset in row['attachments']} | ({row['source']['scan']} if row.get('source') else set())
+        if replaces != (online or 'none'):
+            return 409, {'status': 'conflict', 'sha256': online}
+        if needed - set(bank['files']):
+            return 409, {'status': 'missing_files', 'missing': sorted(needed - set(bank['files']))}
+        bank['text'] = body
+        return 200, {'status': 'accepted', 'sha256': hashlib.sha256(body).hexdigest()}
 
     def _material(self, ident):
         listed = [m for entry in self.notes.values() for m in entry['materials'] if m['id'] == ident]

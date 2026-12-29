@@ -7,10 +7,9 @@ const order = new Intl.Collator('zh-CN', {numeric:true});
 const compare = (a, b) => order.compare(a.course, b.course) || order.compare(a.chapter, b.chapter)
   || order.compare(a.number, b.number) || a.id.localeCompare(b.id);
 const attachmentPaths = {
-  'image/png': /^[a-f0-9]{32}\/[a-f0-9]{32}\.png$/,
-  'image/jpeg': /^[a-f0-9]{32}\/[a-f0-9]{32}\.jpg$/,
-  'image/webp': /^[a-f0-9]{32}\/[a-f0-9]{32}\.webp$/,
-  'application/pdf': /^[a-f0-9]{32}\/[a-f0-9]{32}\.pdf$/,
+  'image/png': /^figures\/[a-f0-9]{64}\.png$/,
+  'image/jpeg': /^figures\/[a-f0-9]{64}\.jpg$/,
+  'image/webp': /^figures\/[a-f0-9]{64}\.webp$/,
 };
 
 const url = (course, chapter, id) => readerUrl(homeworkUrl(course, chapter, id));
@@ -38,9 +37,9 @@ function metadata(row) {
 }
 
 function attachments(row) {
-  return row.attachments.flatMap(({path, name, type}, index) => {
-    if (!Object.hasOwn(attachmentPaths, type) || !attachmentPaths[type].test(path) || !path.startsWith(row.id+'/')) return [];
-    return [{index:index+1, name, type, url:readerUrl('/homework-bank/'+path), inline:type!=='application/pdf'}];
+  return row.attachments.flatMap(({path, name, type, role}, index) => {
+    if (!Object.hasOwn(attachmentPaths, type) || !attachmentPaths[type].test(path)) return [];
+    return [{index:index+1, name, type, url:readerUrl('/homework-bank/'+path), ...(role === 'solution' ? {role} : {})}];
   });
 }
 
@@ -104,7 +103,8 @@ export class HomeworkReader {
 
   async read({id, include_solution=true}) {
     const row = await this.question(id);
-    return {...metadata(row), statement:row.statement, ...(include_solution ? {solution:row.solution} : {}), attachments:attachments(row)};
+    return {...metadata(row), statement:row.statement, ...(include_solution ? {solution:row.solution} : {}),
+      attachments:attachments(row).filter(asset => include_solution || asset.role !== 'solution')};
   }
 
   async image({id, index}) {
@@ -112,7 +112,6 @@ export class HomeworkReader {
     const attachment = attachments(row).find(asset => asset.index === index);
     if (!attachment) throw Error('这道题没有该编号的已发布配图，请核对 read_homework 返回的 attachments');
     const result = {...attachment, question_url:url(row.course, row.chapter, row.id)};
-    if (!attachment.inline) return {...result, message:'此附件为 PDF，请打开 url 查看原题'};
     const image = await this.reader.imageResponse('/homework-bank/'+row.attachments[index-1].path, attachment.type);
     return {...result, image};
   }

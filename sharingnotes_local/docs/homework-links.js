@@ -8,13 +8,5 @@ export function homeworkUrl(course, assignment = '', questionId = '', section = 
 
 export const homeworkAnchor = questionId => 'question-' + questionId;
 
-/** The page of an exam paper that a question comes from, in the viewer. */
-export function paperUrl({sha256, file, page, printedPage}) {
-  const params = new URLSearchParams({paper:sha256, page:String(page)});
-  // Printed page numbers differ where a file holds several papers.
-  if (printedPage) params.set('label', String(printedPage));
-  // Names the picture, so that it can be asked for before anything is loaded.
-  const scan = /^([a-f0-9]{32})\.pdf$/.exec(file || '');
-  if (scan) params.set('scan', scan[1]);
-  return '/pdf-viewer.html?' + params;
-}
+/** The page of an exam paper that a question comes from: the original lies here, the browser opens it. */
+export const paperUrl = ({sha256, page}) => `/past-papers/originals/${sha256}.pdf#page=${page}`;
