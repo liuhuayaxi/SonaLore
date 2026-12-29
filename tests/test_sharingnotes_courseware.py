@@ -350,13 +350,29 @@ class UnusedCoursewareTests(CoursewareHarness):
         self.state.save()
         self.api.calls.clear()
         self.assertEqual(self.publisher.publish_materials([COURSE]), [])
-        self.assertEqual([method for method, _ in self.api.calls], ['GET'])
+        self.assertEqual([method for method, _ in self.api.calls], ['GET', 'POST'], 'only its title and pages are looked over')
 
-    def test_a_newer_version_is_reported_once_because_the_server_only_adds(self):
+    def test_a_newer_version_takes_the_place_of_the_old_one(self):
         self.publisher.publish_materials([COURSE])
         make_pdf(self.review, 4, 'second edition')
-        self.assertEqual([(r['material'], r['status']) for r in self.publisher.publish_materials([COURSE])], [('总复习.pdf', 'outdated')])
+        self.assertEqual([(r['material'], r['status']) for r in self.publisher.publish_materials([COURSE])], [('总复习.pdf', 'accepted')])
+        self.assertEqual(self.api.materials[material_id(COURSE, self.REVIEW)]['sha256'], hashlib.sha256(self.review.read_bytes()).hexdigest())
         self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+        self.files.items[-2]['name'] = '总复习（定稿）.pdf'
+        self.assertEqual([r['status'] for r in self.publisher.publish_materials([COURSE])], [], 'a new title alone is no news')
+        self.assertEqual(self.api.materials[material_id(COURSE, self.REVIEW)]['title'], '总复习（定稿）.pdf')
+
+    def test_it_is_taken_offline_only_when_asked(self):
+        self.publisher.publish_materials([COURSE])
+        ident = material_id(COURSE, self.REVIEW)
+        del self.files.items[-2]
+        self.assertEqual(self.publisher.publish_materials([COURSE]), [])
+        self.assertIn(ident, self.api.materials, 'a file that is missing here is no reason')
+        self.assertEqual(self.publisher.remove_material(ident)['status'], 'removed')
+        self.assertNotIn(ident, self.api.materials)
+        self.assertEqual(self.publisher.remove_material(ident)['status'], 'absent')
+        used = material_id(COURSE, self.files.items[0]['id'])
+        self.assertEqual(self.publisher.remove_material(used)['status'], 'conflict', 'a note uses it')
 
     def test_a_note_that_takes_it_up_later_sends_it_from_then_on(self):
         self.publisher.publish_materials([COURSE])

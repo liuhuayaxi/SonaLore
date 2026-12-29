@@ -46,6 +46,7 @@ NOTES_PATH = '/api/publish/v1/notes'
 DELETE_PATH = '/api/publish/v1/notes/delete'
 BLOBS_PATH = '/api/publish/v1/blobs'
 MATERIALS_PATH = '/api/publish/v1/backfill/materials'
+MATERIAL_PATH = '/api/publish/v1/materials'  # another version of one that is online
 BANKS_PATH = '/api/publish/v1/banks'
 MAX_REPLAYS = 3
 BLOB_CONCURRENCY = 8
@@ -554,7 +555,8 @@ class Publisher:
                     continue
                 for material, path in available:
                     before = self.state.materials.get(material['id']) or {}
-                    if material['id'] in used or before.get('sha256') == material['sha256']:
+                    stamp = _sha(json.dumps({k: v for k, v in material.items() if k != 'updatedAt'}, ensure_ascii=False, sort_keys=True).encode())
+                    if material['id'] in used or before.get('stamp') == stamp and before.get('status') in {'online', 'accepted', 'too_large'}:
                         continue
                     try:
                         answer = self._publish_material(material, path)
@@ -562,36 +564,52 @@ class Publisher:
                         results.append({'material': material['title'], 'status': 'retry', 'error': str(exc)[:400]})
                         continue
                     with self.state.lock:
-                        self.state.materials[material['id']] = {'sha256': material['sha256'], 'at': _now(), **answer}
+                        self.state.materials[material['id']] = {'sha256': material['sha256'], 'stamp': stamp, 'at': _now(), **answer}
                         self.state.save()
                     if answer['status'] != 'online':
                         results.append({'material': material['title'], **answer})
             return results
 
     def _publish_material(self, material, path):
-        """The server only adds courseware this way, it does not replace any."""
+        """Add it, or put it in the place of the version that is online."""
         status, known = self.transport.request('GET', f"{MATERIALS_PATH}/{material['id']}")
         if status >= 400 or not isinstance(known, dict) or known.get('state') not in {'visible', 'absent'}:
             raise PublishError(f'查询课件失败（HTTP {status}）')
-        if known['state'] == 'visible':
-            if known.get('version') == material['sha256']:
-                return {'status': 'online'}
-            return {'status': 'outdated', 'error': '线上是这份课件的旧版本；没有笔记用到它，不能自动替换'}
         if material['bytes'] > PDF_LIMIT:
             return {'status': 'too_large', 'error': '超过 100 MB，压缩后才能发布'}
         blobs = {material['sha256']: ('pdf', 'application/pdf', path)}
-        message = {'contractVersion': CONTRACT_VERSION, 'material': material, 'pageSet': None}
+        if known['state'] == 'visible':
+            route = MATERIAL_PATH
+            message = {'contractVersion': CONTRACT_VERSION, 'id': material['id'], 'replaces': known['version'], 'material': material}
+        else:
+            route, message = MATERIALS_PATH, {'contractVersion': CONTRACT_VERSION, 'material': material, 'pageSet': None}
         self._ensure_blobs(blobs, blobs)
         for _ in range(MAX_REPLAYS):
-            response = self._call(MATERIALS_PATH, message)
+            response = self._call(route, message)
             if response.get('status') != 'missing_blobs':
                 break
             self._upload_missing(response.get('missingBlobs'), blobs)
         if response.get('status') == 'accepted':
-            return {'status': 'accepted'}
+            return {'status': 'online' if known.get('version') == material['sha256'] else 'accepted'}
         if response.get('status') in {'missing_blobs', 'conflict'}:  # somebody else has just added it: look again
             raise PublishError(response.get('error') or '上传缺失资源后服务端仍报告缺失')
         return {'status': str(response.get('status') or 'invalid_response'), 'error': str(response.get('error') or '')[:400]}
+
+    def remove_material(self, material_id):
+        """Take courseware offline that no note uses. Only when somebody asks for it: a file that is
+        missing here is no reason."""
+        with _process_lock(self.state.path):
+            self.state.reload()
+            status, known = self.transport.request('GET', f'{MATERIALS_PATH}/{material_id}')
+            if status >= 400 or known.get('state') == 'absent':
+                return {'status': 'absent'}
+            response = self._call(MATERIAL_PATH, {'contractVersion': CONTRACT_VERSION, 'id': material_id, 'replaces': known['version'], 'material': None})
+            if response.get('status') == 'accepted':
+                with self.state.lock:
+                    self.state.materials.pop(material_id, None)
+                    self.state.save()
+                return {'status': 'removed'}
+            return {'status': str(response.get('status')), 'error': str(response.get('error') or '')[:400]}
 
     def _sync(self, sessions, read_asset, force):
         results = []

@@ -67,7 +67,9 @@ def compare_materials(transport, used, available):
     here = {**{m['id']: m for m in available}, **used}
     online = {m['id']: m for m in _get(transport, '/data/resources.json')['pdfs']}
     names = {ident: f"{m['course']} · {m['title']}" for ident, m in {**online, **here}.items()}
-    problems = _sets({ident: m['sha256'] for ident, m in here.items()}, {ident: m['sha256'] for ident, m in online.items()}, names.get)
+    seen = lambda m: [m.get(key) for key in ('title', 'course', 'kind', 'pages', 'source_pages', 'sha256', 'bytes')]
+    problems = _sets({ident: seen(m) for ident, m in here.items()}, {ident: seen(m) for ident, m in online.items()},
+                     lambda ident: f'{names[ident]}（{ident}）')
     return {'count': len(here), 'differences': problems}
 
 

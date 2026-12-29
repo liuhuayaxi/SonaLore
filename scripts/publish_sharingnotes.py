@@ -13,6 +13,7 @@ manual catch-up, a dry run, or testing against the in-process mock API.
   .venv/bin/python scripts/publish_sharingnotes.py --session <recording-id>
   .venv/bin/python scripts/publish_sharingnotes.py --materials
   .venv/bin/python scripts/publish_sharingnotes.py --compare
+  .venv/bin/python scripts/publish_sharingnotes.py --remove-material <material-id>
   .venv/bin/python scripts/publish_sharingnotes.py --delete <note-id> --expected-version <version>
 
 Configure ``SHARINGNOTES_PUBLISH_URL`` / ``SHARINGNOTES_PUBLISH_TOKEN`` /
@@ -45,6 +46,7 @@ def main():
     parser.add_argument('--materials', action='store_true', help='只补发没有笔记用到的课件（仅限已有笔记上线的课程）')
     parser.add_argument('--dry-run', action='store_true', help='只在本机生成消息并统计，不发请求')
     parser.add_argument('--compare', action='store_true', help='逐项核对本地与线上的笔记、课件、作业和试卷，不改任何东西')
+    parser.add_argument('--remove-material', metavar='ID', action='append', help='从线上撤下没有笔记用到的课件（可重复；编号见 --compare）')
     parser.add_argument('--mock', metavar='DIR', help='发到保存在 DIR 的本机模拟接口')
     parser.add_argument('--serve-mock', metavar='DIR', help='在 127.0.0.1:--port 运行保存在 DIR 的模拟接口')
     parser.add_argument('--port', type=int, default=8799)
@@ -97,6 +99,10 @@ def main():
     publisher = Publisher(transport, courses, state, courseware=CoursewareSource(CourseFiles(app_settings)))
     close_transport = getattr(transport, 'close', None)
     try:
+        if args.remove_material:
+            results = [{'id': ident, **publisher.remove_material(ident)} for ident in args.remove_material]
+            print('\n'.join(json.dumps(item, ensure_ascii=False) for item in results))
+            return int(any(item['status'] not in {'removed', 'absent'} for item in results))
         if args.compare:
             from sonalore_app.sharingnotes_compare import compare
             found = compare(transport, app_settings, filter(None, (store_loader(recording_store, ident)() for ident in ids)), set(courses),

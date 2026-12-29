@@ -15,7 +15,7 @@ from pathlib import Path
 
 from .durable import atomic_bytes, atomic_json
 from .sharingnotes_publish import (
-    BANKS_PATH, BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, MATERIALS_PATH, NOTES_PATH, PublishError)
+    BANKS_PATH, BLOBS_PATH, CONTRACT_VERSION, DELETE_PATH, MATERIAL_PATH, MATERIALS_PATH, NOTES_PATH, PublishError)
 
 KINDS = {'note': 'application/json', 'manifest': 'application/json', 'image': 'image/png',
          'page': 'image/webp', 'pdf': 'application/pdf'}
@@ -105,6 +105,8 @@ class MockPublishAPI:
             return self._delete(message)
         if path == MATERIALS_PATH:
             return self._add_material(message)
+        if path == MATERIAL_PATH:
+            return self._change_material(message)
         return 404, _response('rejected', error='unknown route')
 
     def _bank(self, method, address, body):
@@ -149,6 +151,23 @@ class MockPublishAPI:
         if material['sha256'] not in self.stored:
             return 409, _response('missing_blobs', missing=[descriptor], **op)
         self.materials[material['id']] = material
+        self._persist()
+        return 200, _response('accepted', **op)
+
+    def _change_material(self, message):
+        ident, material = message['id'], message['material']
+        op = {'operation': 'backfill_material', 'ident': ident}
+        known = self._material(ident)
+        if known == material:
+            return 200, _response('accepted', **op)
+        if (known or {}).get('sha256') != message['replaces'] or ident not in self.materials:
+            return 409, _response('conflict', error='Version precondition failed', **op)
+        if material is None:
+            del self.materials[ident]
+        elif material['sha256'] not in self.stored:
+            return 409, _response('missing_blobs', missing=[self.descriptors[material['sha256']]], **op)
+        else:
+            self.materials[ident] = material
         self._persist()
         return 200, _response('accepted', **op)
 

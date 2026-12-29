@@ -69,7 +69,7 @@ class CompareTests(unittest.TestCase):
         self.api.banks['homework-bank']['text'] = self.api.banks['homework-bank']['text'].replace('解'.encode(), '错'.encode())
         found = self.run_compare()
         self.assertEqual(found['笔记'], [f'内容不同：{COURSE} · 第一课', '只在线上：配图 ' + 'e' * 12, f'只在本地：{COURSE} · 第一课 的课件页对应'])
-        self.assertEqual(found['课件'], [f'只在本地：{COURSE} · 课件二', f'内容不同：{COURSE} · 课件一'])
+        self.assertEqual(found['课件'], [f'只在本地：{COURSE} · 课件二（m2）', f'内容不同：{COURSE} · 课件一（m1）'])
         self.assertEqual(found['课后作业'], [f'内容不同：{COURSE} · 第1章 · 1.1'])
 
     def test_a_note_taken_offline_is_no_difference_but_a_lost_one_is(self):
