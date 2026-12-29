@@ -105,8 +105,9 @@ class QuestionPublishingTests(unittest.TestCase):
     def test_an_older_site_and_a_lost_connection(self):
         self.add("1.1")
         handle = self.api._handle
-        self.api._handle = lambda *args: (404, {"status": "rejected"})
-        self.assertEqual(self.publish()["homework-bank"]["status"], "unsupported")
+        for code in (400, 404):
+            self.api._handle = lambda *args: (code, {"status": "rejected"})
+            self.assertEqual(self.publish()["homework-bank"]["status"], "unsupported")
         self.api._handle = handle
         self.api.drop_next_response = True
         self.assertEqual(self.publish()["homework-bank"]["status"], "retry")

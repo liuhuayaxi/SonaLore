@@ -26,8 +26,8 @@ def publish_bank(publisher, settings, bank):
     rows, sha = json.loads(text)['questions'], hashlib.sha256(text).hexdigest()
     transport = publisher.transport
     status, there = _ask(transport, 'GET', bank)
-    if status == 404:
-        return {'status': 'unsupported', 'error': '这个网站还不能接收题库'}
+    if status != 200:  # a release from before the banks says 400
+        return {'status': 'unsupported', 'error': f'这个网站还不能接收题库（HTTP {status}），要先更新网站'}
     here = {address: file_sha(path) for address, path in files.items()}
     originals = [address for address in files if address.startswith('originals/')]
     missing = [address for address in files if address not in originals and there['files'].get(address) != here[address]]
