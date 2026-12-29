@@ -2,8 +2,9 @@
 """Publish changed notes to Sharing Notes through the v1 publish API.
 
 Only notes whose published content changed since the last accepted upsert are
-sent; unchanged notes cost no request. The running app does this on its own
-after every note save when the publisher is configured; this command is for a
+sent; unchanged notes cost no request. Homework and exam papers are brought up
+to date as well. The running app does this on its own
+after every save when the publisher is configured; this command is for a
 manual catch-up, a dry run, or testing against the in-process mock API.
 
   .venv/bin/python scripts/publish_sharingnotes.py --dry-run
@@ -121,6 +122,9 @@ def main():
             loader=lambda ident: store_loader(recording_store, ident))
         if args.materials or (config.all_materials and not args.session):
             results += publisher.publish_materials(published_courses(recording_store, state))
+        if not args.session and not args.materials:
+            from sonalore_app.sharingnotes_questions import publish_questions
+            results += publish_questions(publisher, app_settings)
         for item in results:
             if item['status'] not in SKIPPED_STATUSES:
                 print(json.dumps(item, ensure_ascii=False))
