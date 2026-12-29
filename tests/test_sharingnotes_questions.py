@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -134,11 +135,11 @@ class QuestionPublishingTests(unittest.TestCase):
             auto = AutoPublisher(store, PublishConfig("https://notes.example", "t", ["*"]), transport=self.api,
                                  state=self.state, debounce=0, retry=0, questions=self.settings)
 
-            async def online(numbers):
+            async def online(numbers, busy=False):
                 for _ in range(200):
                     await asyncio.sleep(0.01)
                     text = self.api.banks.get("homework-bank", {}).get("text")
-                    if text and [row["number"] for row in json.loads(text)["questions"]] == numbers and not auto.busy:
+                    if text and [row["number"] for row in json.loads(text)["questions"]] == numbers and auto.busy == busy:
                         return
                 self.fail(f"not online: {numbers}, {auto.question_results}")
             await asyncio.to_thread(self.add, "1.1")
@@ -150,6 +151,17 @@ class QuestionPublishingTests(unittest.TestCase):
                 await asyncio.to_thread(self.add, "1.2")
                 await online(["1.1", "1.2"])
                 self.assertEqual(auto.question_results["homework-bank"]["status"], "accepted")
+                # A long run of notes does not hold them up.
+                release = threading.Event()
+                auto.run_once = lambda: release.wait(5) and []
+                try:
+                    library_changes.notify(None)
+                    await asyncio.sleep(0.02)
+                    self.assertTrue(auto.running)
+                    await asyncio.to_thread(self.add, "1.3")
+                    await online(["1.1", "1.2", "1.3"], busy=True)
+                finally:
+                    release.set()
             finally:
                 await auto.close()
         asyncio.run(scenario())

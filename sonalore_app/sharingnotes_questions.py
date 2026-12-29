@@ -2,6 +2,7 @@
 
 A catalog replaces the one online as a whole, and only the one that was compared with. Questions
 that are online but unknown to the library are never taken down: then something is wrong here.
+Two that publish at once need no lock: the site takes a catalog only from who has seen the last one.
 """
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import hashlib
 import json
 
 from .homework import BANKS, file_sha, published, withdrawn
-from .sharingnotes_publish import BANKS_PATH, PublishError, _now, _process_lock
+from .sharingnotes_publish import BANKS_PATH, PublishError, _now
 
 
 def _ask(transport, method, path, body=b'', content_type='application/json'):
@@ -68,15 +69,12 @@ def publish_bank(publisher, settings, bank):
 def publish_questions(publisher, settings):
     """Both banks; one that fails does not hold up the other."""
     results = []
-    with _process_lock(publisher.state.path):
-        publisher.state.reload()
-        for bank in BANKS:
-            try:
-                result = publish_bank(publisher, settings, bank)
-            except PublishError as exc:
-                result = {'status': 'retry', 'error': str(exc)[:400]}
-            except Exception as exc:  # noqa: BLE001 - a missing figure must not stop the notes
-                result = {'status': 'error', 'error': f'{type(exc).__name__}: {getattr(exc, "detail", None) or exc}'[:400]}
-            results.append({'bank': bank, **result, 'at': _now()})
-        publisher.state.save()  # the originals that the server has confirmed
+    for bank in BANKS:
+        try:
+            result = publish_bank(publisher, settings, bank)
+        except PublishError as exc:
+            result = {'status': 'retry', 'error': str(exc)[:400]}
+        except Exception as exc:  # noqa: BLE001 - a missing figure must not stop the notes
+            result = {'status': 'error', 'error': f'{type(exc).__name__}: {getattr(exc, "detail", None) or exc}'[:400]}
+        results.append({'bank': bank, **result, 'at': _now()})
     return results

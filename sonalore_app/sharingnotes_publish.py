@@ -677,7 +677,8 @@ class AutoPublisher:
     restart resumes); a full reconcile runs at start and every
     ``reconcile_interval`` seconds, which costs no network for unchanged notes.
     Homework and exam papers (``questions``: the settings of their library) go
-    the same way; for them a full reconcile also looks at what is online.
+    out beside the notes, so that nobody waits for a long run of those; for
+    them a full reconcile also looks at what is online.
     """
 
     def __init__(self, store, config=None, transport=None, state=None, debounce=5, retry=60,
@@ -693,7 +694,8 @@ class AutoPublisher:
         self.last = {}
         self.full = False
         self.materials = False  # courseware that no note uses is to be looked through
-        self.questions_due = False
+        self.questions_due = self.questions_running = self.questions_backing_off = False
+        self.question_task = None
         self.question_results = {}  # bank -> how its last publication went
 
     @property
@@ -701,14 +703,14 @@ class AutoPublisher:
         """Publishing now or about to. Standby must wait: the worker thread outlives its task."""
         if self.publisher is None or self.task is None or self.task.done():
             return False
-        waiting = bool(self.publisher.state.marks) or self.materials or self.questions_due
-        return self.running or self.full or waiting and not self.backing_off
+        return (self.running or self.full or (bool(self.publisher.state.marks) or self.materials) and not self.backing_off
+                or self.questions_running or self.questions_due and not self.questions_backing_off)
 
     def mark(self, paths=None):
         if self.publisher is None:
             return
         if paths is None:
-            self.full = True
+            self.full = self.questions_due = True
             return
         if any(Path(raw).name == 'asset.json' for raw in paths):
             self.full = True  # a course file changed; fingerprints find the notes it affects
@@ -724,7 +726,7 @@ class AutoPublisher:
         return [record.id for record in self.store.iter_records()]
 
     def question_state(self):
-        return {'enabled': self.publisher is not None, 'waiting': self.questions_due or self.full, 'banks': self.question_results}
+        return {'enabled': self.publisher is not None, 'waiting': self.questions_due or self.questions_running, 'banks': self.question_results}
 
     def _publish_questions(self):
         from .sharingnotes_questions import publish_questions
@@ -735,8 +737,6 @@ class AutoPublisher:
         return results
 
     def run_once(self):
-        # First, because they take a second and somebody may be waiting for them.
-        questions = self._publish_questions() if self.questions and (self.full or self.questions_due) else []
         ids = list(self.publisher.state.pending)
         if self.full:
             self.full = False
@@ -749,7 +749,6 @@ class AutoPublisher:
             extra = self.publisher.publish_materials(published_courses(self.store, self.publisher.state))
             self.materials = any(r['status'] == 'retry' for r in extra)
             results += extra
-        results += questions
         changed = [r for r in results if r['status'] not in {'unchanged', 'skipped_course', 'skipped_unpublishable', 'skipped_deleted'}]
         self.last = {'at': _now(), 'checked': len(results), 'results': changed[-50:]}
         return results
@@ -781,6 +780,34 @@ class AutoPublisher:
         library_changes.callbacks.add(self.mark)
         self.all_materials = config.all_materials
         self.full = True
+        if self.questions:
+            self.question_task = asyncio.create_task(self.run_questions())
+
+    async def run_questions(self):
+        from .background_wakeup import library_changes
+        await asyncio.sleep(self.startup_delay)
+        reconcile = 0
+        while True:
+            version = library_changes.version
+            if time.monotonic() >= reconcile:
+                self.questions_due = True
+                reconcile = time.monotonic() + self.reconcile_interval
+            if self.questions_due:
+                self.questions_running = True
+                try:
+                    await asyncio.to_thread(self._publish_questions)
+                except Exception as exc:  # noqa: BLE001 - keep the server healthy
+                    self.questions_due = True
+                    self.last = {'at': _now(), 'error': str(exc)[:400]}
+                finally:
+                    self.questions_running = False
+                if any(result['status'] == 'retry' for result in self.question_results.values()):
+                    self.questions_backing_off = True
+                    await asyncio.sleep(self.retry)
+                    self.questions_backing_off = False
+                    continue
+            await library_changes.wait(version, max(0, reconcile - time.monotonic()))
+            await asyncio.sleep(self.debounce)
 
     async def run(self):
         from .background_wakeup import library_changes
@@ -792,7 +819,7 @@ class AutoPublisher:
             if time.monotonic() >= next_reconcile:
                 self.full = True
                 next_reconcile = time.monotonic() + self.reconcile_interval
-            if self.full or self.materials or self.questions_due or self.publisher.state.pending:
+            if self.full or self.materials or self.publisher.state.pending:
                 self.running = True
                 try:
                     results = await asyncio.to_thread(self.run_once)
@@ -813,10 +840,11 @@ class AutoPublisher:
     async def close(self):
         from .background_wakeup import library_changes
         library_changes.callbacks.discard(self.mark)
-        if self.task:
-            self.task.cancel()
-            await asyncio.gather(self.task, return_exceptions=True)
-            self.task = None
+        tasks = [task for task in (self.task, self.question_task) if task]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        self.task = self.question_task = None
         close_transport = getattr(getattr(self.publisher, 'transport', None), 'close', None)
         if callable(close_transport):
             close_transport()
